@@ -91,6 +91,25 @@ defmodule MingaEditor.State.Windows do
     end
   end
 
+  @doc """
+  Removes the active window and identifies the surviving pane to focus.
+
+  The caller commits focus only after restoring the survivor's cursor.
+  """
+  @spec remove_active_window(t(window)) :: {:ok, t(window), Window.id()} | :error
+        when window: term()
+  def remove_active_window(%__MODULE__{tree: nil}), do: :error
+
+  def remove_active_window(%__MODULE__{tree: tree, active: id} = windows) do
+    case WindowTree.close_with_survivor(tree, id) do
+      {:ok, new_tree, survivor} ->
+        {:ok, windows |> set_tree(new_tree) |> delete_window(id), survivor}
+
+      :error ->
+        :error
+    end
+  end
+
   @doc "Deletes a window from the map without touching the window tree."
   @spec delete_window(t(window), Window.id()) :: t(window) when window: term()
   def delete_window(%__MODULE__{map: map} = windows, id) do

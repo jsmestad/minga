@@ -107,32 +107,53 @@ defmodule MingaEditor.WindowTree do
   is not found.
   """
   @spec close(t(), Window.id()) :: {:ok, t()} | :error
-  def close({:leaf, _id}, _target), do: :error
+  def close(tree, target) do
+    case close_with_survivor(tree, target) do
+      {:ok, new_tree, _survivor} -> {:ok, new_tree}
+      :error -> :error
+    end
+  end
 
-  def close({:split, _dir, _left, _right, _ratio} = tree, target) do
+  @doc """
+  Closes a leaf and returns the first window in the sibling subtree promoted in its place.
+
+  The survivor belongs to the split being collapsed, not necessarily the first
+  window in the resulting layout.
+  """
+  @spec close_with_survivor(t(), Window.id()) :: {:ok, t(), Window.id()} | :error
+  def close_with_survivor({:leaf, _id}, _target), do: :error
+
+  def close_with_survivor({:split, _, _, _, _} = tree, target) do
     case do_close(tree, target) do
-      {:ok, _} = result -> result
+      {:ok, _, _} = result -> result
       :not_found -> :error
     end
   end
 
   defp do_close({:leaf, _}, _target), do: :not_found
 
-  defp do_close({:split, _dir, {:leaf, id}, right, _ratio}, id), do: {:ok, right}
-  defp do_close({:split, _dir, left, {:leaf, id}, _ratio}, id), do: {:ok, left}
+  defp do_close({:split, _dir, {:leaf, id}, right, _ratio}, id),
+    do: {:ok, right, first_leaf(right)}
+
+  defp do_close({:split, _dir, left, {:leaf, id}, _ratio}, id),
+    do: {:ok, left, first_leaf(left)}
 
   defp do_close({:split, dir, left, right, ratio}, target) do
     case do_close(left, target) do
-      {:ok, new_left} ->
-        {:ok, {:split, dir, new_left, right, ratio}}
+      {:ok, new_left, survivor} ->
+        {:ok, {:split, dir, new_left, right, ratio}, survivor}
 
       :not_found ->
         case do_close(right, target) do
-          {:ok, new_right} -> {:ok, {:split, dir, left, new_right, ratio}}
+          {:ok, new_right, survivor} -> {:ok, {:split, dir, left, new_right, ratio}, survivor}
           :not_found -> :not_found
         end
     end
   end
+
+  @spec first_leaf(t()) :: Window.id()
+  defp first_leaf({:leaf, id}), do: id
+  defp first_leaf({:split, _, first, _, _}), do: first_leaf(first)
 
   # ── Querying ──────────────────────────────────────────────────────────────
 

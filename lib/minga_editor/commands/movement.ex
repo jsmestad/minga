@@ -1056,9 +1056,11 @@ defmodule MingaEditor.Commands.Movement do
   defp remove_active_window(state) do
     ws = state.workspace.windows
 
-    case Windows.remove_window(ws, ws.active) do
-      {:ok, removed_windows} ->
-        focus_remaining_window(state, removed_windows)
+    case Windows.remove_active_window(ws) do
+      {:ok, removed_windows, survivor} ->
+        state
+        |> MingaEditor.WindowFocus.focus_surviving_window(removed_windows, survivor)
+        |> Layout.invalidate()
 
       :error ->
         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
@@ -1066,15 +1068,6 @@ defmodule MingaEditor.Commands.Movement do
           "Cannot close the last window"
         )
     end
-  end
-
-  @spec focus_remaining_window(state(), Windows.t()) :: state()
-  defp focus_remaining_window(state, removed_windows) do
-    new_active = removed_windows.tree |> WindowTree.leaves() |> hd()
-
-    state
-    |> MingaEditor.WindowFocus.focus_surviving_window(removed_windows, new_active)
-    |> Layout.invalidate()
   end
 
   # ── Private helpers ──────────────────────────────────────────────────────

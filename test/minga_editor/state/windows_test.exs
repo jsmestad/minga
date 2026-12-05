@@ -194,31 +194,43 @@ defmodule MingaEditor.State.WindowsTest do
   # ── Split and close lifecycle ───────────────────────────────────────────────
 
   describe "split and close lifecycle" do
-    test "split -> verify split? -> close -> back to single" do
-      ws = new_windows()
-      refute Windows.split?(ws)
+    test "close active returns the promoted sibling, even with an unrelated first pane" do
+      ws = split_windows()
+      {:ok, tree} = WindowTree.split(ws.tree, 2, :horizontal, 3)
+      win3 = Window.new(3, self(), 12, 40) |> Window.set_cursor({4, 2})
 
-      # Split
-      {:ok, tree} = WindowTree.split(ws.tree, 1, :vertical, 2)
-      win2 = Window.new(2, self(), 24, 40)
-      ws = %{ws | tree: tree, map: Map.put(ws.map, 2, win2), next_id: 3}
-      assert Windows.split?(ws)
+      ws =
+        ws
+        |> Windows.add_window(win3)
+        |> Windows.set_tree(tree)
+        |> Windows.set_active(2)
 
-      # Close window 2
-      {:ok, tree} = WindowTree.close(ws.tree, 2)
-      ws = %{ws | tree: tree, map: Map.delete(ws.map, 2)}
-      refute Windows.split?(ws)
+      assert {:ok, remaining, 3} = Windows.remove_active_window(ws)
+      assert remaining.tree == {:split, :vertical, {:leaf, 1}, {:leaf, 3}, 0}
+      assert Windows.fetch(remaining, 2) == :error
+      assert Windows.fetch(remaining, 3) == {:ok, win3}
+      assert Windows.fetch(remaining, 1) == Windows.fetch(ws, 1)
+
+      assert {:ok, remaining, 2} = ws |> Windows.set_active(3) |> Windows.remove_active_window()
+      assert remaining.tree == {:split, :vertical, {:leaf, 1}, {:leaf, 2}, 0}
     end
 
-    test "close active returns to sibling" do
+    test "close active selects the first leaf of a promoted sibling subtree" do
       ws = split_windows()
+      {:ok, tree} = WindowTree.split(ws.tree, 1, :horizontal, 3)
 
-      # Close active window (1), sibling (2) remains
-      {:ok, tree} = WindowTree.close(ws.tree, 1)
-      ws = %{ws | tree: tree, map: Map.delete(ws.map, 1), active: 2}
+      ws =
+        ws
+        |> Windows.add_window(Window.new(3, self(), 12, 40))
+        |> Windows.set_tree(tree)
+        |> Windows.set_active(2)
 
-      refute Windows.split?(ws)
-      assert Windows.active_struct(ws).id == 2
+      assert {:ok, remaining, 1} = Windows.remove_active_window(ws)
+      assert remaining.tree == {:split, :horizontal, {:leaf, 1}, {:leaf, 3}, 0}
+    end
+
+    test "close active refuses the last window" do
+      assert :error = Windows.remove_active_window(new_windows())
     end
   end
 end
