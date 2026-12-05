@@ -695,6 +695,15 @@ defmodule Minga.Buffer do
         ) :: BufferProcess.char_operator_result()
   defdelegate apply_char_operator(server, direction, char, count, kind, action), to: BufferProcess
 
+  @doc "Resolves and applies a linewise file-jump operator atomically."
+  @spec apply_file_jump_operator(
+          t(),
+          Minga.Buffer.Operation.file_jump_motion(),
+          :delete | :change | :yank,
+          Minga.Core.WidthOracle.t()
+        ) :: BufferProcess.file_jump_operator_result()
+  defdelegate apply_file_jump_operator(server, motion, action, oracle), to: BufferProcess
+
   @doc "Captures a character-search line target for a checked line edit."
   @spec capture_char_line_target(
           t(),

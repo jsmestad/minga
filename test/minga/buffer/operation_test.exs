@@ -318,8 +318,8 @@ defmodule Minga.Buffer.OperationTest do
         {"same\nsame\nsame", {1, 2}, "same\nsame", {1, 0}, {5, 10}, {{1, 0}, {2, 0}}},
         {"alpha\nbeta", {1, 2}, "alpha", {0, 0}, {5, 10}, {{0, 5}, {1, 4}}},
         {"a\n", {1, 0}, "a", {0, 0}, {1, 2}, {{0, 1}, {1, 0}}},
-        {"a\nb\n", {1, 0}, "a", {0, 0}, {1, 4}, {{0, 1}, {2, 0}}},
-        {"a\r\nb", {1, 0}, "a\r", {0, 0}, {2, 4}, {{0, 2}, {1, 1}}},
+        {"a\nb\n", {1, 0}, "a\n", {0, 0}, {2, 4}, {{1, 0}, {2, 0}}},
+        {"a\r\nb", {1, 0}, "a", {0, 0}, {1, 4}, {{0, 1}, {1, 1}}},
         {"élan", {0, 2}, "", {0, 0}, {0, 5}, {{0, 0}, {0, 5}}}
       ]
 
@@ -331,6 +331,14 @@ defmodule Minga.Buffer.OperationTest do
         assert Document.cursor(new_doc) == cursor
         assert_deletion(original, new_doc, delta, offsets, positions)
       end
+    end
+
+    test "deleting the final terminated lines preserves the EOF position in line geometry" do
+      doc = Document.new("a\r\nb\r\nc\r\n")
+      assert {:edited, changed, delta} = Operation.delete_lines(doc, 1, 2)
+      assert Document.content(changed) == "a\r\n"
+      assert Document.cursor(changed) == {0, 0}
+      assert delta.line_splice == {1, 2, 0}
     end
 
     test "deleting the only line of an already empty document is unchanged" do

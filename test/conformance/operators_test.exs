@@ -315,20 +315,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one\ntwo\nthree",
       cursor: %{line: 1, col: 0},
       keys: "dG",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason:
-          "Minga still deletes through the end of the file with the wrong span and cursor placement.",
-        failures: [:content, :cursor, :register, :register_type],
-        actual: %{
-          content: "one\n",
-          line: 1,
-          col: 0,
-          register: "two\nthree",
-          register_type: "v"
-        }
-      }
+      compare: @compare
     },
     %{
       name: "dgg deletes through first line",
@@ -336,13 +323,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one\ntwo\nthree",
       cursor: %{line: 2, col: 0},
       keys: "dgg",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still over-deletes when jumping to the top of the file.",
-        failures: [:content, :register, :register_type],
-        actual: %{content: "hree", register: "one\ntwo\nt", register_type: "v"}
-      }
+      compare: @compare
     },
     %{
       name: "d0 deletes to first column",

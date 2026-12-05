@@ -275,14 +275,23 @@ defmodule MingaEditor.KeyDispatch do
 
         state =
           case command do
-            {_, {:char_search_repeat, _, _}} -> abort_char_replay(state)
+            {_, {:char_search_repeat, _, _}} -> abort_operator_replay(state)
             _ -> state
           end
 
         {:normal, [], Mode.initial_state(), state, false}
 
       {{_, {:char_search, _, _, _, _}} = prepared, state} ->
-        admit_char_operator(new_mode, prepared, mode_state, state)
+        admit_committed_operator(new_mode, prepared, mode_state, state)
+
+      {{name, motion} = prepared, state}
+      when name in [:delete_motion, :change_motion, :yank_motion] and
+             motion in [:document_start, :document_end] ->
+        admit_committed_operator(new_mode, prepared, mode_state, state)
+
+      {{name, {:goto_line, _}} = prepared, state}
+      when name in [:delete_motion, :change_motion, :yank_motion] ->
+        admit_committed_operator(new_mode, prepared, mode_state, state)
 
       {prepared, state} ->
         admit_counted_line_end(new_mode, [prepared], mode_state, state)
@@ -292,18 +301,18 @@ defmodule MingaEditor.KeyDispatch do
   defp admit_operator(new_mode, commands, mode_state, state),
     do: admit_counted_line_end(new_mode, commands, mode_state, state)
 
-  # The character operator commits inside its advised execution before we record
-  # the key or announce Insert. The pending mode is retained on a rejected commit.
-  @spec admit_char_operator(Mode.mode(), Mode.command(), Mode.state(), EditorState.t()) ::
+  # These operators commit inside advised execution before we record the key
+  # or announce Insert. The pending mode is retained on a rejected commit.
+  @spec admit_committed_operator(Mode.mode(), Mode.command(), Mode.state(), EditorState.t()) ::
           {Mode.mode(), [Mode.command()], Mode.state(), EditorState.t(), boolean()}
-  defp admit_char_operator(new_mode, {name, _search} = command, mode_state, state) do
+  defp admit_committed_operator(new_mode, {name, _motion} = command, mode_state, state) do
     pending_state = Editing.mode_state(state)
 
     execute = fn advised_state ->
       result =
         case advised_state.workspace.buffers.active do
           nil -> {:error, advised_state}
-          buf -> apply_advised_char_operator(buf, advised_state, command)
+          buf -> apply_advised_operator(buf, advised_state, command)
         end
 
       case result do
@@ -319,7 +328,7 @@ defmodule MingaEditor.KeyDispatch do
 
     case CoreEditing.mode(state) do
       :operator_pending ->
-        state = state |> Editing.reset_active_register() |> abort_char_replay()
+        state = state |> Editing.reset_active_register() |> abort_operator_replay()
         {:normal, [], Mode.initial_state(), state, false}
 
       mode ->
@@ -327,18 +336,18 @@ defmodule MingaEditor.KeyDispatch do
     end
   end
 
-  @spec apply_advised_char_operator(pid(), EditorState.t(), Mode.command()) ::
+  @spec apply_advised_operator(pid(), EditorState.t(), Mode.command()) ::
           {:ok, EditorState.t()} | {:error, EditorState.t()}
-  defp apply_advised_char_operator(buf, state, {:delete_motion, search}),
-    do: Commands.Helpers.apply_char_operator(buf, state, search, :delete)
+  defp apply_advised_operator(buf, state, {:delete_motion, motion}),
+    do: Commands.Helpers.apply_committed_operator(buf, state, motion, :delete)
 
-  defp apply_advised_char_operator(buf, state, {:change_motion, search}),
-    do: Commands.Helpers.apply_char_operator(buf, state, search, :change)
+  defp apply_advised_operator(buf, state, {:change_motion, motion}),
+    do: Commands.Helpers.apply_committed_operator(buf, state, motion, :change)
 
-  defp apply_advised_char_operator(buf, state, {:yank_motion, search}),
-    do: Commands.Helpers.apply_char_operator(buf, state, search, :yank)
+  defp apply_advised_operator(buf, state, {:yank_motion, motion}),
+    do: Commands.Helpers.apply_committed_operator(buf, state, motion, :yank)
 
-  defp apply_advised_char_operator(buf, state, {name, search}),
+  defp apply_advised_operator(buf, state, {name, search}),
     do: Commands.Editing.apply_char_line_operator(buf, state, search, name)
 
   @spec install_mode(EditorState.t(), Mode.mode(), Mode.state()) :: EditorState.t()
@@ -349,8 +358,9 @@ defmodule MingaEditor.KeyDispatch do
     }
   end
 
-  @spec abort_char_replay(EditorState.t()) :: EditorState.t()
-  defp abort_char_replay(state), do: state |> ChangeTracking.abort_replay() |> MacroReplay.abort()
+  @spec abort_operator_replay(EditorState.t()) :: EditorState.t()
+  defp abort_operator_replay(state),
+    do: state |> ChangeTracking.abort_replay() |> MacroReplay.abort()
 
   defp admit_counted_line_end(new_mode, commands, mode_state, state) do
     if counted_line_end_command?(commands) and counted_line_end_on_last_line?(state) do

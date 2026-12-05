@@ -186,6 +186,10 @@ defmodule Minga.Buffer.Process do
           | :no_motion
           | {:error, :read_only}
 
+  @typedoc "A file-jump operator's committed linewise text and inclusive line positions."
+  @type file_jump_operator_result ::
+          {:ok, String.t(), Document.position(), Document.position()} | {:error, :read_only}
+
   @typedoc "Identity of the document and caret at a successful character-search line target."
   @type char_line_target :: {pid(), String.t() | nil, overwrite_marker()}
 
@@ -1633,6 +1637,17 @@ defmodule Minga.Buffer.Process do
         ) :: char_operator_result()
   def apply_char_operator(server, direction, char, count, kind, action) do
     GenServer.call(server, {:apply_char_operator, direction, char, count, kind, action})
+  end
+
+  @doc "Resolves and operates on the addressed file lines using the buffer's current document."
+  @spec apply_file_jump_operator(
+          GenServer.server(),
+          Operation.file_jump_motion(),
+          :delete | :change | :yank,
+          Minga.Core.WidthOracle.t()
+        ) :: file_jump_operator_result()
+  def apply_file_jump_operator(server, motion, action, oracle) do
+    GenServer.call(server, {:apply_file_jump_operator, motion, action, oracle})
   end
 
   @doc "Finds a character-search line target and captures the checked edit identity and text."
@@ -3615,6 +3630,30 @@ defmodule Minga.Buffer.Process do
         state = apply_char_operator_range(break_operator_coalescing(state), action, first, last)
         {:reply, {:ok, text, first, last}, state}
     end
+  end
+
+  def handle_call({:apply_file_jump_operator, _, action, _}, _from, %{read_only: true} = state)
+      when action != :yank,
+      do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:apply_file_jump_operator, motion, action, oracle}, _from, state) do
+    opts = [oracle: oracle, tab_width: resolve_option(state, :tab_width)]
+
+    {text, {first, last}, result} =
+      Operation.file_jump_operator(state.document, motion, action, opts)
+
+    state =
+      case result do
+        {:move, position} ->
+          %{state | document: Cursor.place(state.document, position)}
+
+        edit ->
+          state
+          |> break_operator_coalescing()
+          |> record_operation(edit, EditSource.user())
+      end
+
+    {:reply, {:ok, text, {first, 0}, {last, 0}}, state}
   end
 
   def handle_call({:capture_char_line_target, _, _, _, _}, _from, %{read_only: true} = state),
