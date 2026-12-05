@@ -106,6 +106,46 @@ defmodule Minga.Conformance.SearchTest do
       keys: "*n",
       compare: :cursor
     },
+    %{
+      name: "* lands at a Unicode byte column",
+      type: :search,
+      content: "éclair éclair",
+      cursor: %{line: 0, col: 0},
+      keys: "*",
+      compare: :cursor
+    },
+    %{
+      name: "* skips longer accented words and n repeats the same whole-word search",
+      type: :search,
+      content: "éclair xéclair éclair éclairx éclair",
+      cursor: %{line: 0, col: 2},
+      keys: "*n",
+      compare: :cursor
+    },
+    %{
+      name: "* skips a longer CJK word",
+      type: :search,
+      content: "猫 猫犬 猫",
+      cursor: %{line: 0, col: 0},
+      keys: "*",
+      compare: :cursor
+    },
+    %{
+      name: "* followed by N reverses the whole-word search",
+      type: :search,
+      content: "one xone one onex one",
+      cursor: %{line: 0, col: 0},
+      keys: "*N",
+      compare: :cursor
+    },
+    %{
+      name: "manual search after * returns to substring matching",
+      type: :search,
+      content: "one one xone one",
+      cursor: %{line: 0, col: 0},
+      keys: "*/one<CR>",
+      compare: :cursor
+    },
 
     # ── # word under cursor backward ──────────────────────────────────────────
 
@@ -115,6 +155,30 @@ defmodule Minga.Conformance.SearchTest do
       content: "one two one three one",
       cursor: %{line: 0, col: 18},
       keys: "#",
+      compare: :cursor
+    },
+    %{
+      name: "# from inside an accented word skips its own occurrence and wraps",
+      type: :search,
+      content: "éclair xéclair éclairx éclair",
+      cursor: %{line: 0, col: 2},
+      keys: "#",
+      compare: :cursor
+    },
+    %{
+      name: "# followed by n traverses previous whole words, including wrap",
+      type: :search,
+      content: "éclair xéclair éclairx éclair",
+      cursor: %{line: 0, col: 2},
+      keys: "#n",
+      compare: :cursor
+    },
+    %{
+      name: "# followed by N resumes forward whole-word search",
+      type: :search,
+      content: "猫 猫犬 猫",
+      cursor: %{line: 0, col: 0},
+      keys: "#N",
       compare: :cursor
     },
 

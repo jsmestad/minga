@@ -100,7 +100,7 @@ defmodule MingaEditor.Commands.Search do
         %{
           workspace: %{
             buffers: %{active: buf},
-            search: %{last_pattern: pattern, last_direction: dir}
+            search: %{last_pattern: pattern, last_direction: dir, last_options: opts}
           }
         } = state,
         :search_next
@@ -109,7 +109,7 @@ defmodule MingaEditor.Commands.Search do
     content = Buffer.content(buf)
     cursor = Buffer.cursor(buf)
 
-    case Minga.Editing.search_next(content, pattern, cursor, dir) do
+    case Minga.Editing.search_next(content, pattern, cursor, dir, opts) do
       nil ->
         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
           state,
@@ -136,7 +136,7 @@ defmodule MingaEditor.Commands.Search do
         %{
           workspace: %{
             buffers: %{active: buf},
-            search: %{last_pattern: pattern, last_direction: dir}
+            search: %{last_pattern: pattern, last_direction: dir, last_options: opts}
           }
         } = state,
         :search_prev
@@ -146,7 +146,7 @@ defmodule MingaEditor.Commands.Search do
     content = Buffer.content(buf)
     cursor = Buffer.cursor(buf)
 
-    case Minga.Editing.search_next(content, pattern, cursor, reverse) do
+    case Minga.Editing.search_next(content, pattern, cursor, reverse, opts) do
       nil ->
         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
           state,
@@ -179,7 +179,7 @@ defmodule MingaEditor.Commands.Search do
         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "No word under cursor")
 
       {word, position} ->
-        apply_search_result(position, state, buf, word, direction)
+        apply_search_result(position, state, buf, word, direction, cursor_word: true)
     end
   end
 
@@ -363,12 +363,15 @@ defmodule MingaEditor.Commands.Search do
           state(),
           pid(),
           String.t(),
-          Minga.Editing.Search.direction()
+          Minga.Editing.Search.direction(),
+          Minga.Editing.Search.search_opts()
         ) :: state()
+  defp apply_search_result(position, state, buf, pattern, direction, opts \\ [])
+
   # Nothing matched in this buffer: say so, and offer the project search with the same query (`SPC s p` carries it).
-  defp apply_search_result(nil, state, _buf, pattern, direction) do
+  defp apply_search_result(nil, state, _buf, pattern, direction, opts) do
     state
-    |> record_search(pattern, direction)
+    |> record_search(pattern, direction, opts)
     |> offer_project_search(pattern)
     |> NoticeWorkflow.publish(
       "No matches for “#{pattern}” in this buffer",
@@ -376,7 +379,7 @@ defmodule MingaEditor.Commands.Search do
     )
   end
 
-  defp apply_search_result({line, col}, state, buf, pattern, direction) do
+  defp apply_search_result({line, col}, state, buf, pattern, direction, opts) do
     Buffer.move_to(buf, {line, col})
 
     state = %{
@@ -386,14 +389,20 @@ defmodule MingaEditor.Commands.Search do
 
     state
     |> auto_unfold_at(line)
-    |> record_search(pattern, direction)
+    |> record_search(pattern, direction, opts)
   end
 
   # ── Private helpers ────────────────────────────────────────────────────────
 
-  @spec record_search(state(), String.t(), Minga.Editing.Search.direction()) :: state()
-  defp record_search(%{workspace: workspace} = state, pattern, direction) do
-    search = SearchData.record(workspace.search, pattern, direction)
+  @spec record_search(
+          state(),
+          String.t(),
+          Minga.Editing.Search.direction(),
+          Minga.Editing.Search.search_opts()
+        ) ::
+          state()
+  defp record_search(%{workspace: workspace} = state, pattern, direction, opts \\ []) do
+    search = SearchData.record(workspace.search, pattern, direction, opts)
     %{state | workspace: MingaEditor.Session.State.set_search(workspace, search)}
   end
 

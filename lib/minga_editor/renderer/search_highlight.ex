@@ -84,12 +84,9 @@ defmodule MingaEditor.Renderer.SearchHighlight do
     do: []
 
   defp search_matches(state, lines, first_line, nil) do
-    pattern = active_search_pattern(state)
-
-    if is_binary(pattern) and pattern != "" do
-      Minga.Editing.search_all_in_range(lines, pattern, first_line)
-    else
-      []
+    case active_search_query(state) do
+      {pattern, opts} -> Minga.Editing.search_all_in_range(lines, pattern, first_line, opts)
+      nil -> []
     end
   end
 
@@ -113,7 +110,7 @@ defmodule MingaEditor.Renderer.SearchHighlight do
        }),
        do: {:gui, revision, gui_index_state(status)}
 
-  defp search_composition_key(state), do: {:classic, active_search_pattern(state)}
+  defp search_composition_key(state), do: {:classic, active_search_query(state)}
 
   @spec gui_index_state(atom()) :: :ready | :pending
   defp gui_index_state(:ready), do: :ready
@@ -155,29 +152,29 @@ defmodule MingaEditor.Renderer.SearchHighlight do
     {new_lines, Enum.reverse(reversed_matches)}
   end
 
-  @spec active_search_pattern(state()) :: String.t() | nil
-  defp active_search_pattern(%{
+  @spec active_search_query(state()) :: {String.t(), Minga.Editing.Search.search_opts()} | nil
+  defp active_search_query(%{
          workspace: %{
            editing: %{mode: :search, mode_state: %Minga.Mode.SearchState{input: input}}
          }
        })
        when input != "" do
-    input
+    {input, []}
   end
 
-  defp active_search_pattern(%{
+  defp active_search_query(%{
          workspace: %{
            editing: %{mode: :command, mode_state: %Minga.Mode.CommandState{input: input}}
          }
        }) do
     case Parser.substitute_preview(input) do
-      {:preview_pattern, pattern} -> pattern
-      {:preview_replacement, pattern, _replacement, _global?} -> pattern
+      {:preview_pattern, pattern} -> {pattern, []}
+      {:preview_replacement, pattern, _replacement, _global?} -> {pattern, []}
       nil -> nil
     end
   end
 
-  defp active_search_pattern(%{
+  defp active_search_query(%{
          workspace: %{
            editing: %{
              mode: :substitute_confirm,
@@ -186,15 +183,17 @@ defmodule MingaEditor.Renderer.SearchHighlight do
          }
        })
        when pattern != "" do
-    pattern
+    {pattern, []}
   end
 
-  defp active_search_pattern(%{workspace: %{last_search_pattern: pattern}})
+  defp active_search_query(%{
+         workspace: %{last_search_pattern: pattern, last_search_options: opts}
+       })
        when is_binary(pattern) and pattern != "" do
-    pattern
+    {pattern, opts}
   end
 
-  defp active_search_pattern(_state), do: nil
+  defp active_search_query(_state), do: nil
 
   @doc "Returns the current match being confirmed, or nil."
   @spec current_confirm_match(state()) :: search_match() | nil

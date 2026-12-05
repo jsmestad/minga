@@ -20,6 +20,7 @@ defmodule MingaEditor.State.Search do
   @type t :: %__MODULE__{
           last_pattern: String.t() | nil,
           last_direction: Minga.Editing.Search.direction(),
+          last_options: Minga.Editing.Search.search_opts(),
           project_query: String.t() | nil,
           project_offer: {String.t(), integer()} | nil,
           gui_search: gui_search() | nil
@@ -27,20 +28,27 @@ defmodule MingaEditor.State.Search do
 
   defstruct last_pattern: nil,
             last_direction: :forward,
+            last_options: [],
             project_query: nil,
             project_offer: nil,
             gui_search: nil
 
-  @doc "Records the last search pattern and direction."
-  @spec record(t(), String.t(), Minga.Editing.Search.direction()) :: t()
-  def record(%__MODULE__{} = s, pattern, direction) do
-    %{s | last_pattern: pattern, last_direction: direction}
+  @doc "Records the last search pattern, direction, and matching options."
+  @spec record(
+          t(),
+          String.t(),
+          Minga.Editing.Search.direction(),
+          Minga.Editing.Search.search_opts()
+        ) ::
+          t()
+  def record(%__MODULE__{} = s, pattern, direction, options \\ []) do
+    %{s | last_pattern: pattern, last_direction: direction, last_options: options}
   end
 
   @doc "Records just the last search pattern (keeps existing direction)."
   @spec record_pattern(t(), String.t()) :: t()
   def record_pattern(%__MODULE__{} = s, pattern) do
-    %{s | last_pattern: pattern}
+    %{s | last_pattern: pattern, last_options: []}
   end
 
   @doc "Stores the pending project-wide search query for the async picker source."
@@ -106,7 +114,7 @@ defmodule MingaEditor.State.Search do
            regex
          ) do
       {:accepted, session} ->
-        {:accepted, %{s | gui_search: session, last_pattern: query, last_direction: :forward}}
+        {:accepted, %{record(s, query, :forward) | gui_search: session}}
 
       :stale ->
         {:stale, s}
