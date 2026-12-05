@@ -69,6 +69,24 @@ defmodule MingaEditor.Commands.EditingAutopairConfigTest do
     assert BufferProcess.content(buffer) == "def run do\n"
   end
 
+  test "Enter and its automatically inserted block closer use the local CRLF separator", %{
+    options_server: options_server
+  } do
+    assert {:ok, true} = Options.set(options_server, :autopair_block, true)
+
+    buffer =
+      start_supervised!(
+        {BufferProcess,
+         content: "def run do\r\n", filetype: :elixir, options_server: options_server}
+      )
+
+    BufferProcess.move_to(buffer, {0, byte_size("def run do")})
+    Editing.execute(command_state(buffer, Highlight.new()), :insert_newline)
+
+    assert BufferProcess.content(buffer) == "def run do\r\n  \r\nend\r\n"
+    assert BufferProcess.cursor(buffer) == {1, 2}
+  end
+
   test "inside a multibyte document comment, a closer skips and an opener inserts once", %{
     options_server: options_server
   } do

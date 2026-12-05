@@ -335,6 +335,23 @@ defmodule Minga.Buffer.Lines do
     end
   end
 
+  @doc """
+  Returns the separator to use when inserting a line at an existing line.
+
+  Use that line's terminator, or the preceding terminator for the final
+  unterminated line. A document without any terminators defaults to LF.
+  """
+  @spec separator_for_insert(Document.t(), line_index()) :: String.t()
+  def separator_for_insert(%Document{} = doc, line) do
+    # The following line starts immediately after the current terminator.
+    # On the final line, that start instead identifies the preceding terminator.
+    next_start = start_of(doc, line + 1)
+
+    if next_start >= 2 and Document.byte_at(doc, next_start - 2) == ?\r,
+      do: "\r\n",
+      else: "\n"
+  end
+
   @doc "Returns where one editor line starts in the document text."
   @spec start(line_starts(), line_index()) :: non_neg_integer()
   def start(line_starts, line) when is_tuple(line_starts) and line >= 0 do

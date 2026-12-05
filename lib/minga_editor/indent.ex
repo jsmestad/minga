@@ -25,10 +25,10 @@ defmodule MingaEditor.Indent do
     compute_with_tree_sitter(buf, line_num, fallback, opts)
   end
 
-  @doc "Extracts leading whitespace from a line of text."
+  @doc "Extracts leading indentation, excluding line terminators."
   @spec extract_leading_ws(String.t()) :: String.t()
   def extract_leading_ws(text) do
-    case Regex.run(~r/^(\s*)/, text) do
+    case Regex.run(~r/^([^\S\r\n]*)/, text) do
       [_, ws] -> ws
       _ -> ""
     end
