@@ -9,6 +9,7 @@ defmodule MingaEditor.Commands.Editing do
   alias Minga.Buffer
   alias Minga.Buffer.Document
   alias Minga.Buffer.Operation
+  alias Minga.Buffer.Position
   alias Minga.Language
   alias Minga.Parser.Manager, as: ParserManager
 
@@ -1091,44 +1092,64 @@ defmodule MingaEditor.Commands.Editing do
         state
 
       text when reg_type == :linewise ->
-        paste_content(buf, text, reg_type, direction, count)
+        paste_linewise(buf, text, direction, count)
         state
 
       text ->
         repeated_text = if count == 1, do: text, else: String.duplicate(text, count)
-        paste_content(buf, repeated_text, reg_type, direction)
+        paste_charwise(buf, repeated_text, direction, Minga.Editing.binding_state(state))
         state
     end
   end
 
   # ── Paste helpers ──────────────────────────────────────────────────────────
 
-  # Pastes text into the buffer, handling linewise vs charwise differently.
-  # Linewise: opens a new line above/below and inserts the content there.
-  # Charwise: inserts inline at (or one past) the cursor position.
-  @spec paste_content(pid(), String.t(), Registers.reg_type(), :before | :after) :: :ok
-  defp paste_content(buf, text, :linewise, direction),
-    do: paste_content(buf, text, :linewise, direction, 1)
+  @spec paste_charwise(pid(), String.t(), :before | :after, atom()) :: :ok
+  defp paste_charwise(_buf, "", _direction, :normal), do: :ok
 
-  defp paste_content(buf, text, :charwise, :before) do
-    Buffer.insert_char(buf, text)
+  defp paste_charwise(buf, text, direction, :normal) do
+    if direction == :after do
+      {line, col} = Buffer.cursor(buf)
+      [line_text] = Buffer.lines(buf, line, 1)
+
+      # Place on the same line even when its raw text includes a CRLF terminator.
+      Buffer.move_to(buf, {line, Position.after_character_at(line_text, col)})
+    end
+
+    put_charwise(buf, text)
+  end
+
+  defp paste_charwise(buf, text, direction, _mode) do
+    if direction == :after, do: Buffer.move(buf, :right)
+    Buffer.insert_text(buf, text)
+
     :ok
   end
 
-  defp paste_content(buf, text, :charwise, :after) do
-    Buffer.move(buf, :right)
-    Buffer.insert_char(buf, text)
+  # Normal-mode puts select the final character of a single-line insertion,
+  # but the first inserted character of a multiline insertion.
+  @spec put_charwise(pid(), String.t()) :: :ok
+  defp put_charwise(buf, text) do
+    case :binary.match(text, ["\r\n", "\n"]) do
+      :nomatch ->
+        if Buffer.insert_text(buf, text) == :ok, do: Buffer.move(buf, :left)
+
+      {newline, _length} ->
+        {line, col} = Buffer.cursor(buf)
+
+        if Buffer.insert_text(buf, text) == :ok do
+          # A leading newline leaves no inserted character on this line.
+          # Moving to the preceding byte resolves to its last grapheme.
+          column = if newline == 0, do: max(col - 1, 0), else: col
+          Buffer.move_to(buf, {line, column})
+        end
+    end
+
     :ok
   end
 
-  @spec paste_content(
-          pid(),
-          String.t(),
-          Registers.reg_type(),
-          :before | :after,
-          pos_integer()
-        ) :: :ok
-  defp paste_content(buf, text, :linewise, direction, count) do
+  @spec paste_linewise(pid(), String.t(), :before | :after, pos_integer()) :: :ok
+  defp paste_linewise(buf, text, direction, count) do
     {line, _col} = Buffer.cursor(buf)
     # Remove only the separator added after the final yanked line. Additional
     # trailing newlines represent meaningful empty rows in the register.

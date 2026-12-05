@@ -139,9 +139,9 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare,
       tags: [:known_divergence],
       known_divergence: %{
-        reason: "Minga still pastes a deleted word back into the wrong span and cursor position.",
+        reason: "The incorrect `dw` register span changes the paste position and text.",
         failures: [:content, :cursor, :register],
-        actual: %{line: 0, content: "wone to", col: 6, register: "one t"}
+        actual: %{line: 0, content: "wone to", col: 5, register: "one t"}
       }
     },
     %{
@@ -153,9 +153,9 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare,
       tags: [:known_divergence],
       known_divergence: %{
-        reason: "Minga still puts the paste cursor one column too far right after `dwP`.",
+        reason: "The incorrect `dw` register span makes `dwP` select a later character.",
         failures: [:cursor, :register],
-        actual: %{line: 0, col: 5, register: "one t"}
+        actual: %{line: 0, col: 4, register: "one t"}
       }
     },
     %{
