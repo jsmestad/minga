@@ -1176,6 +1176,10 @@ defmodule Minga.Buffer.Process do
   @spec line_count(GenServer.server()) :: pos_integer()
   def line_count(server), do: GenServer.call(server, :line_count)
 
+  @doc "Returns the last editable row and the content version observed with it."
+  @spec text_row_extent(GenServer.server()) :: {non_neg_integer(), non_neg_integer()}
+  def text_row_extent(server), do: GenServer.call(server, :text_row_extent)
+
   @doc "Returns the buffer content size in bytes (gap-buffer halves summed, O(1))."
   @spec content_byte_size(GenServer.server()) :: non_neg_integer()
   def content_byte_size(server), do: GenServer.call(server, :content_byte_size)
@@ -3458,6 +3462,10 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:line_count, _from, state) do
     {:reply, Document.line_count(state.document), state}
+  end
+
+  def handle_call(:text_row_extent, _from, state) do
+    {:reply, {Lines.last_text_line(state.document), BufState.version(state)}, state}
   end
 
   def handle_call(:content_byte_size, _from, state) do

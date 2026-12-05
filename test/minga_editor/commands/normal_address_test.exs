@@ -13,6 +13,52 @@ defmodule MingaEditor.Commands.NormalAddressTest do
     assert buffer_content(ctx) == "Zlpha\nZrXvo\nZamma"
   end
 
+  test "whole-file normal runs once per text line, not once more after the final separator" do
+    for {input, expected} <- [
+          {"one\ntwo\n", "!one\n!two\n"},
+          {"one\r\ntwo\r\n", "!one\r\n!two\r\n"},
+          {"one\n\n", "!one\n!\n"},
+          {"one\ntwo", "!one\n!two"},
+          {"", "!"}
+        ] do
+      ctx = start_editor(input)
+      send_keys_sync(ctx, ":%normal I!<CR>")
+      assert buffer_content(ctx) == expected
+    end
+  end
+
+  test "dollar names the last text line and an explicit address beyond it cannot edit" do
+    ctx = start_editor("header\nlast\n")
+    send_keys_sync(ctx, ":$normal I!<CR>")
+    assert buffer_content(ctx) == "header\n!last\n"
+    send_keys_sync(ctx, ":1,3normal dd<CR>")
+    assert buffer_content(ctx) == "header\n!last\n"
+    assert minibuffer(ctx) =~ "Invalid range"
+  end
+
+  test "replayed deletes clamp to the remaining text, not the caret beyond it" do
+    ctx = start_editor("one\ntwo\nthree\nfour\nfive\n")
+    send_keys_sync(ctx, ":1,4normal dd<CR>")
+    assert buffer_content(ctx) == "two\n"
+  end
+
+  test "a Visual endpoint at the EOF caret still addresses only real lines" do
+    ctx = start_editor("one\ntwo\n")
+    :ok = Minga.Buffer.move_to(active_buffer(ctx), {2, 0})
+    send_keys_sync(ctx, "Vk:normal I!<CR>")
+    assert buffer_content(ctx) == "one\n!two\n"
+  end
+
+  test "an edit while the Visual command line is open refuses the entire normal range" do
+    ctx = start_editor("one\ntwo\n")
+    send_keys_sync(ctx, "Vj:")
+    :ok = Minga.Buffer.insert_text(active_buffer(ctx), "changed ")
+    changed = buffer_content(ctx)
+    send_keys_sync(ctx, "normal dd<CR>")
+    assert buffer_content(ctx) == changed
+    assert minibuffer(ctx) =~ "Select the lines again"
+  end
+
   test "a global delete with unaddressed norm never deletes neighboring nonmatches" do
     ctx = start_editor("keep first\ndrop\nkeep middle\ndrop\nkeep last")
     send_keys_sync(ctx, ":g/^drop$/norm dd<CR>")
