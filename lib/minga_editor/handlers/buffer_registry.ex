@@ -820,11 +820,17 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   defp present_local_file(state, buffer, {visit, backing_path, path}, scope, {:verified, origin}) do
     with {:ok, staged, pane, replaced} <- stage_verified_source(state, buffer, origin),
-         {:ok, prepared} <- WindowFocus.prepare_buffer_focus_result(staged, pane, buffer),
+         {:ok, prepared} <-
+           WindowFocus.prepare_buffer_focus_result(
+             staged,
+             pane,
+             buffer,
+             state.workspace.buffers.active
+           ),
          :ok <- current_source_scope(state, scope),
          :ok <- replaceable_source(replaced),
          :ok <- current_local_file(buffer, visit, backing_path, path),
-         :ok <- WindowFocus.restore_prepared_buffer_cursor(prepared) do
+         :ok <- restore_verified_source_cursor(state, pane, buffer, prepared) do
       accepted =
         prepared
         |> WindowFocus.prepared_buffer_focus_state()
@@ -835,6 +841,24 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       {:ok, WindowFocus.commit_prepared_buffer_focus(prepared, accepted)}
     end
   end
+
+  @spec restore_verified_source_cursor(
+          state(),
+          Window.id(),
+          pid(),
+          WindowFocus.prepared_buffer_focus()
+        ) ::
+          :ok | {:error, :buffer_unavailable}
+  defp restore_verified_source_cursor(
+         %EditorState{workspace: %{windows: %{active: pane}, buffers: %{active: buffer}}},
+         pane,
+         buffer,
+         _prepared
+       ),
+       do: :ok
+
+  defp restore_verified_source_cursor(_state, _pane, _buffer, prepared),
+    do: WindowFocus.restore_prepared_buffer_cursor(prepared)
 
   # Prefer the launching pane if it already shows the exact local file. Otherwise
   # choose its first ordinary occurrence in tree order, not a popup or namesake.
@@ -910,9 +934,13 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
     workspace =
       state.workspace
-      |> SessionState.set_buffers(buffers)
       |> SessionState.replace_window(source.id, window)
       |> SessionState.set_launchpad(nil)
+
+    workspace =
+      if state.workspace.windows.active == source.id,
+        do: SessionState.activate_buffer(workspace, Buffers.switch_to_pid(buffers, buffer)),
+        else: SessionState.set_buffers(workspace, buffers)
 
     {:ok, %{state | workspace: workspace}, source.id, replaced}
   catch

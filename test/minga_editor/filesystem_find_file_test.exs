@@ -1697,6 +1697,56 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert %Window{content: {:buffer, ^first}} = opened.workspace.windows.map[1]
       assert Buffer.content(first) == "unsaved first"
       assert File.read!(first_path) == "first"
+
+      # The editor owns the live cursor while this exact pane is focused; the
+      # saved pane checkpoint still describes the previous focus transition.
+      assert :ok = Buffer.move_to(source, {0, 5})
+      assert opened.workspace.windows.map[2].cursor == {0, 3}
+
+      opened =
+        GuiActionHandler.dispatch(
+          opened,
+          {:agent_open_transcript_source, TranscriptSourceTarget.new(offer, 1)}
+        )
+
+      assert %Window{id: 2, content: {:buffer, ^source}} = active_window(opened)
+      assert Buffer.cursor(source) == {0, 5}
+      assert opened |> keys(" av") |> Conversations.focused_id() == b
+      assert Buffer.content(draft) == "Draft B"
+    end
+
+    test "a visible source link replaces its already-focused clean launcher without displacing another pane",
+         %{tmp_dir: dir} do
+      launcher_path = project_file!(dir, "launcher.txt", "launcher")
+      sibling_path = project_file!(dir, "sibling.txt", "sibling")
+      target_path = project_file!(dir, "target.txt", "target")
+      launcher = start_supervised!({BufferProcess, file_path: launcher_path}, id: :launcher)
+      sibling = start_supervised!({BufferProcess, file_path: sibling_path}, id: :sibling)
+      assert :ok = Buffer.insert_text(sibling, "dirty ")
+      manual = dir |> project_home() |> manual_split(launcher, sibling)
+      {conversation, b, draft} = add_conversation(manual, "Draft B")
+      tool = source_call("request", target_path)
+      offered = install_source_projection(conversation, [{:tool_call, tool}])
+      editing = MingaEditor.WindowFocus.focus(offered, 1)
+      assert %Window{id: 1, content: {:buffer, ^launcher}} = active_window(editing)
+      assert :not_found = Buffer.pid_for_file(target_path)
+
+      {offer, "target.txt"} =
+        TranscriptSourceTarget.offer(TranscriptSourceTarget.scope(editing), 1, tool)
+
+      opened =
+        GuiActionHandler.dispatch(
+          editing,
+          {:agent_open_transcript_source, TranscriptSourceTarget.new(offer, 1)}
+        )
+
+      assert %Window{id: 1, content: {:buffer, target}} = active_window(opened)
+      assert opened.workspace.buffers.active == target
+      assert Buffer.file_path(target) == target_path
+      assert %Window{content: {:buffer, ^sibling}} = opened.workspace.windows.map[2]
+      assert Buffer.content(sibling) == "dirty sibling"
+      assert File.read!(sibling_path) == "sibling"
+      assert File.read!(launcher_path) == "launcher"
       assert opened |> keys(" av") |> Conversations.focused_id() == b
       assert Buffer.content(draft) == "Draft B"
     end
