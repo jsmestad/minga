@@ -1622,7 +1622,7 @@ defmodule Minga.Integration.GUIProtocolTest do
 
       command = PickerEncoder.encode_command(model)
       size = byte_size(command) - 2
-      <<picker::binary-size(size), _preview::binary>> = command
+      <<picker::binary-size(^size), _preview::binary>> = command
       decoded = round_trip(harness, picker, "gui_picker")
       assert decoded["presentation"] == 1
       assert decoded["list_revision"] == 42
