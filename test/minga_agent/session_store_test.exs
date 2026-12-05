@@ -191,7 +191,10 @@ defmodule MingaAgent.SessionStoreTest do
         assert {:ok, restored} = SessionStore.load(data.id, dir)
         key = receipt.identity
 
-        assert [{:tool_call, %ToolCall{source: nil, invocation_key: ^key, result: "completed edit"}}] =
+        assert [
+                 {:tool_call,
+                  %ToolCall{source: nil, invocation_key: ^key, result: "completed edit"}}
+               ] =
                  restored.messages
 
         assert [restored_branch] = restored.branches
@@ -235,6 +238,7 @@ defmodule MingaAgent.SessionStoreTest do
 
       assert restored.file_changes == [receipt]
       assert :ok = SessionStore.save(restored, dir)
+
       assert {:ok, %{messages: [{:tool_call, %ToolCall{source: nil}}]}} =
                SessionStore.load(data.id, dir)
     end
@@ -282,6 +286,7 @@ defmodule MingaAgent.SessionStoreTest do
       File.write!(path, original)
 
       assert {:ok, imported} = SessionStore.load_legacy("legacy-import-source", dir)
+
       assert [{:tool_call, %ToolCall{source: nil, invocation_key: nil, result: "completed edit"}}] =
                imported.messages
 
@@ -289,6 +294,7 @@ defmodule MingaAgent.SessionStoreTest do
       assert [{:tool_call, %ToolCall{source: nil, invocation_key: nil}}] = Branch.messages(branch)
 
       assert :ok = SessionStore.save(%{imported | id: "imported-source"}, dir)
+
       assert {:ok, %{messages: [{:tool_call, %ToolCall{source: nil}}]}} =
                SessionStore.load("imported-source", dir)
 
