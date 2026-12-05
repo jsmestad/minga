@@ -3335,7 +3335,14 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   # ── :normal command ────────────────────────────────────────────────────────
 
-  @spec execute_normal(state(), pid(), Minga.Command.Parser.range(), String.t()) :: state()
+  @spec execute_normal(state(), pid(), :cursor | Minga.Command.Parser.range(), String.t()) ::
+          state()
+  defp execute_normal(state, _buf, :cursor, keys) do
+    state
+    |> feed_keys_to_fsm(normal_keys(keys))
+    |> NoticeWorkflow.publish("Normal executed at cursor")
+  end
+
   defp execute_normal(state, buf, range, keys) do
     total_lines = Buffer.line_count(buf)
     {start_line, end_line} = resolve_range(range, buf, total_lines)
@@ -3346,13 +3353,16 @@ defmodule MingaEditor.Commands.BufferManagement do
         "Invalid range: #{start_line + 1},#{end_line + 1}"
       )
     else
-      key_tuples = keys |> String.graphemes() |> Enum.map(&string_to_key_tuple/1)
+      key_tuples = normal_keys(keys)
 
       state
       |> feed_keys_on_range(buf, start_line, end_line, key_tuples)
       |> NoticeWorkflow.publish("Normal executed on #{start_line + 1}-#{end_line + 1}")
     end
   end
+
+  @spec normal_keys(String.t()) :: [Mode.key()]
+  defp normal_keys(keys), do: keys |> String.graphemes() |> Enum.map(&string_to_key_tuple/1)
 
   @spec feed_keys_on_range(state(), pid(), non_neg_integer(), non_neg_integer(), [Mode.key()]) ::
           state()

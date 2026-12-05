@@ -183,12 +183,12 @@ defmodule Minga.Command.ParserTest do
   describe "normal command" do
     test "normal and norm parse key strings with supported ranges and reject missing keys" do
       assert_parse_cases([
-        {"normal dd", {:normal, :whole_buffer, "dd"}},
-        {"norm w", {:normal, :whole_buffer, "w"}},
-        {"normal j", {:normal, :whole_buffer, "j"}},
-        {"normal dw", {:normal, :whole_buffer, "dw"}},
-        {"normal ^d", {:normal, :whole_buffer, "^d"}},
-        {"normal gJ", {:normal, :whole_buffer, "gJ"}},
+        {"normal dd", {:normal, :cursor, "dd"}},
+        {"norm w", {:normal, :cursor, "w"}},
+        {"normal j", {:normal, :cursor, "j"}},
+        {"normal dw", {:normal, :cursor, "dw"}},
+        {"normal ^d", {:normal, :cursor, "^d"}},
+        {"normal gJ", {:normal, :cursor, "gJ"}},
         {"%normal dd", {:normal, :whole_buffer, "dd"}},
         {"1,5normal w", {:normal, {:absolute, 1, 5}, "w"}},
         {".normal dd", {:normal, :current_line, "dd"}},
