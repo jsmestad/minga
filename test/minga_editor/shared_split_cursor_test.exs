@@ -1,6 +1,9 @@
 defmodule MingaEditor.SharedSplitCursorTest do
   use Minga.Test.EditorCase, async: true
 
+  alias Minga.Test.HeadlessPort
+  alias MingaEditor.Renderer.TextPresentations
+
   @content "first line\nbefore anchor\nanchor distinct\nafter anchor\nlast line"
 
   test "line edits in one split leave the other split on its own text and column" do
@@ -65,6 +68,80 @@ defmodule MingaEditor.SharedSplitCursorTest do
     send_keys_sync(ctx, "<Space>wh<C-r><Space>wl")
     assert buffer_content(ctx) == remaining
     assert cursor_text(ctx) == {"    èanchor distinct", 7}
+  end
+
+  for {wrap?, route} <- [
+        {false, :wheel},
+        {true, :wheel},
+        {false, :thumb_line},
+        {true, :thumb_rank}
+      ] do
+    test "#{route} in an inactive #{if wrap?, do: "wrapped", else: "unwrapped"} split retains its view on focus" do
+      wrap? = unquote(wrap?)
+      route = unquote(route)
+
+      content =
+        Enum.map_join(1..120, "\n", fn line ->
+          "line #{line} " <> String.duplicate("word ", 18)
+        end)
+
+      ctx = start_editor(content, width: 80, height: 24)
+      assert {:ok, ^wrap?} = Minga.Buffer.set_option(ctx.buffer, :wrap, wrap?)
+
+      state = send_keys_sync(ctx, "10G:vsplit<CR>70G")
+      active = state.workspace.windows.active
+      [target] = Map.keys(state.workspace.windows.map) -- [active]
+      assert buffer_cursor(ctx) == {69, 0}
+      sibling_anchor = displayed_anchor(ctx, active)
+
+      scroll_inactive_split(ctx, state, target, route, wrap?)
+      scrolled = displayed_anchor(ctx, target)
+      assert elem(scrolled, 0) > 9
+      assert buffer_cursor(ctx) == {69, 0}
+      assert displayed_anchor(ctx, active) == sibling_anchor
+
+      send_keys_sync(ctx, "<Space>wl")
+      assert buffer_cursor(ctx) == {9, 0}
+      assert displayed_anchor(ctx, target) == scrolled
+
+      send_keys_sync(ctx, "l")
+      assert buffer_cursor(ctx) == {9, 1}
+      assert elem(displayed_anchor(ctx, target), 0) <= 9
+    end
+  end
+
+  defp scroll_inactive_split(ctx, _state, target, :wheel, wrap?) do
+    rows = if wrap?, do: 100, else: 40
+    send(ctx.editor, {:minga_input, {:scroll_batch, target, rows, :down}})
+    send_keys_sync(ctx, "")
+  end
+
+  defp scroll_inactive_split(ctx, state, target, :thumb_line, _wrap?) do
+    generation = state.workspace.windows.map[target].accessibility_generation
+    send_gui_action(ctx, {:scroll_to_line, target, generation, 40})
+  end
+
+  defp scroll_inactive_split(ctx, state, target, :thumb_rank, _wrap?) do
+    %{text_presentation_id: presentation} = HeadlessPort.window(ctx.port, target)
+
+    # Headless commits geometry without a native frame acknowledgement. Admit the
+    # real rendered presentation as the native acknowledgement would.
+    :sys.replace_state(state.render.renderer, fn renderer ->
+      rendered = renderer.resident_windows[target].render_cache.text_presentation
+      assert rendered.presentation_id == presentation
+      leases = TextPresentations.acknowledge(renderer.text_presentations, [rendered])
+      %{renderer | text_presentations: leases}
+    end)
+
+    send(ctx.editor, {:minga_input, {:text_presentation_state, target, presentation, :active}})
+    send_gui_action(ctx, {:scroll_to_visual_rank, target, presentation, 100})
+  end
+
+  defp displayed_anchor(ctx, target) do
+    %{geometry: %{viewport: %{top: top, visual_row_offset: offset}}} =
+      HeadlessPort.window(ctx.port, target)
+
+    {top, offset}
   end
 
   defp queue_keys(ctx, keys) do

@@ -22,11 +22,45 @@ defmodule MingaEditor.Mouse.BufferScroll do
 
   @spec advance(State.t(), Window.t(), pid(), integer()) :: {Window.t(), Buffer.position()}
   def advance(state, window, buffer, delta) do
-    case Buffer.get_option(buffer, :wrap) do
-      true -> advance_wrapped(state, window, buffer, delta)
-      _ -> advance_unwrapped(state, window, buffer, delta)
-    end
+    {scrolled, live_cursor} =
+      case Buffer.get_option(buffer, :wrap) do
+        true -> advance_wrapped(state, window, buffer, delta)
+        _ -> advance_unwrapped(state, window, buffer, delta)
+      end
+
+    {scrolled, pane_cursor(window, window.id == state.workspace.windows.active, live_cursor)}
   end
+
+  @doc "Commits a scrollbar target in source-line coordinates."
+  @spec seek_line(State.t(), Window.t(), non_neg_integer(), integer()) :: Window.t()
+  def seek_line(state, %Window{content: {:buffer, buffer}} = window, line, now_ms)
+      when is_pid(buffer) do
+    top =
+      if MingaEditor.FoldMap.empty?(window.fold_map) or Buffer.get_option(buffer, :wrap) == true,
+        do: line,
+        else: MingaEditor.FoldMap.buffer_to_visible(window.fold_map, line)
+
+    cursor = pane_cursor(window, window.id == state.workspace.windows.active)
+
+    window
+    |> Window.set_viewport(Viewport.put_top(window.viewport, top))
+    |> Window.mark_scroll_echo()
+    |> Window.record_scroll_event(now_ms, cursor)
+  end
+
+  def seek_line(_state, %Window{} = window, line, _now_ms) do
+    window
+    |> Window.set_viewport(Viewport.put_top(window.viewport, line))
+    |> Window.mark_scroll_echo()
+  end
+
+  # The live buffer cursor belongs to the focused pane. A parked pane must
+  # detach from its own cursor, even if both panes show the same buffer.
+  @spec pane_cursor(Window.t(), boolean(), Buffer.position() | nil) :: Buffer.position()
+  defp pane_cursor(window, active?, live_cursor \\ nil)
+  defp pane_cursor(window, false, _live_cursor), do: window.cursor
+  defp pane_cursor(%Window{content: {:buffer, buffer}}, true, nil), do: Buffer.cursor(buffer)
+  defp pane_cursor(_window, true, live_cursor), do: live_cursor
 
   @doc "Installs a visual scrollbar target only when its displayed layout is still current."
   @spec seek_resident(State.t(), Window.t(), non_neg_integer(), non_neg_integer()) ::
@@ -65,8 +99,8 @@ defmodule MingaEditor.Mouse.BufferScroll do
   defp seek_wrapped_rank(state, window, presentation_id, rank, reader, buffer, snapshot, active?) do
     viewport = pane_viewport(Layout.get(state), window)
     oracle = Capabilities.width_oracle(state.frontend.capabilities)
-    cursor_line = if active?, do: elem(snapshot.cursor, 0), else: elem(window.cursor, 0)
-    basis = WrapLayout.basis(snapshot, text_width(viewport, snapshot), oracle, cursor_line)
+    cursor = pane_cursor(window, active?, snapshot.cursor)
+    basis = WrapLayout.basis(snapshot, text_width(viewport, snapshot), oracle, elem(cursor, 0))
     fitted = Viewport.content_rows(viewport)
 
     case Reader.seek_scroll_rank(
@@ -85,7 +119,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
           |> Window.set_viewport(viewport)
           |> Window.set_pinned(at_bottom?)
           |> Window.mark_scroll_echo()
-          |> Window.record_scroll_event(System.monotonic_time(:millisecond), snapshot.cursor)
+          |> Window.record_scroll_event(System.monotonic_time(:millisecond), cursor)
 
         {:ok, window}
 
@@ -201,7 +235,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
     oracle = Capabilities.width_oracle(state.frontend.capabilities)
     width = text_width(viewport, source)
     active? = window.id == state.workspace.windows.active
-    cursor = if active?, do: source.cursor, else: window.cursor
+    cursor = pane_cursor(window, active?, source.cursor)
     preview = if active? and SearchHighlight.substitute_preview?(state), do: state
 
     if DisplayMap.required?(window.fold_map, decorations) do
@@ -322,7 +356,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
     case Buffer.render_lines(buffer, source.version, first, last - first + 1) do
       {:ok, snapshot} ->
         width = text_width(viewport, snapshot)
-        cursor_line = if active?, do: elem(snapshot.cursor, 0), else: elem(window.cursor, 0)
+        cursor_line = elem(pane_cursor(window, active?, snapshot.cursor), 0)
         basis = WrapLayout.basis(snapshot, width, oracle, cursor_line)
 
         retained_counts =
