@@ -86,6 +86,29 @@ defmodule Minga.Editing.Motion.MotionPropertyTest do
     end
   end
 
+  property "the inclusive line-end content endpoint selects no part of the terminator" do
+    check all(
+            graphemes <- list_of(member_of(["a", " ", "é", "🥨", "é"]), min_length: 1),
+            {literal_suffix, terminator, following} <-
+              member_of([
+                {"", "\n", "next\r\n"},
+                {"", "\r\n", "next\n"},
+                {"\r", "\r\n", "next\n"},
+                {"\r", "", ""}
+              ])
+          ) do
+      text = Enum.join(graphemes) <> literal_suffix
+      prefix = "previous\n"
+      doc = Document.new(prefix <> text <> terminator <> following)
+
+      endpoint = Line.last_content_character(doc, 1)
+      assert Document.content_between_inclusive(doc, {1, 0}, endpoint) == text
+
+      assert Document.content(Document.delete_range(doc, {1, 0}, endpoint)) ==
+               prefix <> terminator <> following
+    end
+  end
+
   property "first_non_blank always produces a position within buffer bounds" do
     check all({content, pos} <- content_and_position(), max_runs: 200) do
       doc = Document.new(content)

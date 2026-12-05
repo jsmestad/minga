@@ -38,6 +38,30 @@ defmodule MingaEditor.Commands.OperatorsTest do
     assert BufferProcess.content(buf) == "ab\ncd\nef"
   end
 
+  test "line-end yank and delete share the same CRLF content endpoint" do
+    buf = start_buffer("alpha\r\nbeta\ngamma\r\n")
+    state = build_state(buf)
+    BufferProcess.move_to(buf, {0, 1})
+
+    state = Operators.execute(state, {:yank_motion, :line_end})
+    assert register_entry(state) == {"lpha", :charwise}
+    assert BufferProcess.content(buf) == "alpha\r\nbeta\ngamma\r\n"
+
+    state = Operators.execute(state, {:delete_motion, :line_end})
+    assert register_entry(state) == {"lpha", :charwise}
+    assert BufferProcess.content(buf) == "a\r\nbeta\ngamma\r\n"
+  end
+
+  test "counted yank crosses earlier CRLF but not the target separator" do
+    buf = start_buffer("alpha\r\n\r\ngamma\n")
+    state = build_state(buf)
+    BufferProcess.move_to(buf, {0, 1})
+
+    state = Operators.execute(state, {:yank_motion_counted, :line_end, 2})
+    assert register_entry(state) == {"lpha\r\n", :charwise}
+    assert BufferProcess.content(buf) == "alpha\r\n\r\ngamma\n"
+  end
+
   # ── delete_lines_counted ───────────────────────────────────────────────
 
   describe "delete_lines_counted" do

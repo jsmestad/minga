@@ -10,7 +10,6 @@ defmodule MingaEditor.Commands.Movement do
   alias Minga.Buffer.CursorContext
   alias Minga.Buffer.Document
   alias Minga.Buffer.RenderSnapshot
-  alias Minga.Core.Unicode
   alias Minga.Core.WrapMap
   alias Minga.Editing.Motion.VisualLine
   alias Minga.Parser.Manager, as: ParserManager
@@ -1206,15 +1205,7 @@ defmodule MingaEditor.Commands.Movement do
 
   @spec logical_line_end(GenServer.server()) :: :ok
   defp logical_line_end(buf) do
-    Buffer.apply_motion(buf, fn doc, {line, _col} ->
-      end_col =
-        case Document.lines(doc, line, 1) do
-          [text] when byte_size(text) > 0 -> Unicode.last_grapheme_byte_offset(text)
-          _ -> 0
-        end
-
-      {line, end_col}
-    end)
+    Buffer.apply_motion(buf, &Minga.Editing.line_end/2)
   end
 
   @spec content_width(state()) :: pos_integer()

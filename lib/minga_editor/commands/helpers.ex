@@ -9,9 +9,11 @@ defmodule MingaEditor.Commands.Helpers do
 
   alias Minga.Buffer
   alias Minga.Buffer.Document
+  alias Minga.Buffer.Lines
   alias Minga.Clipboard
   alias Minga.Core.Unicode
   alias Minga.Editing, as: CoreEditing
+  alias Minga.Editing.Motion.Line
   alias MingaEditor.Editing
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Registers
@@ -432,6 +434,19 @@ defmodule MingaEditor.Commands.Helpers do
 
   @doc "Applies a delete, change, or yank operator over a motion range."
   @spec apply_operator_motion(pid(), state(), atom(), operator_action()) :: state()
+  def apply_operator_motion(buf, state, :line_end, action) do
+    gb = Buffer.snapshot(buf)
+    {line, _col} = cursor = Document.cursor(gb)
+
+    case Line.last_content_character(gb, line) do
+      target when not is_nil(target) and cursor <= target ->
+        apply_operator_range(buf, gb, state, cursor, target, action, false)
+
+      _ ->
+        state
+    end
+  end
+
   def apply_operator_motion(buf, state, motion, action) do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
@@ -465,8 +480,7 @@ defmodule MingaEditor.Commands.Helpers do
       state
     else
       end_line = min(line + count - 1, last_line)
-      target = CoreEditing.line_end(gb, {end_line, 0})
-      target = counted_line_end_target(gb, target, end_line)
+      target = counted_line_end_target(gb, end_line)
 
       if action == :delete and linewise_delete_start?(gb, cursor) do
         apply_counted_linewise(buf, state, line, col, end_line, action)
@@ -477,25 +491,12 @@ defmodule MingaEditor.Commands.Helpers do
     end
   end
 
-  @spec counted_line_end_target(
-          Buffer.document(),
-          CoreEditing.Motion.position(),
-          non_neg_integer()
-        ) :: CoreEditing.Motion.position()
-  defp counted_line_end_target(_gb, target, 0), do: target
-
-  defp counted_line_end_target(gb, {end_line, 0}, end_line) do
-    case Document.line_at(gb, end_line) do
-      "" ->
-        previous_line = Document.line_at(gb, end_line - 1) || ""
-        {end_line - 1, byte_size(previous_line)}
-
-      _ ->
-        {end_line, 0}
-    end
+  @spec counted_line_end_target(Buffer.document(), pos_integer()) ::
+          CoreEditing.Motion.position()
+  defp counted_line_end_target(gb, end_line) do
+    Line.last_content_character(gb, end_line) ||
+      {end_line - 1, Lines.content_length(gb, end_line - 1)}
   end
-
-  defp counted_line_end_target(_gb, target, _end_line), do: target
 
   @spec apply_counted_linewise(
           pid(),

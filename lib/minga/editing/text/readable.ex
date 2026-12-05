@@ -25,7 +25,10 @@ defprotocol Minga.Editing.Text.Readable do
   @spec content(t()) :: String.t()
   def content(text)
 
-  @doc "Returns the line at the given 0-based index, or nil if out of range."
+  @doc """
+  Returns the line at the given 0-based index, or nil if out of range.
+  The raw line excludes its terminating LF but retains any preceding CR.
+  """
   @spec line_at(t(), non_neg_integer()) :: String.t() | nil
   def line_at(text, line_index)
 
