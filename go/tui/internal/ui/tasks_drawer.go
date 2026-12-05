@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -152,14 +153,14 @@ func (m Model) renderTasksDrawer(drawer generated.GuiTasksDrawerFields, width, h
 // tasksDrawerBody is the list: one row per task or subagent, the needs-you row expanded with its request and answers.
 func (m Model) tasksDrawerBody(drawer generated.GuiTasksDrawerFields, width, height int) []string {
 	p := m.palette()
-	surface := lipgloss.NewStyle().Background(p.Surface())
+	surface := lipgloss.NewStyle().Background(p.PopupSurface()).Foreground(p.PopupText())
 	bodyHeight := height
 	prompt := ""
 	if drawer.Prompt != "" && height > 0 {
 		bodyHeight--
 		promptWidth := max(width-listRowGlyphToTitle.cols(), 0)
 		label := sanitizeTerminalText(drawer.Prompt)
-		prompt = padTo(lipgloss.NewStyle().Background(p.Surface()).Foreground(p.Role(generated.ColorRoleNeedsYou)).Bold(true).Render(gap(listRowGlyphToTitle)+clipText(label, promptWidth)), width, surface)
+		prompt = padTo(surface.Foreground(p.Role(generated.ColorRoleNeedsYou)).Bold(true).Render(gap(listRowGlyphToTitle)+clipText(label, promptWidth)), width, surface)
 		if displayWidth(label) <= promptWidth {
 			prompt = m.zones.Mark(tasksStopWitnessZone, prompt)
 		}
@@ -199,22 +200,23 @@ func (m Model) tasksDrawerEmptyLines(empty generated.EmptyList, width int) []str
 func (m Model) tasksDrawerEmptyColors() emptyListColors {
 	p := m.palette()
 	return emptyListColors{
-		surface:       p.Surface(),
-		text:          p.Text(),
-		muted:         p.Muted(),
+		surface:       p.PopupSurface(),
+		text:          p.PopupText(),
+		muted:         p.PopupMutedText(),
 		accent:        p.Accent(),
-		selection:     p.TreeSelection(),
-		selectionText: p.TreeSelectionText(),
+		selection:     p.tasksSelection(true),
+		selectionText: p.PopupText(),
 	}
 }
 
 // tasksDrawerListLines draws the rows, starting low enough that the selected row and its expanded lines are on screen,
 // so a key never acts on a task the user cannot see.
 func (m Model) tasksDrawerListLines(drawer generated.GuiTasksDrawerFields, width, height int) []string {
+	columns := tasksDrawerColumnsForRows(drawer.Rows, width)
 	var lines []string
 	selectedStart, selectedEnd := -1, -1
 	for _, row := range drawer.Rows {
-		rowLines := m.tasksDrawerRowLines(row, width, drawer.Focused != 0)
+		rowLines := m.tasksDrawerRowLines(row, width, drawer.Focused != 0, columns)
 		if row.Flags&tasksDrawerRowFlagSelected != 0 {
 			selectedStart, selectedEnd = len(lines), len(lines)+len(rowLines)
 		}
@@ -231,7 +233,7 @@ func (m Model) tasksDrawerListLines(drawer generated.GuiTasksDrawerFields, width
 // a diff's added and removed lines in their colours.
 func (m Model) tasksDrawerViewLines(drawer generated.GuiTasksDrawerFields, width, height int) []string {
 	p := m.palette()
-	base := lipgloss.NewStyle().Background(p.Surface())
+	base := lipgloss.NewStyle().Background(p.PopupSurface()).Foreground(p.PopupText())
 	inset := base.Render(gap(listRowGlyphToTitle))
 	budget := max(width-listRowGlyphToTitle.cols()-listRowTrailingInset.cols(), 1)
 	label := []string{sanitizeTerminalText(drawer.ViewTitle)}
@@ -242,7 +244,7 @@ func (m Model) tasksDrawerViewLines(drawer generated.GuiTasksDrawerFields, width
 	complete := len(label) <= height
 	for index, part := range takeLines(label, height) {
 		complete = complete && displayWidth(part) <= budget
-		title := padTo(inset+drawerTitleText.style(p).Background(p.Surface()).Render(clipWithEllipsis(part, budget)), width, base)
+		title := padTo(inset+base.Bold(true).Render(clipWithEllipsis(part, budget)), width, base)
 		if drawer.View == tasksDrawerViewDiff && complete && index == len(label)-1 && part != "" {
 			title = m.zones.Mark(tasksDrawerWitnessZone, title)
 		}
@@ -254,7 +256,7 @@ func (m Model) tasksDrawerViewLines(drawer generated.GuiTasksDrawerFields, width
 			break
 		}
 		text := sanitizeTerminalText(line.Text)
-		style := base.Foreground(p.Text())
+		style := base
 		if drawer.View == tasksDrawerViewDiff {
 			switch {
 			case strings.HasPrefix(text, "+"):
@@ -270,22 +272,75 @@ func (m Model) tasksDrawerViewLines(drawer generated.GuiTasksDrawerFields, width
 	return lines
 }
 
-func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focused bool) []string {
+// Reserve the shared trailing columns before fitting a goal. The largest state
+// description that fits beside an identifiable goal determines the state
+// column, including on indented child rows.
+type tasksDrawerColumns struct {
+	stateStart, stateWidth, actionWidth, ageWidth int
+}
+
+func tasksDrawerColumnsForRows(rows []generated.TasksDrawerRow, width int) tasksDrawerColumns {
+	var columns tasksDrawerColumns
+	leadWidth := 0
+	for _, row := range rows {
+		leadWidth = max(leadWidth, displayWidth(tasksDrawerIndent(row))+2*listRowGlyphToTitle.cols()+2)
+		columns.stateWidth = max(columns.stateWidth, displayWidth(sanitizeTerminalText(row.Words)))
+		columns.ageWidth = max(columns.ageWidth, displayWidth(sanitizeTerminalText(row.Age)))
+		if tasksDrawerHasInlineAction(row) {
+			action := row.Actions[0]
+			columns.actionWidth = max(columns.actionWidth, displayWidth(sanitizeTerminalText(action.Key))+drawerKeyToHint.cols()+displayWidth(sanitizeTerminalText(action.Label)))
+		}
+	}
+	metaGap := listRowTitleToMeta.cols()
+	trailing := columns.ageWidth + listRowTrailingInset.cols()
+	if columns.ageWidth > 0 {
+		trailing += metaGap
+	}
+	if columns.actionWidth > 0 {
+		trailing += columns.actionWidth + metaGap
+	}
+	room := max(width-leadWidth-metaGap-trailing, 0)
+	columns.stateWidth = min(columns.stateWidth, max(room-room/3, 1))
+	columns.stateStart = max(width-trailing-columns.stateWidth, leadWidth+metaGap)
+	return columns
+}
+
+func tasksDrawerHasInlineAction(row generated.TasksDrawerRow) bool {
+	return len(row.Actions) > 0 && !(row.Flags&tasksDrawerRowFlagSelected != 0 && len(row.Detail) > 0)
+}
+
+func tasksDrawerIndent(row generated.TasksDrawerRow) string {
+	if row.Depth == 0 {
+		return ""
+	}
+	branch := "├─"
+	if row.Flags&tasksDrawerRowFlagLast != 0 {
+		branch = "└─"
+	}
+	return gap(listRowGlyphToTitle) + branch
+}
+
+func (p palette) tasksSelection(focused bool) color.Color {
+	// Use a restrained tint of the popup selection role. It keeps the popup
+	// foreground readable without competing with the state-coloured edge.
+	amount := 0.2
+	if focused {
+		amount = 0.45
+	}
+	return p.blendSlots(themePopupBG, themePopupSelBG, amount)
+}
+
+func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focused bool, columns tasksDrawerColumns) []string {
 	p := m.palette()
 	selected := row.Flags&tasksDrawerRowFlagSelected != 0
-	// Focus changes the fill, not legibility. The glyph and selection edge still show the state colour.
-	barred := selected && focused
-	background := p.Surface()
-	switch {
-	case barred:
-		background = p.TreeSelection()
-	case selected:
-		background = p.SurfaceAlt()
+	background := p.PopupSurface()
+	if selected {
+		background = p.tasksSelection(focused)
 	}
 	base := lipgloss.NewStyle().Background(background)
-	text := base.Foreground(p.Text())
-	muted := base.Foreground(p.Muted())
-	stateColor := p.Muted()
+	text := base.Foreground(p.PopupText())
+	muted := base.Foreground(p.PopupMutedText())
+	stateColor := p.PopupMutedText()
 	glyph := " "
 	if state, ok := generated.SpineStateFromWire(row.State); ok {
 		stateColor = p.Role(state.Token().Role)
@@ -293,9 +348,6 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 	}
 	glyphStyle := base.Foreground(stateColor)
 	stateStyle := glyphStyle
-	if barred {
-		text = base.Foreground(p.TreeSelectionText())
-	}
 	if selected {
 		muted, stateStyle = text, text
 	}
@@ -305,33 +357,24 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 	if selected {
 		edge = glyphStyle.Render("▌")
 	}
-	indent := ""
-	if row.Depth > 0 {
-		branch := "├─"
-		if row.Flags&tasksDrawerRowFlagLast != 0 {
-			branch = "└─"
+	lead := edge + muted.Render(tasksDrawerIndent(row)) + base.Render(gap(listRowGlyphToTitle)) + glyphStyle.Render(glyph) + base.Render(gap(listRowGlyphToTitle))
+	titleBudget := max(columns.stateStart-lipgloss.Width(lead)-listRowTitleToMeta.cols(), 0)
+	title := text.Bold(selected).Render(clipWithEllipsis(sanitizeTerminalText(row.Title), titleBudget))
+	left := padTo(lead+title, columns.stateStart, base)
+	words := stateStyle.Render(clipWithEllipsis(sanitizeTerminalText(row.Words), columns.stateWidth))
+	left += padTo(words, columns.stateWidth, base)
+	if columns.actionWidth > 0 {
+		action := ""
+		if tasksDrawerHasInlineAction(row) {
+			action, _ = m.tasksDrawerActions(row, row.Actions[:1], base, columns.actionWidth)
 		}
-		indent = muted.Render(gap(listRowGlyphToTitle) + branch)
+		left += base.Render(gap(listRowTitleToMeta)) + padTo(action, columns.actionWidth, base)
 	}
-	lead := edge + indent + base.Render(gap(listRowGlyphToTitle)) + glyphStyle.Render(glyph) + base.Render(gap(listRowGlyphToTitle))
-	titleStyle := text
-	age := muted.Render(sanitizeTerminalText(row.Age))
-	action := ""
-	if len(row.Actions) > 0 && !(selected && len(row.Detail) > 0) {
-		first, _ := m.tasksDrawerActions(row, row.Actions[:1], base, barred, 0)
-		action = first + base.Render(gap(listRowTitleToMeta))
+	if columns.ageWidth > 0 {
+		age := muted.Render(sanitizeTerminalText(row.Age))
+		left += base.Render(gap(listRowTitleToMeta)+strings.Repeat(" ", max(columns.ageWidth-lipgloss.Width(age), 0))) + age
 	}
-	right := action + age + base.Render(gap(listRowTrailingInset))
-	// The title keeps at least a third of the room between the mark and the actions; the words take the rest. A gap
-	// always separates the title from the words and the words from the action, and cut text ends in an ellipsis.
-	room := max(width-lipgloss.Width(lead)-lipgloss.Width(right)-2*listRowTitleToMeta.cols(), 1)
-	wordsBudget := max(room-max(room/3, 1), 1)
-	words := stateStyle.Render(clipWithEllipsis(sanitizeTerminalText(row.Words), wordsBudget))
-	titleBudget := max(room-lipgloss.Width(words), 1)
-	title := titleStyle.Render(clipWithEllipsis(sanitizeTerminalText(row.Title), titleBudget))
-	left := lead + title + base.Render(gap(listRowTitleToMeta)) + words
-	fill := base.Render(strings.Repeat(" ", max(width-lipgloss.Width(left)-lipgloss.Width(right), listRowTitleToMeta.cols())))
-	first := m.zones.Mark(zoneIDTasksDrawerRow(row.ID), fit(left+fill+right, width))
+	first := m.zones.Mark(zoneIDTasksDrawerRow(row.ID), padTo(left, width, base))
 	lines := []string{first}
 	if !selected || len(row.Detail) == 0 {
 		return lines
@@ -357,7 +400,7 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 	}
 	// Answers that do not fit on one line wrap onto the next, so every answer stays visible and clickable.
 	for actions := row.Actions; len(actions) > 0; {
-		answers, kept := m.tasksDrawerActions(row, actions, base, barred, detailBudget)
+		answers, kept := m.tasksDrawerActions(row, actions, base, detailBudget)
 		lines = append(lines, padTo(detailLead+answers, width, base))
 		actions = actions[kept:]
 	}
@@ -367,13 +410,10 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 // tasksDrawerActions draws `key Label` pairs, each its own click target that names the row and the key.
 // Within `budget` columns (0 for no limit) it keeps whole hints, always at least one, and returns how
 // many it kept so the caller can draw the rest on another line.
-func (m Model) tasksDrawerActions(row generated.TasksDrawerRow, actions []generated.TasksDrawerHint, base lipgloss.Style, barred bool, budget int) (string, int) {
+func (m Model) tasksDrawerActions(row generated.TasksDrawerRow, actions []generated.TasksDrawerHint, base lipgloss.Style, budget int) (string, int) {
 	p := m.palette()
-	keyColor, labelColor := p.Accent(), p.Text()
-	switch {
-	case barred:
-		keyColor, labelColor = p.TreeSelectionText(), p.TreeSelectionText()
-	case row.Flags&tasksDrawerRowFlagSelected != 0:
+	keyColor, labelColor := p.Accent(), p.PopupText()
+	if row.Flags&tasksDrawerRowFlagSelected != 0 {
 		keyColor = labelColor
 	}
 	key := base.Foreground(keyColor).Bold(true)
@@ -411,8 +451,8 @@ func clipWithEllipsis(value string, width int) string {
 func (m Model) tasksDrawerTopBorder(drawer generated.GuiTasksDrawerFields, width int, p palette) string {
 	border := m.tasksDrawerBorderStyle(drawer.Focused != 0)
 	edge := lipgloss.RoundedBorder()
-	muted := lipgloss.NewStyle().Foreground(p.Muted()).Background(p.Surface())
-	title := drawerTitleText.style(p).Background(p.Surface())
+	muted := lipgloss.NewStyle().Foreground(p.PopupMutedText()).Background(p.PopupSurface())
+	title := drawerTitleText.style(p).Foreground(p.PopupText()).Background(p.PopupSurface())
 	left := muted.Render(" "+sanitizeTerminalText(drawer.Name)) + muted.Render(gap(drawerTitleToCounts)) + title.Render(sanitizeTerminalText(drawer.Title)+" ")
 	if drawer.Note != "" {
 		left += muted.Render(gap(drawerTitleToCounts) + sanitizeTerminalText(drawer.Note) + " ")
@@ -423,7 +463,7 @@ func (m Model) tasksDrawerTopBorder(drawer generated.GuiTasksDrawerFields, width
 		if !ok {
 			continue
 		}
-		style := lipgloss.NewStyle().Foreground(p.Role(state.Token().Role)).Background(p.Surface())
+		style := lipgloss.NewStyle().Foreground(p.Role(state.Token().Role)).Background(p.PopupSurface())
 		counts = append(counts, style.Render(state.Token().Glyph+gap(spaceXS)+strconv.Itoa(int(count.Count))))
 	}
 	right := ""
@@ -441,8 +481,8 @@ func (m Model) tasksDrawerTopBorder(drawer generated.GuiTasksDrawerFields, width
 func (m Model) tasksDrawerBottomBorder(drawer generated.GuiTasksDrawerFields, width int, p palette) string {
 	border := m.tasksDrawerBorderStyle(drawer.Focused != 0)
 	edge := lipgloss.RoundedBorder()
-	key := lipgloss.NewStyle().Foreground(p.Accent()).Background(p.Surface())
-	label := drawerHintText.style(p).Background(p.Surface())
+	key := lipgloss.NewStyle().Foreground(p.Accent()).Background(p.PopupSurface())
+	label := drawerHintText.style(p).Foreground(p.PopupText()).Background(p.PopupSurface())
 	parts := make([]string, 0, len(drawer.Hints))
 	for _, hint := range drawer.Hints {
 		part := key.Render(sanitizeTerminalText(hint.Key)) + label.Render(gap(drawerKeyToHint)+sanitizeTerminalText(hint.Label))
@@ -467,12 +507,12 @@ func (m Model) tasksDrawerBorderStyle(focused bool) lipgloss.Style {
 	if focused {
 		color = p.Accent()
 	}
-	return lipgloss.NewStyle().Foreground(color).Background(p.Surface())
+	return lipgloss.NewStyle().Foreground(color).Background(p.PopupSurface())
 }
 
 // tasksDrawerFrame is the drawer's border and body inset; its content budget follows them.
 func (m Model) tasksDrawerFrame(focused bool) tasksDrawerBox {
-	return tasksDrawerBox{border: m.tasksDrawerBorderStyle(focused), surface: lipgloss.NewStyle().Background(m.palette().Surface())}
+	return tasksDrawerBox{border: m.tasksDrawerBorderStyle(focused), surface: lipgloss.NewStyle().Background(m.palette().PopupSurface())}
 }
 
 type tasksDrawerBox struct {

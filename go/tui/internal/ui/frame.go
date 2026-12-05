@@ -11,6 +11,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func (m Model) composeFrameWithLayers(content string, menu *lipgloss.Layer) (string, []*lipgloss.Layer, []gutterActHit) {
@@ -53,18 +54,30 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 		lipgloss.NewLayer(content).X(0).Y(0).Z(1),
 	}, overlays...)
 	compositor := lipgloss.NewCompositor(layers...)
-	if menu == nil && len(m.gutterHits) == 0 && !indexed {
+	dimSource := m.tasksDrawerFocusDimming()
+	if menu == nil && len(m.gutterHits) == 0 && !indexed && !dimSource {
 		return compositor.Render(), layers[2:], nil
 	}
+	size := compositor.Bounds().Size()
 	if menu != nil {
-		canvas := lipgloss.NewCanvas(m.width, m.height).Compose(compositor)
+		size = image.Pt(m.width, m.height)
+	}
+	canvas := lipgloss.NewCanvas(size.X, size.Y)
+	if dimSource {
+		// Fade source cells before painting chrome/overlays, preserving the
+		// underlying content, cursor, and presented hit coordinates.
+		canvas.Compose(lipgloss.NewCompositor(layers[:2]...))
+		m.dimTasksSource(canvas)
+		canvas.Compose(lipgloss.NewCompositor(overlays...))
+	} else {
+		canvas.Compose(compositor)
+	}
+	if menu != nil {
 		dimActMenuBackdrop(canvas, m.palette().Text(), m.palette().Role(generated.ColorRoleTextMuted), m.editorBackground())
 		x, y := menu.GetX(), menu.GetY()
 		menu.Draw(canvas, image.Rect(x, y, x+menu.Width(), y+menu.Height()))
 		return m.renderFrameCanvas(canvas, indexed), append(layers[2:], menu), nil
 	}
-	size := compositor.Bounds().Size()
-	canvas := lipgloss.NewCanvas(size.X, size.Y).Compose(compositor)
 	// Check the final cells: split separators, clipping, and higher layers
 	// can replace a sign after the editor row renderer emitted it.
 	hits := m.gutterHits
@@ -104,6 +117,66 @@ func (m Model) renderFrameCanvas(canvas *lipgloss.Canvas, indexed bool) string {
 		}
 	}
 	return canvas.Render()
+}
+
+// Only the visible, focused Tasks split dims the editor. A conversation beside
+// source, the modeline, the sidebar, and the drawer itself are not source.
+func (m Model) tasksDrawerFocusDimming() bool {
+	drawer, visible := m.tasksDrawer()
+	return visible && drawer.Focused != 0 && m.layout.drawer.Width > 0 && m.layout.drawer.Height > 0
+}
+
+func (m Model) dimTasksSource(canvas *lipgloss.Canvas) {
+	text, background := m.palette().Text(), m.editorBackground()
+	type shadeKey struct{ fg, bg uint32 }
+	colors := make(map[shadeKey]color.Color)
+	dim := func(rect uiRect) {
+		bounds := image.Rect(rect.X, rect.Y, rect.X+rect.Width, rect.Y+rect.Height).Intersect(canvas.Bounds())
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			for x := bounds.Min.X; x < bounds.Max.X; x++ {
+				cell := canvas.CellAt(x, y)
+				if cell == nil || cell.Width == 0 || cell.Content == "" || cell.Content == " " {
+					continue
+				}
+				// Do not recolour a reversed cursor/selection cell.
+				if cell.Style.Attrs&uv.AttrReverse != 0 {
+					continue
+				}
+				fg, bg := cell.Style.Fg, cell.Style.Bg
+				if fg == nil {
+					fg = text
+				}
+				if bg == nil {
+					bg = background
+				}
+				fr, fgreen, fb, _ := fg.RGBA()
+				br, bgreen, bb, _ := bg.RGBA()
+				key := shadeKey{(fr>>8)<<16 | (fgreen>>8)<<8 | fb>>8, (br>>8)<<16 | (bgreen>>8)<<8 | bb>>8}
+				shade, ok := colors[key]
+				if !ok {
+					shade = ansi.RGBColor{R: uint8((fr + br) / 2 >> 8), G: uint8((fgreen + bgreen) / 2 >> 8), B: uint8((fb + bb) / 2 >> 8)}
+					colors[key] = shade
+				}
+				cell.Style.Fg = shade
+			}
+		}
+	}
+	if !m.agentChatVisible() {
+		dim(m.layout.body)
+		return
+	}
+	for _, id := range m.windowOrder {
+		if id == protocol.AgentPromptWindowID {
+			continue
+		}
+		window := m.windows[id]
+		if placement, ok := m.semanticWindowPlacement(window); ok {
+			dim(uiRect{X: m.layout.body.X + placement.col, Y: m.layout.body.Y + placement.row, Width: placement.width, Height: placement.height})
+		}
+		if label := m.windowLabelRect(window); label.Width > 0 {
+			dim(label)
+		}
+	}
 }
 
 // Tint composed cells instead of replacing them with an opaque layer, toward

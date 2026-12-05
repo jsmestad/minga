@@ -76,7 +76,25 @@ defmodule MingaEditor.StatusBar.Data do
   """
   @spec from_state(EditorState.t() | map()) :: t()
   @spec from_state(EditorState.t() | map(), WorkspaceIntent.file_identities() | nil) :: t()
-  def from_state(state, file_identities \\ nil) do
+  @spec from_state(
+          EditorState.t() | map(),
+          WorkspaceIntent.file_identities() | nil,
+          Minga.RenderModel.UI.FocusOwner.t() | nil
+        ) :: t()
+  def from_state(state, file_identities \\ nil, focus_owner \\ nil) do
+    focus_owner = focus_owner || derive_focus_owner(state)
+
+    state
+    |> from_window(file_identities)
+    |> with_tasks_focus(focus_owner)
+  end
+
+  @spec derive_focus_owner(EditorState.t() | map()) :: Minga.RenderModel.UI.FocusOwner.t() | nil
+  defp derive_focus_owner(%EditorState{} = state), do: MingaEditor.FocusOwner.derive(state)
+  defp derive_focus_owner(_state), do: nil
+
+  @spec from_window(EditorState.t() | map(), WorkspaceIntent.file_identities() | nil) :: t()
+  defp from_window(state, file_identities) do
     case Map.get(state.workspace.windows.map, state.workspace.windows.active) do
       %{content: {:agent_chat, _conversation_id}} ->
         build_agent_data(state)
@@ -92,6 +110,26 @@ defmodule MingaEditor.StatusBar.Data do
         build_buffer_data(state, state.workspace.buffers.active, %{})
     end
   end
+
+  # Names the focused Tasks drawer while retaining its covered source facts.
+  @spec with_tasks_focus(t(), Minga.RenderModel.UI.FocusOwner.t() | nil) :: t()
+  defp with_tasks_focus(
+         %__MODULE__{common: %Common{status: status} = common, content: content} = data,
+         %Minga.RenderModel.UI.FocusOwner{surface: :tasks}
+       ) do
+    name = Minga.RenderModel.UI.TasksDrawer.buffer_name()
+
+    content =
+      case content do
+        %StatusAgent{} = agent -> %{agent | queue_focused?: false}
+        other -> other
+      end
+
+    status = %{status | file: %{status.file | name: name}, dirty?: false}
+    %{data | common: %{common | status: status}, content: content}
+  end
+
+  defp with_tasks_focus(%__MODULE__{} = data, _focus_owner), do: data
 
   @doc "Attaches GUI-ready configured modeline segments to status bar data."
   @spec with_modeline_segments(t(), Theme.t()) :: t()
