@@ -1678,6 +1678,41 @@ defmodule Minga.Buffer.ProcessTest do
       assert BufferProcess.content(pid) == "Xb\nNEXT"
     end
 
+    test "file insertion rejects a checkpoint after a move or edit/undo round trip" do
+      pid = start_supervised!({BufferProcess, content: "alpha\nbeta\n"})
+      checkpoint = BufferProcess.cursor_checkpoint(pid)
+      BufferProcess.move_to(pid, {1, 1})
+
+      assert {:error, :stale} =
+               BufferProcess.insert_file_lines_if_current(pid, checkpoint, "new\n")
+
+      assert BufferProcess.cursor(pid) == {1, 1}
+      assert BufferProcess.content(pid) == "alpha\nbeta\n"
+
+      BufferProcess.move_to(pid, {0, 0})
+      BufferProcess.insert_text(pid, "x")
+      assert :ok = BufferProcess.undo(pid)
+      assert BufferProcess.cursor(pid) == {0, 0}
+
+      assert {:error, :stale} =
+               BufferProcess.insert_file_lines_if_current(pid, checkpoint, "new\n")
+
+      assert BufferProcess.content(pid) == "alpha\nbeta\n"
+    end
+
+    test "file insertion rejects invalid text without recording an edit" do
+      pid = start_supervised!({BufferProcess, content: "alpha\nbeta\n"})
+      BufferProcess.move_to(pid, {0, 2})
+      checkpoint = BufferProcess.cursor_checkpoint(pid)
+
+      assert {:error, :invalid_range} =
+               BufferProcess.insert_file_lines_if_current(pid, checkpoint, <<255>>)
+
+      assert BufferProcess.cursor_checkpoint(pid) == checkpoint
+      assert BufferProcess.content(pid) == "alpha\nbeta\n"
+      refute BufferProcess.dirty?(pid)
+    end
+
     test "version-checked byte range replacement is Unicode-safe and undoable" do
       {:ok, pid} = BufferProcess.start_link(content: "one café two")
       version = BufferProcess.version(pid)

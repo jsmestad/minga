@@ -99,8 +99,7 @@ defmodule Minga.Editing.Motion.Line do
   @spec origin_operator_range(Readable.t(), position(), origin_motion()) ::
           :empty | {:charwise, position(), position()}
   def origin_operator_range(buf, {line, col}, motion) do
-    text = Readable.line_at(buf, line) || ""
-    text = content_text(text, line + 1 < Readable.line_count(buf))
+    text = line_content(buf, line)
     target = origin_target(text, motion)
 
     if target == col do
@@ -110,6 +109,18 @@ defmodule Minga.Editing.Motion.Line do
       last = Unicode.prev_grapheme_byte_offset(text, max(col, target))
       {:charwise, {line, first}, {line, last}}
     end
+  end
+
+  @doc "Returns the line origin, stopping on the final content character for an entirely blank line."
+  @spec origin_position(Readable.t(), position(), origin_motion()) :: position()
+  def origin_position(buf, {line, _col}, motion) do
+    {line, origin_target(line_content(buf, line), motion)}
+  end
+
+  @spec line_content(Readable.t(), non_neg_integer()) :: String.t()
+  defp line_content(buf, line) do
+    text = Readable.line_at(buf, line) || ""
+    content_text(text, line + 1 < Readable.line_count(buf))
   end
 
   @spec origin_target(String.t(), origin_motion()) :: non_neg_integer()
