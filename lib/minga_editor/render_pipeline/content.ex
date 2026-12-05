@@ -12,6 +12,7 @@ defmodule MingaEditor.RenderPipeline.Content do
   alias MingaEditor.Agent.View.PromptFrame
   alias MingaEditor.Agent.View.PromptProjection
   alias MingaEditor.Agent.PromptInput
+  alias Minga.Core.Decorations
   alias Minga.RenderModel.Cursor
   alias Minga.RenderModel.Window.RowSlotExhaustedError
   alias MingaEditor.Layout
@@ -220,7 +221,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       build_window_model_with_slot_reset(state, scroll, window, render_ctx, plan)
 
     {window_model, window, viewport} = finalize_buffer_presentation(window_model, window, scroll)
-    cursor_info = model_cursor(window_model, scroll)
+    cursor_info = model_cursor(window_model, scroll, render_ctx.decorations)
 
     presentation =
       TextPresentation.settle_scroll(build_result.text_presentation, window_model.scroll_seq)
@@ -295,15 +296,25 @@ defmodule MingaEditor.RenderPipeline.Content do
     {model, Window.set_viewport(window, viewport), viewport}
   end
 
-  defp model_cursor(model, scroll) do
+  defp model_cursor(model, scroll, decorations) do
     if scroll.is_active and model.cursor_visible do
       {row, col, _width, _height} = scroll.win_layout.content
 
-      Cursor.new(
-        row + model.cursor_row,
-        col + scroll.gutter_w + model.cursor_col - model.scroll_left,
-        model.cursor_shape
-      )
+      cursor_col =
+        if scroll.wrap_on do
+          model.cursor_col
+        else
+          Decorations.buf_col_to_display_col(decorations, scroll.cursor_line, scroll.cursor_col)
+        end
+
+      if scroll.wrap_on or
+           Viewport.includes_column?(scroll.viewport, cursor_col, scroll.content_w) do
+        Cursor.new(
+          row + model.cursor_row,
+          col + scroll.gutter_w + cursor_col - model.scroll_left,
+          model.cursor_shape
+        )
+      end
     end
   end
 

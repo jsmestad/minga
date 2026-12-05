@@ -961,8 +961,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp hidden_ranges(_resident, _wrapped?), do: []
 
   # DisplayMap already selected the visible rows, including a partial source group at the top.
-  defp presentation_anchor(%WindowScroll{visible_line_map: %DisplayMap{}} = scroll, nil),
-    do: {scroll, scroll.viewport, 0}
+  defp presentation_anchor(%WindowScroll{visible_line_map: visible_line_map} = scroll, nil)
+       when visible_line_map != nil,
+       do: {scroll, scroll.viewport, 0}
 
   defp presentation_anchor(scroll, nil),
     do:
@@ -3537,9 +3538,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     col = Decorations.buf_col_to_display_col(decorations, line, col)
 
     if is_list(visible_line_map) do
-      shown_line = FoldMap.shown_line(folds, line)
-
-      case Enum.find(entries, &source_selection_entry?(&1, shown_line, shown_line)) do
+      case Enum.find(entries, fn entry ->
+             source_lines = Row.source_lines(entry.row)
+             line >= entry.buf_line and line < entry.buf_line + source_lines
+           end) do
         %VisualRow{display_row: row} -> {row, col, true}
         nil -> {0, col, false}
       end
