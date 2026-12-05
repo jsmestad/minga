@@ -300,7 +300,7 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
     do: {:error, "Could not resolve #{item.label}; no matches were applied"}
 
   @spec verify_search_line(Item.t(), String.t()) :: :ok | {:error, :stale}
-  defp verify_search_line(%Item{id: %{file: _, text: expected}}, text) do
+  defp verify_search_line(%Item{id: %{line: _, text: expected}}, text) do
     if expected == text, do: :ok, else: {:error, :stale}
   end
 
@@ -311,7 +311,7 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
        when is_integer(line) and line > 0 and is_integer(col) and col >= 0,
        do: {path, line - 1, col, :utf8}
 
-  defp location(%Item{id: %{path: path, line: line, index: _}})
+  defp location(%Item{id: %{path: path, line: line, index: _, text: _}})
        when is_integer(line) and line > 0,
        do: {path, line - 1, 0, :utf8}
 

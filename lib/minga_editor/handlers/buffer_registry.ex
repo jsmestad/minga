@@ -51,6 +51,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           {:ok, state(), pid(), open_or_activate_status()} | {:error, term()}
 
   @typep project_open_result :: {:ok, state()} | {:error, state(), term()}
+  @typep conversation_cursor :: :saved_cursor | :positioned_cursor
 
   # ── Public functions ──────────────────────────────────────────────────
 
@@ -327,15 +328,20 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @doc """
   Opens an already running file buffer in the ordinary editor when a conversation is in front.
 
+  Pass `:positioned_cursor` when the caller has already moved the buffer to a
+  checked location. An existing file pane must not restore its earlier cursor.
+
   Returns `:not_from_conversation` for a preview, when no conversation is in front, or for a buffer that is not a local file,
   so the caller keeps its usual destination.
   """
-  @spec open_from_conversation(state(), pid()) :: {:ok, state()} | :not_from_conversation
-  def open_from_conversation(%EditorState{} = state, buffer) when is_pid(buffer) do
+  @spec open_from_conversation(state(), pid(), conversation_cursor()) ::
+          {:ok, state()} | :not_from_conversation
+  def open_from_conversation(%EditorState{} = state, buffer, cursor \\ :saved_cursor)
+      when is_pid(buffer) do
     if conversation_in_front?(state) do
       state = ShellWorkflow.ensure_available(state)
       {metadata, _identity} = prepare_buffer_metadata(state, buffer, :open)
-      present_from_conversation(state, metadata)
+      present_from_conversation(state, metadata, cursor)
     else
       :not_from_conversation
     end
@@ -752,16 +758,34 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   defp current_source_scope(state, {root, activation}),
     do: current_project(state, root, activation)
 
-  @spec focus_conversation_file(state(), pid()) :: {:ok, state()} | {:error, term()}
-  defp focus_conversation_file(state, buffer) do
+  @spec focus_conversation_file(state(), pid(), conversation_cursor()) ::
+          {:ok, state()} | {:error, term()}
+  defp focus_conversation_file(state, buffer, cursor \\ :saved_cursor) do
     case Windows.find_by_buffer(state.workspace.windows, buffer) do
-      {window, _source} ->
-        with {:ok, focused} <- WindowFocus.focus_buffer_result(state, window, buffer),
+      {window_id, window} ->
+        with {:ok, state} <- remember_positioned_cursor(state, window, cursor),
+             {:ok, focused} <- WindowFocus.focus_buffer_result(state, window_id, buffer),
              do: {:ok, monitor_buffer(focused, buffer)}
 
       nil ->
         state |> MingaEditor.Agent.ConversationWorkflow.focus_source() |> show_source_file(buffer)
     end
+  end
+
+  @spec remember_positioned_cursor(state(), Window.t(), conversation_cursor()) ::
+          {:ok, state()} | {:error, :buffer_unavailable}
+  defp remember_positioned_cursor(state, _window, :saved_cursor), do: {:ok, state}
+
+  defp remember_positioned_cursor(
+         state,
+         %Window{content: {:buffer, buffer}} = window,
+         :positioned_cursor
+       ) do
+    target = Window.remember_cursor(window, Buffer.cursor_checkpoint(buffer))
+    workspace = SessionState.replace_window(state.workspace, window.id, target)
+    {:ok, %{state | workspace: workspace}}
+  catch
+    :exit, _reason -> {:error, :buffer_unavailable}
   end
 
   @spec show_source_file(state(), pid()) :: {:ok, state()} | {:error, :source_pane_unavailable}
@@ -856,16 +880,18 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   # A confirmed open of a local file leaves the conversation for an ordinary file pane.
   # Previews, scratch buffers and remote files keep their existing destination.
-  @spec present_from_conversation(state(), BufferMetadata.t()) ::
+  @spec present_from_conversation(state(), BufferMetadata.t(), conversation_cursor()) ::
           {:ok, state()} | :not_from_conversation
-  defp present_from_conversation(state, %BufferMetadata{
-         context: :open,
-         path: path,
-         buffer_pid: buffer
-       })
+  defp present_from_conversation(state, metadata, cursor \\ :saved_cursor)
+
+  defp present_from_conversation(
+         state,
+         %BufferMetadata{context: :open, path: path, buffer_pid: buffer},
+         cursor
+       )
        when is_binary(path) do
     if conversation_in_front?(state) and local_file_buffer?(buffer) do
-      case focus_conversation_file(state, buffer) do
+      case focus_conversation_file(state, buffer, cursor) do
         {:ok, _opened} = result -> result
         {:error, _reason} -> :not_from_conversation
       end
@@ -874,7 +900,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
-  defp present_from_conversation(_state, _metadata), do: :not_from_conversation
+  defp present_from_conversation(_state, _metadata, _cursor), do: :not_from_conversation
 
   @spec local_file_buffer?(pid()) :: boolean()
   defp local_file_buffer?(buffer) do
