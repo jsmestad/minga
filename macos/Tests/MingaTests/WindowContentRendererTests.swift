@@ -134,6 +134,17 @@ struct DisplayColumnMappingTests {
         #expect(styledRange == NSRange(location: attributed.length - 1, length: 1))
     }
 
+    @Test("a styled emoji cut by the right edge does not duplicate the preceding text")
+    @MainActor func droppedEmojiDoesNotLeaveStyle() throws {
+        guard let renderer = makeRenderer() else { return }
+        let span = GUIHighlightSpan(startCol: 1, endCol: 3, fg: 0xFF0000, bg: 0, attrs: 0x04, fontWeight: 0, fontId: 0)
+        let row = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "a😀b", spans: [span])
+        let clipped = ResidentRenderPreparation.clip(row: row, scrollLeft: 0, viewportCols: 2)
+        let attributed = renderer.buildAttributedString(text: clipped.text, spans: clipped.spans)
+        try #require(attributed.string == "a")
+        #expect(attributed.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil)
+    }
+
     @Test("buildAttributedString with gap between spans fills with default style")
     @MainActor func gapBetweenSpans() throws {
         guard let renderer = makeRenderer() else { return }

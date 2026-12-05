@@ -116,27 +116,22 @@ public enum ResidentRenderPreparation {
         var end = text.endIndex
         // Stop at the right edge, keeping zero-width graphemes at either slice boundary.
         while clipWidth > 0, index < text.endIndex {
-            let width = GUIDisplayColumnMap.width(of: text[index])
-            if column >= clipLimit, width > 0 {
+            let nextColumn = column + GUIDisplayColumnMap.width(of: text[index])
+            // Drop a glyph that crosses the right edge. Its columns cannot carry spans in the slice.
+            if nextColumn > clipLimit {
                 end = index
                 break
             }
-            let nextColumn = column + width
             if start == text.endIndex, column <= clipStart,
-               clipStart < nextColumn || (width == 0 && clipStart == column) {
+               clipStart < nextColumn || clipStart == column {
                 start = index
                 firstGlyphColumn = column
-            }
-            if clipLimit < nextColumn {
-                end = index
-                column = clipLimit
-                break
             }
             column = nextColumn
             index = text.index(after: index)
         }
-        let clipEnd = min(clipLimit, column)
-        guard clipStart < clipEnd || start < end else {
+        let clipEnd = column
+        guard start < end else {
             return (rebuilt(row, text: "", spans: [], startColumn: clipStart, endColumn: clipStart,
                             startUTF16: text.utf16.count), text.utf16.count, clipStart)
         }

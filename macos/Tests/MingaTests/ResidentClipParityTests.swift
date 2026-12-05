@@ -94,6 +94,21 @@ struct ResidentClipParityTests {
         #expect(bColumnInPane == Int(content.cursorCol) - Int(content.scrollLeft))
     }
 
+    @Test("a right-clipped emoji leaves no highlight beyond the retained text")
+    func rightClippedEmojiDropsItsSpan() throws {
+        let row = Self.row(text: "a😀b", spans: [Self.span(1, 3)])
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            rowStoreMode: .resident, rows: [row], selection: nil,
+            searchMatches: [], diagnosticUnderlines: [], documentHighlights: []
+        )
+        let command = try #require(ResidentRenderPreparation.prepare(
+            content: content, fallbackVisibleRows: 1, overscanRows: 0, viewportCols: 2
+        ).commands.first)
+        #expect(command.row.text == "a")
+        #expect(command.row.spans.isEmpty)
+    }
+
     @Test("random rows clip identically to the rebuilding reference")
     func randomRowsMatchReference() {
         var random = SplitMix64(seed: 0x5EED_C11F)
@@ -160,22 +175,17 @@ struct ResidentClipParityTests {
             for index in text.indices {
                 let nextIndex = text.index(after: index)
                 let nextColumn = columns.displayColumn(atUTF16Offset: nextIndex.utf16Offset(in: text))
-                if column >= clipLimit, nextColumn > column {
+                if nextColumn > clipLimit {
                     end = index
                     break
                 }
                 if start == text.endIndex, column <= clipStart,
-                   clipStart < nextColumn || (nextColumn == column && clipStart == column) { start = index }
-                if clipLimit < nextColumn {
-                    end = index
-                    column = clipLimit
-                    break
-                }
+                   clipStart < nextColumn || clipStart == column { start = index }
                 column = nextColumn
             }
         }
-        let clipEnd = min(clipLimit, column)
-        guard clipStart < clipEnd || start < end else {
+        let clipEnd = column
+        guard start < end else {
             return (referenceRebuilt(row, text: "", spans: [], startColumn: clipStart, endColumn: clipStart,
                                      startUTF16: text.utf16.count), text.utf16.count, clipStart)
         }
