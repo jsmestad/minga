@@ -1,5 +1,13 @@
 import SwiftUI
 
+struct AgentChatHeaderBoundsKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 public struct AgentChatHeaderView: View {
     public enum Action: Equatable, Sendable {
         case executeCommand(name: String)
@@ -18,33 +26,49 @@ public struct AgentChatHeaderView: View {
     @State private var isHelpHovered: Bool = false
 
     public var body: some View {
-        // The full row is chosen whenever its ideal width fits, so wide panes
-        // keep every labelled control. Narrower panes first drop the labels,
-        // then move the commands into one menu while the model name truncates.
-        if !state.title.isEmpty {
-            HStack {
-                Text(state.title)
-                    .font(Typography.font(.emphasis))
-                    .foregroundStyle(theme.agentTextFg)
-                    .lineLimit(1)
-                    .help(state.title)
-                Spacer(minLength: 0)
+        VStack(spacing: 0) {
+            if !state.title.isEmpty {
+                HStack {
+                    Text(state.title)
+                        .font(Typography.font(.emphasis))
+                        .foregroundStyle(theme.agentTextFg)
+                        .lineLimit(1)
+                        .help(state.title)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Spacing.lg)
+                .padding(.top, Spacing.sm)
             }
-            .padding(.horizontal, Spacing.lg)
-            .padding(.top, Spacing.sm)
-            .background(theme.agentHeaderBg)
-        }
-        ViewThatFits(in: .horizontal) {
-            fullRow
-            iconRow
-            compactRow
-        }
-        .padding(.top, state.title.isEmpty ? 0 : Spacing.xs)
-        .background(theme.agentHeaderBg)
+            // Wide panes keep labelled controls; narrower ones drop labels before using the menu.
+            ViewThatFits(in: .horizontal) {
+                fullRow
+                iconRow
+                compactRow
+            }
+            .padding(.top, state.title.isEmpty ? 0 : Spacing.xs)
 
-        Rectangle()
-            .fill(theme.agentCodeBorder.opacity(0.3))
-            .frame(height: 1)
+            Color.clear.frame(height: Self.ruleHeight)
+        }
+        .background { Surface() }
+        .anchorPreference(key: AgentChatHeaderBoundsKey.self, value: .bounds) { $0 }
+    }
+
+    private static let ruleHeight: CGFloat = 1
+
+    /// The same paint fills the control row and the strips outside its layout bounds.
+    struct Surface: View {
+        @Environment(\.themeColors) private var theme
+
+        var body: some View {
+            VStack(spacing: 0) {
+                theme.agentHeaderBg
+                theme.agentCodeBorder.opacity(0.3)
+                    .frame(height: AgentChatHeaderView.ruleHeight)
+                    .background(theme.agentPanelBg)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 
     private var fullRow: some View {
