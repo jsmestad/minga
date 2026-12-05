@@ -43,6 +43,53 @@ defmodule MingaEditor.WindowNeighborTest do
     assert :error = WindowTree.focus_neighbor(@diagonal, 2, :up, @sideways)
   end
 
+  test "a squeezed nested split may have touching panes with no separator cell" do
+    tree =
+      {:split, :vertical, {:leaf, 1},
+       {:split, :vertical, {:split, :vertical, {:leaf, 2}, {:leaf, 3}, 4}, {:leaf, 4}, 0}, 0}
+
+    screen = {5, 2, 13, 22}
+
+    assert WindowTree.layout(tree, screen) == [
+             {1, {5, 2, 6, 22}},
+             {2, {5, 9, 1, 22}},
+             {3, {5, 11, 1, 22}},
+             {4, {5, 12, 3, 22}}
+           ]
+
+    assert {:ok, 4} = WindowTree.focus_neighbor(tree, 3, :right, screen)
+    assert {:ok, 3} = WindowTree.focus_neighbor(tree, 4, :left, screen)
+    assert {:ok, 3} = WindowTree.focus_neighbor(tree, 2, :right, screen)
+    assert {:ok, 2} = WindowTree.focus_neighbor(tree, 3, :left, screen)
+  end
+
+  test "a touching one-cell pane blocks any pane a cell farther away on the same ray" do
+    inner = {:split, :vertical, {:leaf, 2}, {:leaf, 3}, 4}
+    packed = {:split, :vertical, inner, {:leaf, 4}, 0}
+    tree = {:split, :vertical, {:leaf, 1}, {:split, :vertical, packed, {:leaf, 5}, 0}, 0}
+    screen = {0, 0, 10, 22}
+
+    # Minimum widths can also change physical order relative to tree order.
+    # Panes 2, 4, 3, 5 touch in that order, so no move can jump over 4 or 3.
+    assert {:ok, 4} = WindowTree.focus_neighbor(tree, 2, :right, screen)
+    assert {:ok, 3} = WindowTree.focus_neighbor(tree, 4, :right, screen)
+    assert {:ok, 5} = WindowTree.focus_neighbor(tree, 3, :right, screen)
+    assert {:ok, 3} = WindowTree.focus_neighbor(tree, 5, :left, screen)
+    assert {:ok, 4} = WindowTree.focus_neighbor(tree, 3, :left, screen)
+    assert {:ok, 2} = WindowTree.focus_neighbor(tree, 4, :left, screen)
+  end
+
+  test "a collapsed pane cannot become a focus target or its own neighbor" do
+    horizontal = {:split, :horizontal, {:leaf, 1}, {:leaf, 2}, 0}
+    vertical = {:split, :vertical, {:leaf, 1}, {:leaf, 2}, 0}
+
+    for {tree, screen} <- [{horizontal, {0, 0, 10, 1}}, {vertical, {0, 0, 2, 10}}],
+        id <- [1, 2],
+        direction <- [:left, :right, :up, :down] do
+      assert :error = WindowTree.focus_neighbor(tree, id, direction, screen)
+    end
+  end
+
   test "resizing a split changes which pane covers the midpoint" do
     {r, c, _, _} = @sideways
     assert {:ok, target} = WindowTree.separator_at(@left, @sideways, r + 10, c + 6)

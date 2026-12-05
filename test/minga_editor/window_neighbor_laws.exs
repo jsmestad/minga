@@ -14,6 +14,11 @@ defmodule MingaEditor.WindowNeighborLaws do
     law(no_skip_left(), expects: skip_left() === {{:ok, 3}, {:ok, 1}, :error}, proof: ~LEAN"rfl")
 
     law(no_skip_up(), expects: skip_up() === {{:ok, 3}, {:ok, 1}, :error}, proof: ~LEAN"rfl")
+
+    law(squeezed_edge(),
+      expects: touching_moves() === {{:ok, 4}, {:ok, 3}, {:ok, 3}},
+      proof: ~LEAN"rfl"
+    )
   end
 
   laws "only positive overlap is eligible, and reverse moves require a unique edge" do
@@ -42,6 +47,16 @@ defmodule MingaEditor.WindowNeighborLaws do
     {WindowTree.focus_neighbor(tree, 4, :up, screen),
      WindowTree.focus_neighbor(tree, 3, :up, screen),
      WindowTree.focus_neighbor(tree, 1, :up, screen)}
+  end
+
+  defp touching_moves do
+    middle = {:split, :vertical, {:leaf, 2}, {:leaf, 3}, 4}
+    tree = {:split, :vertical, {:leaf, 1}, {:split, :vertical, middle, {:leaf, 4}, 0}, 0}
+    screen = {5, 2, 13, 22}
+
+    {WindowTree.focus_neighbor(tree, 3, :right, screen),
+     WindowTree.focus_neighbor(tree, 4, :left, screen),
+     WindowTree.focus_neighbor(tree, 2, :right, screen)}
   end
 
   defp diagonal do

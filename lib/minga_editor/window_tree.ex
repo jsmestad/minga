@@ -210,10 +210,10 @@ defmodule MingaEditor.WindowTree do
   @doc """
   Finds the neighbor window id when moving from `from_id` in the given direction.
 
-  Only windows sharing the requested edge (across the separator for left/right)
-  are eligible. If several share it, prefer the pane nearest the midpoint of
-  that edge, breaking ties in layout order. This is a geometric policy, not
-  Vim's cursor-position tie break.
+  Only windows sharing the requested edge (normally across a separator for
+  left/right) are eligible. Prefer the pane nearest the source edge's
+  midpoint, then the smaller gap, then layout order. This is a geometric
+  policy, not Vim's cursor-position tie break.
 
   Returns `{:ok, neighbor_id}` or `:error` if there is no neighbor.
   """
@@ -239,9 +239,9 @@ defmodule MingaEditor.WindowTree do
 
   defp best_neighbor([{id, rect} | rest], from_rect, direction, best) do
     best =
-      case neighbor_distance(from_rect, rect, direction) do
+      case neighbor_score(from_rect, rect, direction) do
         nil -> best
-        distance -> prefer_neighbor(best, id, distance)
+        score -> prefer_neighbor(best, id, score)
       end
 
     best_neighbor(rest, from_rect, direction, best)
@@ -251,31 +251,36 @@ defmodule MingaEditor.WindowTree do
   defp prefer_neighbor({_previous, score}, id, better) when better < score, do: {id, better}
   defp prefer_neighbor(best, _id, _score), do: best
 
-  defp neighbor_distance({_fr, _fc, fw, fh}, {_r, _c, w, h}, _direction)
+  defp neighbor_score({_fr, _fc, fw, fh}, {_r, _c, w, h}, _direction)
        when fw <= 0 or fh <= 0 or w <= 0 or h <= 0,
        do: nil
 
-  defp neighbor_distance({fr, fc, _fw, fh}, {r, c, w, h}, :left) when c + w + 1 == fc,
-    do: edge_distance(fr, fh, r, h)
+  # On a squeezed layout, minimum pane sizes may consume the separator column.
+  # When the same ray crosses two such panes, the touching pane wins the tie.
+  defp neighbor_score({fr, fc, _fw, fh}, {r, c, w, h}, :left)
+       when c + w <= fc and c + w + 1 >= fc,
+       do: edge_score(fr, fh, r, h, fc - c - w)
 
-  defp neighbor_distance({fr, fc, fw, fh}, {r, c, _w, h}, :right) when fc + fw + 1 == c,
-    do: edge_distance(fr, fh, r, h)
+  defp neighbor_score({fr, fc, fw, fh}, {r, c, _w, h}, :right)
+       when fc + fw <= c and fc + fw + 1 >= c,
+       do: edge_score(fr, fh, r, h, c - fc - fw)
 
-  defp neighbor_distance({fr, fc, fw, _fh}, {r, c, w, h}, :up) when r + h == fr,
-    do: edge_distance(fc, fw, c, w)
+  defp neighbor_score({fr, fc, fw, _fh}, {r, c, w, h}, :up) when r + h == fr,
+    do: edge_score(fc, fw, c, w, 0)
 
-  defp neighbor_distance({fr, fc, fw, fh}, {r, c, w, _h}, :down) when fr + fh == r,
-    do: edge_distance(fc, fw, c, w)
+  defp neighbor_score({fr, fc, fw, fh}, {r, c, w, _h}, :down) when fr + fh == r,
+    do: edge_score(fc, fw, c, w, 0)
 
-  defp neighbor_distance(_from_rect, _rect, _direction), do: nil
+  defp neighbor_score(_from_rect, _rect, _direction), do: nil
 
-  defp edge_distance(from, from_size, start, size)
+  defp edge_score(from, from_size, start, size, gap)
        when from < start + size and start < from + from_size do
     midpoint = from + div(from_size, 2)
-    max(max(start - midpoint, midpoint - (start + size - 1)), 0)
+    distance = max(max(start - midpoint, midpoint - (start + size - 1)), 0)
+    {distance, gap}
   end
 
-  defp edge_distance(_from, _from_size, _start, _size), do: nil
+  defp edge_score(_from, _from_size, _start, _size, _gap), do: nil
 
   # ── Hit testing ────────────────────────────────────────────────────────────
 
