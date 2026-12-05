@@ -12,6 +12,8 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias Minga.Buffer
+  alias Minga.Buffer.Document
+  alias Minga.Buffer.Lines
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef, as: ProjectFileRef
   alias Minga.Config
@@ -701,15 +703,15 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   def execute(
         %{workspace: %{buffers: %{active: buffer}, editing: %{mode_state: mode}}} = state,
-        {:execute_ex_command, {command, :visual, argument}}
+        {:execute_ex_command, {:normal, :visual, argument}}
       )
-      when is_pid(buffer) and command in [:sort, :normal] do
+      when is_pid(buffer) do
     case mode do
       %Minga.Mode.CommandState{visual_lines: {^buffer, version, first, last}} ->
         if Buffer.version(buffer) == version do
           execute(
             state,
-            {:execute_ex_command, {command, {:absolute, first + 1, last + 1}, argument}}
+            {:execute_ex_command, {:normal, {:absolute, first + 1, last + 1}, argument}}
           )
         else
           stale_ex_selection(state)
@@ -3071,37 +3073,81 @@ defmodule MingaEditor.Commands.BufferManagement do
           Minga.Command.Parser.sort_flag()
         ]) :: state()
   defp execute_sort(state, buf, range, flags) do
-    total_lines = Buffer.line_count(buf)
-    {start_line, end_line} = resolve_range(range, buf, total_lines)
+    with {:ok, {:lines, address, expected}} <-
+           ex_line_target(state.workspace.editing.mode_state, buf, range),
+         {:ok, doc, version} <- sort_snapshot(buf, expected) do
+      last_row = Document.line_count(doc) - 1
+      final = if Document.ends_with_newline?(doc), do: last_row - 1, else: last_row
 
-    if start_line < 0 or end_line >= total_lines or start_line > end_line do
-      NoticeWorkflow.publish(
-        state,
-        "Invalid range: #{start_line + 1},#{end_line + 1}"
-      )
+      {first, last} =
+        case address do
+          :whole -> {0, final}
+          :last -> {final, final}
+          {a, b} when is_integer(expected) -> {min(a, final), min(b, final)}
+          rows -> rows
+        end
+
+      if first < 0 or first > last or last > final do
+        NoticeWorkflow.publish(state, "Invalid range: #{first + 1},#{last + 1}")
+      else
+        sort_addressed_lines(state, buf, doc, version, first, last, flags)
+      end
     else
-      content = Buffer.content(buf)
-      lines = String.split(content, "\n")
-
-      sorted_lines = do_sort(lines, start_line, end_line, flags)
-      new_content = Enum.join(sorted_lines, "\n")
-
-      Buffer.replace_content(buf, new_content)
-
-      NoticeWorkflow.publish(
-        state,
-        "Sorted lines #{start_line + 1}-#{end_line + 1}"
-      )
+      {:error, :stale_selection} -> stale_ex_selection(state)
     end
   end
 
-  @spec do_sort([String.t()], non_neg_integer(), non_neg_integer(), [
-          Minga.Command.Parser.sort_flag()
-        ]) :: [String.t()]
-  defp do_sort(lines, start_line, end_line, flags) do
-    {prefix, rest} = Enum.split(lines, start_line)
-    {selected, suffix} = Enum.split(rest, end_line - start_line + 1)
+  @spec sort_snapshot(pid(), :current | non_neg_integer()) ::
+          {:ok, Document.t(), non_neg_integer()} | {:error, :stale_selection}
+  defp sort_snapshot(buffer, expected) do
+    {doc, version} = Buffer.snapshot_with_version(buffer)
 
+    if expected in [:current, version],
+      do: {:ok, doc, version},
+      else: {:error, :stale_selection}
+  end
+
+  @spec sort_addressed_lines(
+          state(),
+          pid(),
+          Document.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          [Minga.Command.Parser.sort_flag()]
+        ) :: state()
+  defp sort_addressed_lines(state, buf, doc, version, first, last, flags) do
+    start = Lines.start_of(doc, first)
+    stop = Lines.start_of(doc, last) + Lines.content_length(doc, last)
+    original = Document.slice_byte_range(doc, start, stop - start)
+    separators = ["\r\n", "\n"]
+    lines = :binary.split(original, separators, [:global])
+    [head | tail] = sorted = do_sort(lines, flags)
+
+    {length, replacement} =
+      if sorted == lines do
+        {0, ""}
+      else
+        endings = :binary.matches(original, separators)
+
+        following =
+          Enum.zip_with(endings, tail, fn {pos, len}, line ->
+            [binary_part(original, pos, len), line]
+          end)
+
+        {byte_size(original), IO.iodata_to_binary([head | following])}
+      end
+
+    case Buffer.replace_byte_range_if_version(buf, version, {first, 0}, length, replacement) do
+      {:ok, _version} -> NoticeWorkflow.publish(state, "Sorted lines #{first + 1}-#{last + 1}")
+      {:error, :stale} -> stale_ex_selection(state)
+      {:error, :read_only} -> NoticeWorkflow.publish(state, "Buffer is read-only, sort skipped")
+      {:error, :invalid_range} -> NoticeWorkflow.publish(state, "Invalid sort range")
+    end
+  end
+
+  @spec do_sort([String.t()], [Minga.Command.Parser.sort_flag()]) :: [String.t()]
+  defp do_sort(selected, flags) do
     sorted =
       if :numeric in flags do
         Enum.sort_by(selected, &numeric_sort_key/1)
@@ -3110,8 +3156,7 @@ defmodule MingaEditor.Commands.BufferManagement do
       end
 
     sorted = if :reverse in flags, do: Enum.reverse(sorted), else: sorted
-    sorted = if :unique in flags, do: Enum.uniq(sorted), else: sorted
-    prefix ++ sorted ++ suffix
+    if :unique in flags, do: Enum.uniq(sorted), else: sorted
   end
 
   @spec numeric_sort_key(String.t()) :: integer()

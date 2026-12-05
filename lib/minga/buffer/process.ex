@@ -2014,6 +2014,10 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :snapshot)
   end
 
+  @doc "Captures the indexed document and its version in one buffer turn."
+  @spec snapshot_with_version(GenServer.server()) :: {Document.t(), non_neg_integer()}
+  def snapshot_with_version(server), do: GenServer.call(server, :snapshot_with_version)
+
   @doc """
   Replaces the internal gap buffer with a new one, pushing the old buffer
   onto the undo stack and marking the buffer dirty.
@@ -3731,6 +3735,11 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:snapshot, _from, state) do
     {:reply, state.document, state}
+  end
+
+  def handle_call(:snapshot_with_version, _from, state) do
+    state = refresh_minga_only(state)
+    {:reply, {state.document, BufState.version(state)}, state}
   end
 
   def handle_call({:commit_snapshot, _new_buf}, _from, %{read_only: true} = state) do
