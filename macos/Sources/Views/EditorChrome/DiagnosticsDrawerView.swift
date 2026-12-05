@@ -44,12 +44,13 @@ public struct DiagnosticsDrawerView: View {
                     .padding(.horizontal, Spacing.lg)
                     .padding(.vertical, Spacing.sm)
                 }
-                .onChange(of: drawer.selectedID, initial: true) { _, id in
-                    if id != 0 { proxy.scrollTo(id) }
-                }
-                .onChange(of: drawer.empty?.selected, initial: true) { _, selected in
-                    if let selected { proxy.scrollTo(Int(selected)) }
-                }
+                .modifier(RetainListDrawerViewport(
+                    viewport: state.viewport,
+                    key: .diagnostics(offer: drawer.offer, selected: drawer.selectedID, emptySelection: drawer.empty?.selected)
+                ) {
+                    if drawer.selectedID != 0 { proxy.scrollTo(drawer.selectedID) }
+                    if let selected = drawer.empty?.selected { proxy.scrollTo(Int(selected)) }
+                })
             }
         }
         .frame(height: max(availableHeight * TasksDrawerMetrics.defaultShare, TasksDrawerMetrics.minimumHeight))

@@ -44,9 +44,12 @@ public struct QuickfixDrawerView: View {
                     .padding(.horizontal, Spacing.lg)
                     .padding(.vertical, Spacing.sm)
                 }
-                .onChange(of: drawer.selectedID, initial: true) { _, id in
-                    if id != 0 { proxy.scrollTo(id) }
-                }
+                .modifier(RetainListDrawerViewport(
+                    viewport: state.viewport,
+                    key: .quickfix(offer: drawer.offer, selected: drawer.selectedID)
+                ) {
+                    if drawer.selectedID != 0 { proxy.scrollTo(drawer.selectedID) }
+                })
             }
         }
         .frame(height: max(availableHeight * TasksDrawerMetrics.defaultShare, TasksDrawerMetrics.minimumHeight))

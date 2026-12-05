@@ -5,6 +5,7 @@ import Observation
 @Observable
 public final class QuickfixDrawerState {
     public private(set) var drawer: Wire.QuickfixDrawer = .hidden
+    @ObservationIgnored let viewport = ListDrawerViewport()
 
     public init() {}
 
@@ -21,6 +22,7 @@ public final class QuickfixDrawerState {
 
     /// Clears resident rows when the frontend loses its committed base.
     public func hide() {
+        viewport.reset()
         update(.hidden)
     }
 }

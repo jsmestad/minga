@@ -13,6 +13,7 @@ public final class TasksDrawerState {
     public private(set) var drawer: Wire.TasksDrawer
     @ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()
     @ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()
+    @ObservationIgnored let viewport = ListDrawerViewport()
     /// A presentation preference, retained while another drawer covers Tasks.
     public private(set) var heightShare: CGFloat = TasksDrawerMetrics.defaultShare
 
@@ -33,6 +34,7 @@ public final class TasksDrawerState {
     public func hide() {
         keyboardPresentation.reset()
         requestPresentation.reset()
+        viewport.reset()
         update(.hidden)
     }
 }

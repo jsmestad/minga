@@ -81,9 +81,14 @@ struct FocusReplayWindowTests {
         }
     }
 
-    @Test("A switcher commit mounts one query above the modeline and restores the covered drawer")
-    func switcherDrawerFocusAndPlacement() async throws {
-        let application = try await FocusTestApplicationScope("switcher_drawer")
+    enum CoveredDrawer: CaseIterable, Sendable {
+        case tasks, diagnostics, quickfix
+    }
+
+    @Test("A switcher commit mounts one query above the modeline and restores the covered reading position",
+          arguments: CoveredDrawer.allCases)
+    func switcherDrawerFocusAndPlacement(_ covered: CoveredDrawer) async throws {
+        let application = try await FocusTestApplicationScope("switcher_drawer_\(covered)")
         defer { application.close() }
         let recorder = AnatomyPartRecorder()
         AnatomyPartRecorder.shared = recorder
@@ -104,16 +109,59 @@ struct FocusReplayWindowTests {
         editor.focusPolicy.firstFrameDidRender()
         _ = editor.focusPolicy.requestPresentationFocus()
 
-        let tasks = Wire.TasksDrawer(
-            visible: true, focused: false, name: "*minga-tasks*", title: "Minga Tasks", note: "",
-            counts: [(.working, 1), (.done, 1)], hints: [],
-            rows: [
-                .init(id: "working", depth: 0, isLastChild: false, isSelected: false, state: .working,
-                      title: "First task", words: "Working", age: "1m", detail: [], actions: []),
-                .init(id: "retained", depth: 0, isLastChild: false, isSelected: true, state: .done,
-                      title: "Retained task", words: "Done", age: "2m", detail: [], actions: [])
-            ]
-        )
+        let title: String
+        let hidden: RenderCommand
+        switch covered {
+        case .tasks:
+            title = "Minga Tasks"
+            hidden = .guiTasksDrawer(.hidden)
+            context.gui.tasksDrawerState.resizePresentation(to: 0.6)
+        case .diagnostics:
+            title = "Diagnostics"
+            hidden = .guiDiagnosticsDrawer(.hidden)
+        case .quickfix:
+            title = "Quickfix"
+            hidden = .guiQuickfixDrawer(.hidden)
+        }
+        func drawerCommand(selected: Int) -> RenderCommand {
+            switch covered {
+            case .tasks:
+                return .guiTasksDrawer(.init(
+                    visible: true, focused: true, name: "*minga-tasks*", title: title, note: "",
+                    counts: [(.working, 80)], hints: [],
+                    rows: (1...80).map { index in
+                        .init(id: "task-\(index)", depth: 0, isLastChild: false, isSelected: index == selected,
+                              state: .working, title: "Task \(index)", words: "Working",
+                              age: "1m", detail: [], actions: [])
+                    }
+                ))
+            case .diagnostics:
+                return .guiDiagnosticsDrawer(.init(
+                    offer: 41, focused: true, selectedID: UInt64(selected), title: title,
+                    hints: [], empty: nil, replaceRows: true,
+                    rows: (1...80).map { index in
+                        .init(id: UInt64(index), severity: 1, message: "Diagnostic \(index)",
+                              location: "\(index):1", producer: "test")
+                    }
+                ))
+            case .quickfix:
+                return .guiQuickfixDrawer(.init(
+                    offer: 42, focused: true, selectedID: UInt32(selected), currentID: 1, title: title,
+                    hints: [], replaceRows: true,
+                    rows: (1...80).map { index in
+                        .init(id: UInt32(index), location: "file.txt:\(index)", text: "Match \(index)")
+                    }
+                ))
+            }
+        }
+        func selectedID() -> Int? {
+            switch covered {
+            case .tasks:
+                return context.gui.tasksDrawerState.drawer.rows.firstIndex(where: \.isSelected).map { $0 + 1 }
+            case .diagnostics: return Int(context.gui.diagnosticsDrawerState.drawer.selectedID)
+            case .quickfix: return Int(context.gui.quickfixDrawerState.drawer.selectedID)
+            }
+        }
         let editorOwner = Wire.FocusOwner(responder: 0, surface: 0, windowID: 1, generation: 0)
         let pickerOwner = Wire.FocusOwner(responder: 1, surface: 8, windowID: 1, generation: 3)
         func commit(_ sequence: UInt32, _ commands: [RenderCommand]) throws {
@@ -131,11 +179,60 @@ struct FocusReplayWindowTests {
             }
             return try #require(recorder.frames.first { $0.name == name && (text == nil || $0.text == text) })
         }
-        // A resize is a local presentation preference, not part of a BEAM drawer offer.
-        context.gui.tasksDrawerState.resizePresentation(to: 0.6)
-        try commit(2, [.guiTasksDrawer(tasks), .guiFocusOwner(editorOwner)])
-        _ = try await settlePart("drawer.title", text: "Minga Tasks")
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, let document = scroll.documentView,
+               document.bounds.height > scroll.contentView.bounds.height { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        func distance(_ scroll: NSScrollView) -> CGFloat {
+            scroll.contentView.bounds.origin.y + scroll.contentInsets.top
+        }
+        func settleScroll(where predicate: (NSScrollView) -> Bool) async throws -> NSScrollView {
+            for _ in 0..<100 {
+                host.layoutSubtreeIfNeeded()
+                if let scroll = scrollView(in: host), predicate(scroll) { return scroll }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let scroll = try #require(scrollView(in: host), "The mounted drawer must have a native scroll view")
+            try #require(predicate(scroll), "Drawer scroll did not settle: offset=\(distance(scroll))")
+            return scroll
+        }
+
+        func waitForVisibleRow(_ index: Int, in drawer: AnatomyPartFrame) async throws {
+            let rowTitle: String = switch covered {
+            case .tasks: "Task \(index)"
+            case .diagnostics: "Diagnostic \(index)"
+            case .quickfix: "file.txt:\(index)"
+            }
+            func isVisible() -> Bool {
+                recorder.frames.contains {
+                    $0.name == "listRow.title" && $0.text == rowTitle && drawer.frame.contains($0.frame)
+                }
+            }
+            for _ in 0..<100 {
+                if isVisible() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(isVisible(), "\(rowTitle) did not appear inside the drawer")
+        }
+
+        try commit(2, [drawerCommand(selected: 25), .guiFocusOwner(editorOwner)])
+        _ = try await settlePart("drawer.title", text: title)
         let originalDrawer = try await settlePart("drawer")
+        let originalScroll = try await settleScroll { distance($0) > 0 }
+        try await waitForVisibleRow(25, in: originalDrawer)
+        // Move the real clip view by wheel, not by selecting another task or result.
+        // A non-row-aligned offset detects restorations that remember only the first row.
+        let readingOffset: CGFloat = 917
+        let delta = Int32((readingOffset - distance(originalScroll)).rounded())
+        let wheel = try #require(CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -delta, wheel2: 0, wheel3: 0
+        ))
+        originalScroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
+        #expect(selectedID() == 25)
+        // Let the scrolled row layout and geometry observation complete before the cover commit.
+        try await waitForVisibleRow(40, in: originalDrawer)
 
         let items: [Wire.PickerItem] = [
             .init(iconColor: 0, flags: 0, label: "settings.txt", description: "apps/api/config", annotation: "unsaved",
@@ -149,18 +246,20 @@ struct FocusReplayWindowTests {
                        queryGeneration: 3, acknowledgedQueryEditSeq: 0, activationGeneration: 7,
                        hints: [.init(keys: "⌃T", word: "pin")], presentation: .switcher)
         }
-        try commit(3, [.guiTasksDrawer(.hidden), switcher(query: "", selected: 1), .guiFocusOwner(pickerOwner)])
+        try commit(3, [hidden, switcher(query: "", selected: 1), .guiFocusOwner(pickerOwner)])
         let field = try await settle(kind: "picker_query", editor: editor, host: host, window: window,
                                      application: application, observation: "switcher opened")
-        let title = try await settlePart("drawer.title", text: "Find file ›")
+        let switcherTitle = try await settlePart("drawer.title", text: "Find file ›")
         let drawer = try await settlePart("drawer")
         let modeline = try await settlePart("modeline")
         let web = try await settlePart("listRow.meta", text: "apps/web/config")
         #expect(abs(drawer.frame.maxY - modeline.frame.minY) <= 2)
-        #expect(drawer.frame.contains(title.frame))
+        #expect(drawer.frame.contains(switcherTitle.frame))
         #expect(drawer.frame.contains(web.frame))
         #expect(editor.convert(editor.bounds, to: nil).minY >= drawer.frame.height + modeline.frame.height - 2)
-        #expect(drawer.frame.height < originalDrawer.frame.height)
+        if covered == .tasks {
+            #expect(drawer.frame.height < originalDrawer.frame.height)
+        }
         #expect(recorder.frames.filter { $0.name == "drawer.title" }.compactMap(\.text) == ["Find file ›"])
         #expect(nativeFields(in: host).filter { $0.accessibilityIdentifier() == "minga.picker.query" }.count == 1)
 
@@ -171,22 +270,28 @@ struct FocusReplayWindowTests {
         #expect(updated === field)
         #expect(context.gui.pickerState.items[1].activation.activationID == 82)
 
-        // Escape's committed response uncovers the identical Tasks model, selection and manually resized height.
+        // Escape's commit uncovers the identical list, selection, local reading position and height.
         try commit(5, [
             .guiPicker(visible: false, selectedIndex: 0, filteredCount: 0, totalCount: 0, title: "", query: "",
                        hasPreview: false, items: [], modePrefix: "", loadStatus: .ready,
                        queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0),
-            .guiTasksDrawer(tasks),
+            drawerCommand(selected: 25),
             .guiFocusOwner(editorOwner)
         ])
         _ = try await settle(kind: "editor_view", editor: editor, host: host, window: window,
                              application: application, observation: "switcher dismissed")
-        _ = try await settlePart("drawer.title", text: "Minga Tasks")
-        _ = try await settlePart("listRow.title", text: "Retained task")
+        _ = try await settlePart("drawer.title", text: title)
+        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
         let restoredDrawer = try await settlePart("drawer")
         #expect(abs(restoredDrawer.frame.height - originalDrawer.frame.height) <= 2)
-        #expect(context.gui.tasksDrawerState.drawer == tasks)
+        #expect(selectedID() == 25)
+        try await waitForVisibleRow(40, in: restoredDrawer)
         #expect(nativeFields(in: host).allSatisfy { $0.accessibilityIdentifier() != "minga.picker.query" })
+
+        // A subsequent committed selection still takes precedence over the local reading position.
+        try commit(6, [drawerCommand(selected: 80), .guiFocusOwner(editorOwner)])
+        _ = try await settleScroll { distance($0) > readingOffset + 300 }
+        #expect(selectedID() == 80)
     }
 
     private func settle(
