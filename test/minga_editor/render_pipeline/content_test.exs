@@ -168,6 +168,81 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
       assert BufferTarget.position(target) == {1, 0}
     end
 
+    test "an unwrapped window places the cursor on the source row after a block above it" do
+      state = gui_state(content: "head\ntarget\ntail")
+      buffer = state.workspace.buffers.active
+      id = state.workspace.windows.active
+      assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+      assert {:ok, :absolute} = BufferProcess.set_option(buffer, :line_numbers, :absolute)
+      face = Face.new()
+
+      BufferProcess.add_block_decoration(buffer, 0,
+        placement: :above,
+        render: fn _width -> [{"block above", face}] end
+      )
+
+      :ok = BufferProcess.move_to(buffer, {1, 1})
+      {scrolls, input, layout} = run_through_scroll(state)
+
+      assert {[%WindowContent{models: [model]}], %Cursor{} = cursor, _input} =
+               Content.build_content(input, scrolls)
+
+      assert Enum.map(model.rows, & &1.text) == ["block above", "head", "target", "tail"]
+      %{content: {row, col, _width, _height}} = layout.window_layouts[id]
+      text_col = col + scrolls[id].gutter_w
+      assert {:buffer, target} = HitTest.resolve_buffer(state, row + 2, text_col + 1)
+      assert BufferTarget.position(target) == {1, 1}
+
+      assert {model.cursor_row, model.cursor_col, cursor.row, cursor.col} ==
+               {2, 1, row + 2, text_col + 1}
+    end
+
+    test "following the cursor past a block commits the same top for rendering and hits" do
+      state = gui_state(rows: 2, content: "head\ntarget\ntail\nlast")
+      buffer = state.workspace.buffers.active
+      id = state.workspace.windows.active
+      assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+      assert {:ok, 0} = BufferProcess.set_option(buffer, :scroll_margin, 0)
+      face = Face.new()
+
+      BufferProcess.add_block_decoration(buffer, 0,
+        placement: :above,
+        render: fn _width -> [{"block above", face}] end
+      )
+
+      :ok = BufferProcess.move_to(buffer, {1, 1})
+      {scrolls, input, layout} = run_through_scroll(state)
+      {[content], cursor, output} = Content.build_content(input, scrolls)
+      [model] = content.models
+      assert Enum.map(model.rows, & &1.text) == ["target", "tail"]
+
+      rendered_window = output.windows.map[id]
+      assert {model.geometry.viewport.top, rendered_window.viewport.top} == {1, 1}
+
+      windows = state.workspace.windows
+
+      window =
+        windows.map[id]
+        |> Window.set_cursor({1, 1})
+        |> Window.observe_render(rendered_window.viewport, BufferProcess.version(buffer))
+
+      windows = %{windows | map: Map.put(windows.map, id, window)}
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      %{content: {row, col, _width, _height}} = layout.window_layouts[id]
+      text_col = col + scrolls[id].gutter_w
+      assert {:buffer, target} = HitTest.resolve_buffer(state, row, text_col + 1)
+      assert BufferTarget.position(target) == {1, 1}
+
+      assert {model.cursor_row, model.cursor_col, cursor.row, cursor.col} ==
+               {0, 1, row, text_col + 1}
+
+      state = MingaEditor.Mouse.handle_scroll_batch(state, id, 1, :down)
+      {scrolls, input, _layout} = run_through_scroll(state)
+      {[%WindowContent{models: [model]}], nil, _output} = Content.build_content(input, scrolls)
+      assert Enum.map(model.rows, & &1.text) == ["tail", "last"]
+      refute model.cursor_visible
+    end
+
     test "updates window tracking fields after render" do
       state = base_state()
       {scrolls, state, _layout} = run_through_scroll(state)
