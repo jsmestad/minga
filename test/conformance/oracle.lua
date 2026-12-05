@@ -194,7 +194,14 @@ end
 
 local runners = {
   motion = function(s) return run_keys(s.keys or "") end,
-  operator = function(s) return run_keys(s.keys or "") end,
+  -- Failed operators discard pending typeahead. Complete each separate command
+  -- before feeding the next one when a scenario tests a later keystroke.
+  operator = function(s)
+    if not s.commands then return run_keys(s.keys or "") end
+    local mode = "n"
+    for _, keys in ipairs(s.commands) do mode = run_keys(keys) end
+    return mode
+  end,
   text_object = function(s) return run_keys(s.keys or "") end,
   search = function(s) return run_search(s.keys or "") end,
   mark = run_commands,
@@ -211,6 +218,7 @@ local function run_scenario(scenario)
     vim.cmd("enew!")
     vim.cmd("setlocal buftype=")
     vim.cmd("setlocal modifiable")
+    vim.fn.setcharsearch({ char = "" })
     vim.fn.setreg('"', "")
     vim.fn.setreg('0', "")
     for i = string.byte("a"), string.byte("z") do

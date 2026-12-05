@@ -343,14 +343,8 @@ defmodule MingaEditor.Commands.Movement do
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:find_char, dir, char, count}) do
     Helpers.apply_find_char(buf, dir, char, count, :initial)
 
-    %{
-      state
-      | workspace:
-          MingaEditor.Session.State.set_editing(
-            state.workspace,
-            MingaEditor.VimState.set_last_find_char(state.workspace.editing, {dir, char})
-          )
-    }
+    state
+    |> MingaEditor.Editing.remember_find_char(dir, char)
     |> reset_desired_col()
   end
 

@@ -69,6 +69,7 @@ defmodule Minga.Buffer.Process do
   alias Minga.Core.Face
   alias Minga.Core.PositionEncoding
   alias Minga.Core.Unicode
+  alias Minga.Editing.Motion.Char
   alias Minga.Editing.TextObject
   alias Minga.Events
   alias Minga.Git.MergeConflict
@@ -178,6 +179,24 @@ defmodule Minga.Buffer.Process do
   @typep operation_undo :: :full | :batch | :force_delta | :force_full
   @typep operation_sync :: :record_delta | :clear
   @typep operation_opts :: {operation_undo(), BufState.edit_source(), operation_sync()}
+  @typedoc "A character operator commits the exact found range or reports why no edit ran."
+  @type char_operator_result ::
+          {:ok, :empty}
+          | {:ok, String.t(), Document.position(), Document.position()}
+          | :no_motion
+          | {:error, :read_only}
+
+  @typedoc "Identity of the document and caret at a successful character-search line target."
+  @type char_line_target :: {pid(), String.t() | nil, overwrite_marker()}
+
+  @typedoc "One byte edit within the captured line, with the undo and resulting caret columns."
+  @type char_line_edit :: %{
+          start_col: non_neg_integer(),
+          remove_bytes: non_neg_integer(),
+          replacement: String.t(),
+          undo_col: non_neg_integer(),
+          cursor_col: non_neg_integer()
+        }
 
   # ── Child Spec ──
 
@@ -1599,6 +1618,41 @@ defmodule Minga.Buffer.Process do
   @spec delete_range(GenServer.server(), Document.position(), Document.position()) :: :ok
   def delete_range(server, from_pos, to_pos) do
     GenServer.call(server, {:delete_range, from_pos, to_pos})
+  end
+
+  @doc "Resolves, captures, and applies a character-search operator in the buffer owner."
+  @spec apply_char_operator(
+          GenServer.server(),
+          Char.direction(),
+          String.t(),
+          pos_integer(),
+          Char.search_kind(),
+          :delete | :change | :yank
+        ) :: char_operator_result()
+  def apply_char_operator(server, direction, char, count, kind, action) do
+    GenServer.call(server, {:apply_char_operator, direction, char, count, kind, action})
+  end
+
+  @doc "Finds a character-search line target and captures the checked edit identity and text."
+  @spec capture_char_line_target(
+          GenServer.server(),
+          Char.direction(),
+          String.t(),
+          pos_integer(),
+          Char.search_kind()
+        ) ::
+          {:ok, char_line_target(), Document.position(), String.t()}
+          | :no_motion
+          | {:error, :read_only}
+  def capture_char_line_target(server, direction, char, count, kind) do
+    GenServer.call(server, {:capture_char_line_target, direction, char, count, kind})
+  end
+
+  @doc "Applies the complete line edit only if its captured document and caret remain current."
+  @spec commit_char_line_edit(GenServer.server(), char_line_target(), char_line_edit()) ::
+          :ok | {:error, :stale | :read_only | :invalid_range}
+  def commit_char_line_edit(server, target, edit) do
+    GenServer.call(server, {:commit_char_line_edit, target, edit})
   end
 
   @doc """
@@ -3527,6 +3581,67 @@ defmodule Minga.Buffer.Process do
   def handle_call({:delete_range, from_pos, to_pos}, _from, state) do
     result = Operation.delete_range(state.document, from_pos, to_pos)
     {:reply, :ok, record_operation(state, result, EditSource.user())}
+  end
+
+  def handle_call(
+        {:apply_char_operator, _, _, _, _, action},
+        _from,
+        %{read_only: true} = state
+      )
+      when action != :yank,
+      do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:apply_char_operator, direction, char, count, kind, action}, _from, state) do
+    range =
+      Char.operator_range(
+        state.document,
+        Document.cursor(state.document),
+        direction,
+        char,
+        count,
+        kind
+      )
+
+    case range do
+      :no_motion ->
+        {:reply, :no_motion, state}
+
+      :empty ->
+        {:reply, {:ok, :empty}, break_operator_coalescing(state)}
+
+      {:charwise, first, last} ->
+        text = Document.content_between_inclusive(state.document, first, last)
+        state = apply_char_operator_range(break_operator_coalescing(state), action, first, last)
+        {:reply, {:ok, text, first, last}, state}
+    end
+  end
+
+  def handle_call({:capture_char_line_target, _, _, _, _}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:capture_char_line_target, direction, char, count, kind}, _from, state) do
+    {line, _col} = cursor = Document.cursor(state.document)
+
+    case Char.operator_range(state.document, cursor, direction, char, count, kind) do
+      :no_motion ->
+        {:reply, :no_motion, state}
+
+      _range ->
+        target = char_line_identity(state)
+        text = Document.line_at(state.document, line)
+        {:reply, {:ok, target, cursor, text}, state}
+    end
+  end
+
+  def handle_call({:commit_char_line_edit, _, _}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:commit_char_line_edit, target, edit}, _from, state) do
+    if target == char_line_identity(state) do
+      commit_current_char_line_edit(state, edit)
+    else
+      {:reply, {:error, :stale}, state}
+    end
   end
 
   def handle_call({:text_between_inclusive, start_pos, end_pos}, _from, state) do
@@ -7046,6 +7161,61 @@ defmodule Minga.Buffer.Process do
     do:
       {BufState.version(state), ChangeLog.sequence(state.change_log),
        Document.cursor(state.document)}
+
+  @spec char_line_identity(state()) :: char_line_target()
+  defp char_line_identity(state), do: {self(), state.file_path, current_overwrite_marker(state)}
+
+  @spec commit_current_char_line_edit(state(), char_line_edit()) ::
+          {:reply, :ok | {:error, :invalid_range}, state()}
+  defp commit_current_char_line_edit(state, edit) do
+    {line, _} = Document.cursor(state.document)
+    doc = Cursor.place(state.document, {line, edit.undo_col})
+
+    case Operation.replace_byte_range(
+           doc,
+           {line, edit.start_col},
+           edit.remove_bytes,
+           edit.replacement
+         ) do
+      {:error, :invalid_range} = error ->
+        {:reply, error, state}
+
+      result ->
+        state =
+          %{state | document: doc}
+          |> break_operator_coalescing()
+          |> record_operation(result, EditSource.user())
+
+        {:reply, :ok, %{state | document: Cursor.place(state.document, {line, edit.cursor_col})}}
+    end
+  end
+
+  @spec break_operator_coalescing(state()) :: state()
+  defp break_operator_coalescing(state) do
+    %{state | undo_history: UndoHistory.break_coalescing(state.undo_history)}
+  end
+
+  @spec apply_char_operator_range(
+          state(),
+          :delete | :change | :yank,
+          Document.position(),
+          Document.position()
+        ) ::
+          state()
+  defp apply_char_operator_range(state, :yank, first, _last),
+    do: %{state | document: Cursor.place(state.document, first)}
+
+  defp apply_char_operator_range(state, action, {line, col} = first, last) do
+    result = Operation.delete_range(state.document, first, last)
+    state = record_operation(state, result, EditSource.user())
+
+    if action == :delete do
+      {_, end_col} = Minga.Editing.line_end(state.document, {line, 0})
+      %{state | document: Cursor.place(state.document, {line, min(col, end_col)})}
+    else
+      state
+    end
+  end
 
   @spec record_operation(state(), Operation.result(), EditSource.t()) :: state()
   defp record_operation(state, :unchanged, _event_source), do: state

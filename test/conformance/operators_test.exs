@@ -321,7 +321,13 @@ defmodule Minga.Conformance.OperatorsTest do
         reason:
           "Minga still deletes through the end of the file with the wrong span and cursor placement.",
         failures: [:content, :cursor, :register, :register_type],
-        actual: %{content: "one\n", line: 1, col: 0, register: "two\nthree", register_type: "v"}
+        actual: %{
+          content: "one\n",
+          line: 1,
+          col: 0,
+          register: "two\nthree",
+          register_type: "v"
+        }
       }
     },
     %{

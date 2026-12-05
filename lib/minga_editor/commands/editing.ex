@@ -12,6 +12,7 @@ defmodule MingaEditor.Commands.Editing do
   alias Minga.Buffer.Operation
   alias Minga.Buffer.Position
   alias Minga.Language
+  alias Minga.Editing.Motion.Char
   alias Minga.Parser.Manager, as: ParserManager
 
   alias MingaEditor.Commands.Helpers
@@ -33,6 +34,9 @@ defmodule MingaEditor.Commands.Editing do
 
   @typep line_range :: {non_neg_integer(), non_neg_integer()}
   @typep line_target :: {state(), pid(), line_range() | nil}
+  @typep char_line_action :: :indent_motion | :dedent_motion | :reindent_motion | :comment_motion
+  @typep char_search ::
+           {:char_search, Char.direction(), String.t(), pos_integer(), Char.search_kind()}
 
   @command_specs [
     {:delete_before, "Delete character before cursor (backspace)", true},
@@ -375,6 +379,17 @@ defmodule MingaEditor.Commands.Editing do
     state |> counted_line_target(buf, n) |> dedent_range()
   end
 
+  def execute(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        {name, {:char_search, _, _, _, _} = search}
+      )
+      when name in [:indent_motion, :dedent_motion, :reindent_motion, :comment_motion] do
+    case apply_char_line_operator(buf, state, search, name) do
+      {:ok, state} -> state
+      {:error, state} -> state
+    end
+  end
+
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:indent_motion, motion}) do
     state |> motion_line_target(buf, motion) |> indent_range()
   end
@@ -526,15 +541,7 @@ defmodule MingaEditor.Commands.Editing do
   defp toggle_comment_range({state, _buf, nil}), do: state
 
   defp toggle_comment_range({state, buf, {start_line, end_line}}) do
-    # The buffer answers from its own injected regions, carried through the edits since its last parse.
-    language = Buffer.language_at_line(buf, start_line)
-
-    prefix =
-      Minga.Editing.Comment.comment_prefix_in(
-        language_comment_token(Buffer.filetype(buf)),
-        language,
-        &language_comment_token/1
-      )
+    prefix = comment_prefix_for_line(buf, start_line)
 
     raw = Buffer.content_on_lines(buf, start_line, end_line)
     lines = String.split(raw, "\n")
@@ -545,6 +552,16 @@ defmodule MingaEditor.Commands.Editing do
       :ok -> state
       {:error, reason} -> edit_failed_notice(state, "Comment toggle", reason)
     end
+  end
+
+  @spec comment_prefix_for_line(pid(), non_neg_integer()) :: String.t()
+  defp comment_prefix_for_line(buf, line) do
+    # The buffer answers from its injected regions, carried through edits since its last parse.
+    Minga.Editing.Comment.comment_prefix_in(
+      language_comment_token(Buffer.filetype(buf)),
+      Buffer.language_at_line(buf, line),
+      &language_comment_token/1
+    )
   end
 
   # Stops at the first rejected edit; the buffer leaves that edit unapplied.
@@ -795,6 +812,7 @@ defmodule MingaEditor.Commands.Editing do
   end
 
   @spec motion_line_target(state(), pid(), atom()) :: line_target()
+
   defp motion_line_target(state, buf, motion) do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
@@ -813,6 +831,83 @@ defmodule MingaEditor.Commands.Editing do
   @spec ordered_line_range(Document.position(), Document.position()) :: line_range()
   defp ordered_line_range({line_a, _}, {line_b, _}) do
     {min(line_a, line_b), max(line_a, line_b)}
+  end
+
+  @doc "Captures a character-search line after advice and commits one checked edit."
+  @spec apply_char_line_operator(pid(), state(), char_search(), char_line_action()) ::
+          {:ok, state()} | {:error, state()}
+  def apply_char_line_operator(buf, state, {:char_search, dir, char, count, kind}, action) do
+    with {:ok, target, cursor, text} <-
+           Buffer.capture_char_line_target(buf, dir, char, count, kind),
+         :ok <-
+           Buffer.commit_char_line_edit(
+             buf,
+             target,
+             char_line_edit(buf, state, cursor, text, action)
+           ) do
+      {:ok, state}
+    else
+      :no_motion -> {:error, state}
+      {:error, reason} -> {:error, edit_failed_notice(state, "Character line operator", reason)}
+    end
+  end
+
+  @spec char_line_edit(pid(), state(), Buffer.position(), String.t(), char_line_action()) ::
+          Minga.Buffer.Process.char_line_edit()
+  defp char_line_edit(buf, _state, {_line, col}, _text, :indent_motion) do
+    {indent, bytes} = indent_string(buf)
+    encode_line_edit(0, 0, indent, 0, col + bytes)
+  end
+
+  defp char_line_edit(buf, _state, {_line, col}, text, :dedent_motion) do
+    removed = dedent_amount(buf, text)
+    encode_line_edit(0, removed, "", 0, max(0, col - removed))
+  end
+
+  defp char_line_edit(buf, state, {line, col}, text, :reindent_motion) do
+    current = Indent.extract_leading_ws(text)
+    desired = Indent.compute_for_line(buf, line, indent_opts(state, buf))
+    new_col = byte_size(desired)
+
+    if current == desired do
+      encode_line_edit(0, 0, "", col, new_col)
+    else
+      undo_col = if current == "", do: 0, else: col
+      encode_line_edit(0, byte_size(current), desired, undo_col, new_col)
+    end
+  end
+
+  defp char_line_edit(buf, _state, {line, col}, text, :comment_motion) do
+    prefix = comment_prefix_for_line(buf, line)
+
+    case Minga.Editing.Comment.compute_toggle_edits([text], prefix, line) do
+      [] ->
+        encode_line_edit(0, 0, "", col, col)
+
+      [{:insert, ^line, start, text}] ->
+        encode_line_edit(start, 0, text, start, start + byte_size(text))
+
+      [{:delete, ^line, start, length}] ->
+        encode_line_edit(start, length, "", col, start)
+    end
+  end
+
+  @spec encode_line_edit(
+          non_neg_integer(),
+          non_neg_integer(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) ::
+          Minga.Buffer.Process.char_line_edit()
+  defp encode_line_edit(start_col, remove_bytes, replacement, undo_col, cursor_col) do
+    %{
+      start_col: start_col,
+      remove_bytes: remove_bytes,
+      replacement: replacement,
+      undo_col: undo_col,
+      cursor_col: cursor_col
+    }
   end
 
   # ── Private reindent helpers ──────────────────────────────────────────────

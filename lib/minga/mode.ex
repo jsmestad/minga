@@ -245,7 +245,8 @@ defmodule Minga.Mode do
     # count precedes the g prefix in typed order: `d2g` (of `d2gg`) accumulates
     # count 2 before g sets pending_g, and no count can follow g (the next key
     # after g always resolves).
-    op_count <> operator_key(s.operator) <> count <> g
+    find = if s.pending_find, do: Atom.to_string(s.pending_find), else: ""
+    op_count <> operator_key(s.operator) <> count <> g <> find
   end
 
   def pending_keys(_mode, %Minga.Mode.State{} = s) do

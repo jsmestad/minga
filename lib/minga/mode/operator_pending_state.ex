@@ -3,7 +3,7 @@ defmodule Minga.Mode.OperatorPendingState do
   FSM state for Operator-Pending mode.
 
   Carries the pending operator (delete/change/yank), the count prefix
-  accumulated before the operator key, and text-object/g-prefix tracking.
+  accumulated before the operator key, and text-object, g-prefix, and character-search tracking.
   """
 
   @enforce_keys [:operator]
@@ -11,6 +11,7 @@ defmodule Minga.Mode.OperatorPendingState do
             op_count: 1,
             count: nil,
             pending_g: false,
+            pending_find: nil,
             text_object_modifier: nil,
             leader_node: nil,
             leader_keys: []
@@ -26,6 +27,7 @@ defmodule Minga.Mode.OperatorPendingState do
           op_count: pos_integer(),
           count: non_neg_integer() | nil,
           pending_g: boolean(),
+          pending_find: Minga.Mode.State.find_direction() | nil,
           text_object_modifier: text_object_modifier() | nil,
           leader_node: Minga.Keymap.Bindings.node_t() | nil,
           leader_keys: [String.t()]

@@ -91,6 +91,20 @@ defmodule Minga.Mode.OperatorPending do
   """
   @spec handle_key(Mode.key(), Mode.state()) :: Mode.result()
 
+  # Consume the search target before ordinary motion, count and text-object keys.
+  def handle_key({codepoint, 0}, %OPState{pending_find: dir} = state)
+      when dir != nil and codepoint >= 32 and codepoint != 127 and
+             codepoint not in 57_344..57_454 and codepoint not in 0xF700..0xF747 do
+    execute_char_motion(
+      state,
+      {:char_search, dir, <<codepoint::utf8>>, OPState.total_count(state), :initial}
+    )
+  end
+
+  def handle_key(_key, %OPState{pending_find: dir} = state) when dir != nil do
+    {:transition, :normal, OPState.to_base_state(state)}
+  end
+
   # ── Text object modifier (i / a) ─────────────────────────────────────────
 
   # `i` enters "inner" text object mode — only when no modifier already set.
@@ -191,6 +205,19 @@ defmodule Minga.Mode.OperatorPending do
     execute_with_motion(state, :paragraph_forward)
   end
 
+  # ── Character searches ───────────────────────────────────────────────────
+
+  def handle_key({?f, 0}, %OPState{} = state), do: {:continue, %{state | pending_find: :f}}
+  def handle_key({?F, 0}, %OPState{} = state), do: {:continue, %{state | pending_find: :F}}
+  def handle_key({?t, 0}, %OPState{} = state), do: {:continue, %{state | pending_find: :t}}
+  def handle_key({?T, 0}, %OPState{} = state), do: {:continue, %{state | pending_find: :T}}
+
+  def handle_key({?;, 0}, %OPState{} = state),
+    do: execute_char_motion(state, {:char_search_repeat, :same, OPState.total_count(state)})
+
+  def handle_key({?,, 0}, %OPState{} = state),
+    do: execute_char_motion(state, {:char_search_repeat, :reverse, OPState.total_count(state)})
+
   # ── Bracket matching ──────────────────────────────────────────────────────
 
   def handle_key({?%, 0}, %OPState{} = state) do
@@ -269,6 +296,12 @@ defmodule Minga.Mode.OperatorPending do
   end
 
   # ── Private helpers ───────────────────────────────────────────────────────
+  @spec execute_char_motion(OPState.t(), tuple()) :: Mode.result()
+  defp execute_char_motion(%OPState{operator: operator} = state, motion) do
+    cmd = motion_command(operator, motion)
+    target_mode = if operator == :change, do: :insert, else: :normal
+    {:execute_then_transition, [cmd], target_mode, OPState.to_base_state(state)}
+  end
 
   # Emits a text-object command and transitions to the appropriate mode.
   @spec execute_text_object(OPState.t(), OPState.text_object_modifier(), term()) :: Mode.result()
@@ -316,7 +349,7 @@ defmodule Minga.Mode.OperatorPending do
   defp counted_motion_command(:yank, motion, count), do: {:yank_motion_counted, motion, count}
 
   # Maps (operator, motion) → the command atom/tuple the editor expects.
-  @spec motion_command(OPState.operator(), atom()) :: Mode.command()
+  @spec motion_command(OPState.operator(), atom() | tuple()) :: Mode.command()
   defp motion_command(:delete, motion), do: {:delete_motion, motion}
   defp motion_command(:change, motion), do: {:change_motion, motion}
   defp motion_command(:yank, motion), do: {:yank_motion, motion}
