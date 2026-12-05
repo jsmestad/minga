@@ -31,6 +31,7 @@ defmodule Minga.Buffer.Process do
     GitAuthorship,
     InspectionSnapshot,
     Lines,
+    LocalMarks,
     Operation,
     Persistence,
     Position,
@@ -215,6 +216,10 @@ defmodule Minga.Buffer.Process do
   @doc "Inserts newline-terminated text as complete lines above the cursor."
   @spec insert_lines_above(GenServer.server(), String.t()) :: :ok | {:error, :read_only}
   def insert_lines_above(server, lines), do: GenServer.call(server, {:insert_lines_above, lines})
+
+  @doc "Inserts newline-prefixed text as complete lines below the cursor."
+  @spec insert_lines_below(GenServer.server(), String.t()) :: :ok | {:error, :read_only}
+  def insert_lines_below(server, lines), do: GenServer.call(server, {:insert_lines_below, lines})
 
   @doc """
   Replaces a characterwise inclusive range with new text, as one undo entry.
@@ -983,6 +988,16 @@ defmodule Minga.Buffer.Process do
   def cursor(server) do
     GenServer.call(server, :cursor)
   end
+
+  @doc "Sets a local named mark at the current document cursor."
+  @spec set_local_mark(GenServer.server(), String.t()) :: :ok
+  def set_local_mark(server, name), do: GenServer.call(server, {:set_local_mark, name})
+
+  @doc "Moves atomically to a local mark, reporting both ends of the jump."
+  @spec jump_to_local_mark(GenServer.server(), String.t(), :line | :exact) ::
+          {:ok, Document.position(), Document.position()} | :unset
+  def jump_to_local_mark(server, name, kind),
+    do: GenServer.call(server, {:jump_to_local_mark, name, kind})
 
   @doc "Returns the cursor and the change sequence it belongs to in one observation."
   @spec cursor_checkpoint(GenServer.server()) :: Cursor.checkpoint()
@@ -2065,6 +2080,7 @@ defmodule Minga.Buffer.Process do
                 filetype: filetype,
                 options: reseed_options(state, filetype),
                 decorations: Decorations.new(),
+                local_marks: %{},
                 undo_history: UndoHistory.reset(state.undo_history, document)
             }
             |> publish_change_log(ChangeLog.clear(state.change_log))
@@ -2117,6 +2133,21 @@ defmodule Minga.Buffer.Process do
     {:edited, inserted, delta} = Operation.insert_at_cursor(original, lines)
 
     result = {:edited, Cursor.place(inserted, start), EditDelta.mark_whole_line_splice(delta)}
+
+    {:reply, :ok, record_operation(%{state | document: original}, result, EditSource.user())}
+  end
+
+  def handle_call({:insert_lines_below, _lines}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:insert_lines_below, lines}, _from, state) do
+    {line, _} = Document.cursor(state.document)
+    end_col = byte_size(Lines.fetch(state.document, line))
+    original = Cursor.place(state.document, {line, end_col})
+    {:edited, inserted, delta} = Operation.insert_at_cursor(original, lines)
+    {new_line, _} = delta.new_end_position
+    delta = %{delta | line_splice: {line + 1, 0, new_line - line}}
+    result = {:edited, Cursor.place(inserted, {line + 1, 0}), delta}
 
     {:reply, :ok, record_operation(%{state | document: original}, result, EditSource.user())}
   end
@@ -2984,6 +3015,29 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:cursor, _from, state) do
     {:reply, Document.cursor(state.document), state}
+  end
+
+  def handle_call({:set_local_mark, name}, _from, state) do
+    marks = Map.put(state.local_marks, name, Document.cursor(state.document))
+    {:reply, :ok, %{state | local_marks: marks}}
+  end
+
+  def handle_call({:jump_to_local_mark, name, kind}, _from, state) do
+    case Map.get(state.local_marks, name) do
+      nil ->
+        {:reply, :unset, state}
+
+      {line, _col} = mark ->
+        target =
+          case kind do
+            :line -> Minga.Editing.first_non_blank(state.document, {line, 0})
+            :exact -> mark
+          end
+
+        document = Cursor.place(state.document, target)
+        result = {:ok, Document.cursor(state.document), Document.cursor(document)}
+        {:reply, result, %{state | document: document}}
+    end
   end
 
   def handle_call(:cursor_checkpoint, _from, state) do
@@ -6668,6 +6722,7 @@ defmodule Minga.Buffer.Process do
       |> record_history(state, document, record)
       |> UndoHistory.before_change(nil)
       |> history_in_step(state, document, :after)
+      |> UndoHistory.checkpoint_local_marks(state.undo_history, state.local_marks)
 
     {merged, history} = UndoHistory.take_inline_merges(history)
     state = %{state | document: document, undo_history: history}
@@ -6845,9 +6900,9 @@ defmodule Minga.Buffer.Process do
   defp move_history(state, operation, response) do
     state = with_history_in_step(state)
     version = BufState.version(state)
-    step = if operation == :undo, do: &UndoHistory.undo/3, else: &UndoHistory.redo/3
+    step = if operation == :undo, do: &UndoHistory.undo/4, else: &UndoHistory.redo/4
 
-    case guarded(state, &step.(&1, version, state.document)) do
+    case guarded(state, &step.(&1, version, state.document, state.local_marks)) do
       {:history_reset, history} ->
         {:reply, {:error, :history_reset}, %{state | undo_history: history}}
 
@@ -6863,7 +6918,8 @@ defmodule Minga.Buffer.Process do
 
       {:ok, restore, undo_history} ->
         log_undo_source(operation, restore.source)
-        {:reply, :ok, install_restore(state, restore, undo_history)}
+        next = install_restore(%{state | local_marks: %{}}, restore, undo_history)
+        {:reply, :ok, %{next | local_marks: restore.local_marks}}
     end
   end
 
@@ -7163,6 +7219,7 @@ defmodule Minga.Buffer.Process do
           conflict_index: ConflictIndex.new(state.document)
       }
       |> publish_change_log(ChangeLog.record_changes(state.change_log, deltas))
+      |> adjust_local_marks(Enum.flat_map(deltas, &List.wrap(LocalMarks.geometry(&1))))
 
     deltas
     |> Enum.with_index(first_sequence)
@@ -8364,9 +8421,22 @@ defmodule Minga.Buffer.Process do
       | conflict_index: ConflictIndex.apply_edit(state.conflict_index, state.document, delta)
     }
 
+    state = adjust_local_marks(state, List.wrap(LocalMarks.geometry(delta)))
+
     state = adjust_decorations(state, delta)
     defer_buffer_changed(state, delta, source, sequence)
     state
+  end
+
+  @spec adjust_local_marks(state(), [LocalMarks.change()]) :: state()
+  defp adjust_local_marks(state, []), do: state
+
+  defp adjust_local_marks(state, changes) do
+    %{
+      state
+      | local_marks: LocalMarks.apply_changes(state.local_marks, changes),
+        undo_history: UndoHistory.record_local_mark_changes(state.undo_history, changes)
+    }
   end
 
   # Moves decoration anchors with one edit.
@@ -8400,6 +8470,7 @@ defmodule Minga.Buffer.Process do
           conflict_index: ConflictIndex.new(state.document)
       }
       |> publish_change_log(ChangeLog.clear(state.change_log, shift))
+      |> adjust_local_marks([LocalMarks.shift_geometry(shift) || :unknown])
 
     defer_buffer_changed(state, nil, source, ChangeLog.sequence(state.change_log), shift)
     state

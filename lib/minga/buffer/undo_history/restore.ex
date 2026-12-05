@@ -13,12 +13,13 @@ defmodule Minga.Buffer.UndoHistory.Restore do
   import EditSource, only: [is_undo_source: 1]
 
   @enforce_keys [:version, :document, :source]
-  defstruct [:version, :document, :source]
+  defstruct [:version, :document, :source, local_marks: %{}]
 
   @type t :: %__MODULE__{
           version: non_neg_integer() | :advance,
           document: Document.t(),
-          source: EditSource.undo_source()
+          source: EditSource.undo_source(),
+          local_marks: Minga.Buffer.LocalMarks.t()
         }
 
   @doc "Creates a restore snapshot."

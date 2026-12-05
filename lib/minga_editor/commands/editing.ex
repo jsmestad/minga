@@ -147,14 +147,7 @@ defmodule MingaEditor.Commands.Editing do
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :insert_line_below) do
     {line, _col} = Buffer.cursor(buf)
 
-    end_col =
-      case Buffer.lines(buf, line, 1) do
-        [text] -> byte_size(text)
-        [] -> 0
-      end
-
-    Buffer.move_to(buf, {line, end_col})
-    Buffer.insert_char(buf, "\n")
+    Buffer.insert_lines_below(buf, "\n")
 
     indent = Indent.compute_for_line(buf, line + 1, indent_opts(state, buf))
     insert_indent(buf, indent)
@@ -1129,7 +1122,6 @@ defmodule MingaEditor.Commands.Editing do
           pos_integer()
         ) :: :ok
   defp paste_content(buf, text, :linewise, direction, count) do
-    {line, _col} = Buffer.cursor(buf)
     # Remove only the separator added after the final yanked line. Additional
     # trailing newlines represent meaningful empty rows in the register.
     content =
@@ -1141,10 +1133,7 @@ defmodule MingaEditor.Commands.Editing do
 
     case direction do
       :after ->
-        line_text = Buffer.lines(buf, line, 1) |> List.first() |> then(&(&1 || ""))
-        Buffer.move_to(buf, {line, byte_size(line_text)})
-        Buffer.insert_char(buf, String.duplicate("\n" <> content, count))
-        Buffer.move_to(buf, {line + 1, 0})
+        Buffer.insert_lines_below(buf, String.duplicate("\n" <> content, count))
         move_to_first_nonblank(buf)
 
       :before ->

@@ -578,7 +578,18 @@ defmodule Minga.Buffer.Operation do
   @spec delete_lines(Document.t(), non_neg_integer(), non_neg_integer()) :: result()
   def delete_lines(%Document{} = doc, start_line, end_line)
       when start_line >= 0 and end_line >= 0 do
-    delete_selection(doc, Selection.linewise(doc, start_line, end_line))
+    case delete_selection(doc, Selection.linewise(doc, start_line, end_line)) do
+      {:edited, new_doc, delta} ->
+        last = Document.line_count(doc) - 1
+        first_deleted = min(min(start_line, end_line), last)
+        last_deleted = min(max(start_line, end_line), last)
+        removed = last_deleted - first_deleted + 1
+        inserted = removed + elem(delta.new_end_position, 0) - elem(delta.old_end_position, 0)
+        {:edited, new_doc, %{delta | line_splice: {first_deleted, removed, inserted}}}
+
+      :unchanged ->
+        :unchanged
+    end
   end
 
   @spec delete_selection(Document.t(), Selection.t()) :: result()

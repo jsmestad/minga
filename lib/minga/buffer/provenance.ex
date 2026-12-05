@@ -141,7 +141,7 @@ defmodule Minga.Buffer.Provenance do
   @type kept_placements :: %{source_key() => [kept_placement()]}
 
   @typep kept_gaps :: %{optional(Locator.t()) => Run.origin() | nil}
-  @typep change :: {non_neg_integer(), non_neg_integer(), binary()}
+  @type change :: {non_neg_integer(), non_neg_integer(), binary()}
   @typep saved_run ::
            {non_neg_integer(), author(), group_id() | nil, [group_id()], [Run.overlap()],
             binary() | nil, Change.id() | nil, [Change.id()], [group_id()], [group_id()],
@@ -711,14 +711,28 @@ defmodule Minga.Buffer.Provenance do
     do: %{prov | trace: [operation | trace]}
 
   @spec traced_flip(
-          {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8},
+          {:ok, Document.t(), non_neg_integer() | nil, [change()], t()} | {:error, :invalid_utf8},
           [group_id()],
           boolean()
-        ) :: {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
-  defp traced_flip({:ok, document, first, prov}, ids, applied),
-    do: {:ok, document, first, traced(prov, {:set_applied, ids, applied})}
+        ) ::
+          {:ok, Document.t(), non_neg_integer() | nil, [change()], t()} | {:error, :invalid_utf8}
+  defp traced_flip({:ok, document, first, changes, prov}, ids, applied),
+    do: {:ok, document, first, changes, traced(prov, {:set_applied, ids, applied})}
 
   defp traced_flip(error, _ids, _applied), do: error
+
+  @doc "Applies or unapplies one group, returning the actual byte changes in ascending pre-replay coordinates."
+  @spec flip_group(t(), group_id(), boolean(), Document.t()) ::
+          {:ok, Document.t(), non_neg_integer() | nil, [change()], t()} | {:error, :invalid_utf8}
+  def flip_group(%__MODULE__{} = prov, id, applied, %Document{} = document),
+    do: prov |> set_applied_all([id], applied, document) |> traced_flip([id], applied)
+
+  @spec without_receipt(
+          {:ok, Document.t(), non_neg_integer() | nil, [change()], t()}
+          | {:error, :invalid_utf8}
+        ) :: {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
+  defp without_receipt({:ok, document, first, _changes, prov}), do: {:ok, document, first, prov}
+  defp without_receipt(error), do: error
 
   @doc "Returns whether the group is applied."
   @spec applied?(t(), group_id()) :: boolean()
@@ -873,7 +887,7 @@ defmodule Minga.Buffer.Provenance do
   @spec revert(t(), group_id(), Document.t()) ::
           {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
   def revert(%__MODULE__{} = prov, id, %Document{} = document),
-    do: prov |> set_applied(id, false, document) |> traced_flip([id], false)
+    do: prov |> flip_group(id, false, document) |> without_receipt()
 
   @doc "Unapplies every group in one pass. With `preserve_cursor?`, maps the cursor across the changed bytes."
   @spec revert_all(t(), [group_id()], Document.t(), boolean()) ::
@@ -881,7 +895,10 @@ defmodule Minga.Buffer.Provenance do
   def revert_all(%__MODULE__{} = prov, ids, %Document{} = document, preserve_cursor? \\ false)
       when is_list(ids),
       do:
-        prov |> set_applied_all(ids, false, document, preserve_cursor?) |> traced_flip(ids, false)
+        prov
+        |> set_applied_all(ids, false, document, preserve_cursor?)
+        |> traced_flip(ids, false)
+        |> without_receipt()
 
   @doc """
   Takes out, as an untracked change, the whitespace that a newer `layout` group wrote inside the text of the `targets` groups.
@@ -1057,13 +1074,14 @@ defmodule Minga.Buffer.Provenance do
   @spec reapply(t(), group_id(), Document.t()) ::
           {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
   def reapply(%__MODULE__{} = prov, id, %Document{} = document),
-    do: prov |> set_applied(id, true, document) |> traced_flip([id], true)
+    do: prov |> flip_group(id, true, document) |> without_receipt()
 
   @doc "Reapplies every group in a review unit in one document pass."
   @spec reapply_all(t(), [group_id()], Document.t()) ::
           {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
   def reapply_all(%__MODULE__{} = prov, ids, %Document{} = document) when is_list(ids),
-    do: prov |> set_applied_all(ids, true, document) |> traced_flip(ids, true)
+    do:
+      prov |> set_applied_all(ids, true, document) |> traced_flip(ids, true) |> without_receipt()
 
   @doc """
   Returns the key of an applied group that is not yours and deleted text this group wrote or removed after this group did, or `nil`.
@@ -4098,19 +4116,14 @@ defmodule Minga.Buffer.Provenance do
 
   # ── Undo and reject ─────────────────────────────────────────────────
 
-  @spec set_applied(t(), group_id(), boolean(), Document.t()) ::
-          {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
-  defp set_applied(prov, id, applied, document),
-    do: set_applied_all(prov, [id], applied, document)
-
   # Flips every group in `ids` at once and applies all their changes in one pass over the document.
   @spec set_applied_all(t(), [group_id()], boolean(), Document.t(), boolean()) ::
-          {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
+          {:ok, Document.t(), non_neg_integer() | nil, [change()], t()} | {:error, :invalid_utf8}
   defp set_applied_all(prov, ids, applied, document, preserve_cursor? \\ false) do
     flipping = Enum.reject(ids, &(Map.fetch!(prov.groups, &1).applied == applied))
 
     if flipping == [] do
-      {:ok, document, nil, prov}
+      {:ok, document, nil, [], prov}
     else
       groups =
         Enum.reduce(flipping, prov.groups, fn id, groups ->
@@ -4131,7 +4144,7 @@ defmodule Minga.Buffer.Provenance do
       with {:ok, new_document} <- apply_changes(changes, content, document) do
         next = preserve_cursor(new_document, document, changes, preserve_cursor?)
 
-        {:ok, next, first_offset(changes), flipped}
+        {:ok, next, first_offset(changes), changes, flipped}
       end
     end
   end

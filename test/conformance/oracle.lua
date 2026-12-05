@@ -30,6 +30,8 @@ end
 
 local function set_buffer_content(content)
   vim.api.nvim_buf_set_lines(0, 0, -1, false, split_lines(content))
+  -- Loading a fixture is not a user edit. Close its undo block before driving keys.
+  vim.cmd("let &l:undolevels = &l:undolevels")
 end
 
 local function set_cursor(cursor)
