@@ -122,6 +122,11 @@ func storyboardFoldParts(model Model, grid cellGrid) []storyboardPart {
 	var parts []storyboardPart
 	used := map[[2]int]bool{}
 	for _, id := range model.windowOrder {
+		// Review paints semantic file disclosures, not the document's
+		// backing fold capsules. Ordinary source panes still draw capsules.
+		if _, semanticReview := model.taskReviews[id]; semanticReview {
+			continue
+		}
 		window := model.windows[id]
 		gutter, hasGutter := model.windowGutter(id)
 		_, height := model.windowRenderDimensions(window, hasGutter, gutter)
@@ -634,6 +639,18 @@ func TestStoryboardFoldPartsFindTheCapsuleAndCloserOfEachClosedHeader(t *testing
 	for _, part := range storyboardFoldParts(model, narrow) {
 		if !part.Missing {
 			t.Fatalf("a cut tail is found: %+v", part)
+		}
+	}
+}
+
+func TestStoryboardFoldPartsDoesNotExpectBackingCapsulesInSemanticReview(t *testing.T) {
+	model, _ := reviewTreeFixture(t, make(chan []byte, 64))
+	buffer := uv.NewScreenBuffer(80, 24)
+	uv.NewStyledString(model.View().Content).Draw(buffer, buffer.Bounds())
+	grid := newCellGrid(buffer, 80, 24)
+	for _, part := range storyboardFoldParts(model, grid) {
+		if part.Part == "editor.foldCapsule" {
+			t.Fatalf("semantic tree was audited as a document fold: %+v", part)
 		}
 	}
 }

@@ -68,6 +68,12 @@ func reviewTreeFixture(t *testing.T, out chan []byte) (Model, protocol.Command) 
 			text.WriteString(field.Text)
 		}
 		rows = append(rows, protocol.WindowRow{ID: uint64(node.Line + 1), BufferLine: node.Line, ContentHash: node.Line + 10, SourceLines: 1, Kind: protocol.WindowRowNormal, Text: text.String()})
+		if node.ID == "file-b" {
+			row := &rows[len(rows)-1]
+			row.Kind = protocol.WindowRowFoldStart
+			row.Spans = foldTail(uint16(displayWidth(row.Text)), "")
+			row.Text += " ⋯ "
+		}
 	}
 	window := rankWindow(rows, 0, 0)
 	window.CursorVisible, window.CursorRow, window.CursorCol = true, 3, uint16(displayWidth("│ └─ "))
