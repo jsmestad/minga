@@ -586,7 +586,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       viewport: viewport,
       cursor_line: cursor_line,
       cursor_byte_col: cursor_byte_col,
-      first_line: first_line,
       snapshot: base_snapshot,
       content_w: content_w,
       wrap_on: wrap_on,
@@ -614,35 +613,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         is_active
       )
 
-    # Mixed wrapped panes took the separate, windowed path above.
     {viewport, first_line, visible_line_map, visible_start} =
-      cond do
-        full_residence? and not wrap_on ->
-          resident_row_anchor(
-            fitted_viewport,
-            {layout, fold_map},
-            {cursor_line, is_active and follow_cursor},
-            scroll_margin
-          )
-
-        not wrap_on and DisplayMap.required?(fold_map, decorations) ->
-          follow = if is_active and follow_cursor, do: {cursor_line, scroll_margin}
-
-          {entries, viewport} =
-            DisplayMap.unwrapped_page(
-              {fold_map, decorations},
-              fitted_viewport,
-              {line_count, content_w},
-              follow
-            )
-
-          [{first, _kind} | _] = entries
-          {viewport, first, entries, 0}
-
-        true ->
-          {viewport, first} = layout_anchor(viewport, first_line, wrap_on, line_count)
-          {viewport, first, nil, viewport.top}
-      end
+      direct_vertical_layout(
+        scroll,
+        decorations,
+        {layout, full_residence?},
+        {fitted_viewport, follow_cursor, scroll_margin}
+      )
 
     {fetch_first, fetch_count, visible_row_start_index} =
       resolve_fetch_range(%{
@@ -732,6 +709,43 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       extra_delta_ranges(window, full_residence? and not wrap_on, line_count)
     )
     |> with_fold_closers(visible_closing_lines(visible_line_map, line_count))
+  end
+
+  @spec direct_vertical_layout(
+          WindowScroll.t(),
+          Decorations.t(),
+          {RowLayout.t() | nil, boolean()},
+          {Viewport.t(), boolean(), non_neg_integer()}
+        ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil, non_neg_integer()}
+  defp direct_vertical_layout(scroll, decorations, {layout, resident?}, {fitted, follow?, margin}) do
+    line_count = scroll.snapshot.line_count
+    fold_map = scroll.window.fold_map
+    follow? = scroll.is_active and follow?
+
+    cond do
+      resident? and not scroll.wrap_on ->
+        resident_row_anchor(fitted, {layout, fold_map}, {scroll.cursor_line, follow?}, margin)
+
+      not scroll.wrap_on and DisplayMap.required?(fold_map, decorations) ->
+        follow = if follow?, do: {scroll.cursor_line, margin}
+
+        {entries, viewport} =
+          DisplayMap.unwrapped_page(
+            {fold_map, decorations},
+            fitted,
+            {line_count, scroll.content_w},
+            follow
+          )
+
+        [{first, _kind} | _] = entries
+        {viewport, first, entries, 0}
+
+      true ->
+        {viewport, first} =
+          layout_anchor(scroll.viewport, scroll.first_line, scroll.wrap_on, line_count)
+
+        {viewport, first, nil, viewport.top}
+    end
   end
 
   # The changed ranges after the first one, for a resident window that reads its edits from the frame's own
@@ -1677,14 +1691,11 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       length(decorations.block_decorations) + length(decorations.conceal_ranges)
   end
 
-  # Compute the buffer range behind a windowed display page.
-  @spec buffer_range_from_entries([{non_neg_integer(), term()}]) ::
+  @spec buffer_range_from_entries(nonempty_list(DisplayMap.entry())) ::
           {non_neg_integer(), non_neg_integer()}
-  defp buffer_range_from_entries([]), do: {0, 0}
-
-  defp buffer_range_from_entries(entries) do
-    lines = Enum.map(entries, fn {line, _} -> line end)
-    {Enum.min(lines), Enum.max(lines)}
+  defp buffer_range_from_entries([{first, _kind} | rest]) do
+    last = Enum.reduce(rest, first, fn {line, _kind}, _previous -> line end)
+    {first, last}
   end
 
   # Relative and hybrid numbers depend on the cursor line. Mark full

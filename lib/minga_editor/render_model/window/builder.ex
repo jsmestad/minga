@@ -3523,32 +3523,36 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp compute_display_cursor(
-         %WindowScroll{
-           cursor_line: line,
-           cursor_col: col,
-           window: %{fold_map: folds},
-           visible_line_map: visible_line_map
-         },
-         viewport,
+         %WindowScroll{cursor_line: line, cursor_col: col, visible_line_map: visible_line_map},
+         _viewport,
          decorations,
          entries,
+         _visible_rows,
+         false
+       )
+       when is_list(visible_line_map) do
+    col = Decorations.buf_col_to_display_col(decorations, line, col)
+
+    case Enum.find(entries, fn entry ->
+           source_lines = Row.source_lines(entry.row)
+           line >= entry.buf_line and line < entry.buf_line + source_lines
+         end) do
+      %VisualRow{display_row: row} -> {row, col, true}
+      nil -> {0, col, false}
+    end
+  end
+
+  defp compute_display_cursor(
+         %WindowScroll{cursor_line: line, cursor_col: col, window: %{fold_map: folds}},
+         viewport,
+         decorations,
+         _entries,
          visible_rows,
          false
        ) do
     col = Decorations.buf_col_to_display_col(decorations, line, col)
-
-    if is_list(visible_line_map) do
-      case Enum.find(entries, fn entry ->
-             source_lines = Row.source_lines(entry.row)
-             line >= entry.buf_line and line < entry.buf_line + source_lines
-           end) do
-        %VisualRow{display_row: row} -> {row, col, true}
-        nil -> {0, col, false}
-      end
-    else
-      row = FoldMap.buffer_to_visible(folds, line) - viewport.top
-      {max(row, 0), col, row >= 0 and row < visible_rows}
-    end
+    row = FoldMap.buffer_to_visible(folds, line) - viewport.top
+    {max(row, 0), col, row >= 0 and row < visible_rows}
   end
 
   defp wrapped_cursor_entry(entries, line, byte) do
