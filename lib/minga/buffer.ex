@@ -582,6 +582,23 @@ defmodule Minga.Buffer do
   defdelegate insert_text(server, text, source \\ Minga.Buffer.EditSource.user()),
     to: BufferProcess
 
+  @doc "Atomically overwrites the character at the caret, returning committed markers and restoration receipt."
+  @spec overwrite_at_cursor(t(), String.t()) ::
+          {:ok, BufferProcess.overwrite_marker(), BufferProcess.overwrite_marker(),
+           Minga.Buffer.Operation.overwrite_receipt()}
+          | {:error, :read_only}
+  defdelegate overwrite_at_cursor(server, text), to: BufferProcess
+
+  @doc "Restores one overwrite only at its committed revision and cursor."
+  @spec restore_overwrite(
+          t(),
+          BufferProcess.overwrite_marker(),
+          Minga.Buffer.Operation.overwrite_receipt()
+        ) ::
+          {:ok, BufferProcess.overwrite_marker()}
+          | {:error, :stale | :read_only | :invalid_range}
+  defdelegate restore_overwrite(server, marker, receipt), to: BufferProcess
+
   @doc "Inserts newline-terminated text as complete lines above the cursor, which lands on the first new line."
   @spec insert_lines_above(t(), String.t()) :: :ok | {:error, :read_only}
   defdelegate insert_lines_above(server, lines), to: BufferProcess

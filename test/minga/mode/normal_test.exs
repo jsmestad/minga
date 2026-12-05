@@ -48,7 +48,7 @@ defmodule Minga.Mode.NormalTest do
       assert {:transition, :visual, %{visual_type: :char}} = handle({?v, 0})
       assert {:transition, :visual, %{visual_type: :line}} = handle({?V, 0})
 
-      assert {:transition, :replace, %Minga.Mode.ReplaceState{original_chars: []}} =
+      assert {:transition, :replace, %Minga.Mode.ReplaceState{history: nil}} =
                handle({?R, 0})
     end
   end
