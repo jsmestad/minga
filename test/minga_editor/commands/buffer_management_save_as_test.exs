@@ -114,6 +114,84 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     assert notice_message(ctx) == "Wrote named.ex"
   end
 
+  test "forced save-as cannot overwrite a file already open with unsaved edits", %{
+    tmp_dir: root,
+    options_server: options_server
+  } do
+    target = Path.join(root, "destination.txt")
+    source = Path.join(root, "source.txt")
+    File.write!(target, "destination\n")
+    File.write!(source, "source\n")
+    ctx = start_editor("destination\n", file_path: target, options_server: options_server)
+    destination = active_buffer(ctx)
+    send_keys_sync(ctx, "iunsaved <Esc>")
+    submit_ex(ctx, "e #{source}")
+    origin = active_buffer(ctx)
+    send_keys_sync(ctx, "iupdated <Esc>")
+
+    submit_ex(ctx, "saveas! #{target}")
+
+    assert File.read!(target) == "destination\n"
+    assert File.read!(source) == "source\n"
+    assert Buffer.file_path(origin) == source
+    assert Buffer.content(origin) == "updated source\n"
+    assert Buffer.dirty?(origin)
+    assert Buffer.content(destination) == "unsaved destination\n"
+    assert Buffer.dirty?(destination)
+    assert active_buffer(ctx) == origin
+
+    assert notice_message(ctx) ==
+             "Save As failed: destination.txt is already open in another buffer"
+
+    submit_ex(ctx, "e #{target}")
+    assert active_buffer(ctx) == destination
+    send_ex_sync(ctx, "w")
+    assert File.read!(target) == "unsaved destination\n"
+  end
+
+  test "normal save-as cannot adopt an open unsaved new file, even through a dangling link", %{
+    tmp_dir: root,
+    options_server: options_server
+  } do
+    source = Path.join(root, "source.txt")
+    target = Path.join(root, "new.txt")
+    link = Path.join(root, "link.txt")
+    File.ln_s!(Path.basename(target), link)
+    File.write!(source, "source\n")
+    ctx = start_editor("source\n", file_path: source, options_server: options_server)
+    origin = active_buffer(ctx)
+    submit_ex(ctx, "e #{target}")
+    destination = active_buffer(ctx)
+    assert Buffer.file_path(destination) == target
+    send_keys_sync(ctx, "iunsaved<Esc>")
+    refute File.exists?(target)
+    submit_ex(ctx, "e #{source}")
+    assert active_buffer(ctx) == origin
+    send_keys_sync(ctx, "iupdated <Esc>")
+
+    for path <- [target, link] do
+      submit_ex(ctx, "saveas #{path}")
+
+      refute File.exists?(target)
+      assert Buffer.file_path(origin) == source
+      assert Buffer.content(origin) == "updated source\n"
+      assert Buffer.dirty?(origin)
+      assert Buffer.content(destination) == "unsaved"
+      assert Buffer.dirty?(destination)
+      assert active_buffer(ctx) == origin
+
+      assert notice_message(ctx) ==
+               "Save As failed: #{Path.basename(path)} is already open in another buffer"
+    end
+
+    assert File.read_link!(link) == Path.basename(target)
+
+    submit_ex(ctx, "e #{target}")
+    assert active_buffer(ctx) == destination
+    send_ex_sync(ctx, "w")
+    assert File.read!(target) == "unsaved"
+  end
+
   defp submit_ex(ctx, command) do
     send_key_sync(ctx, ?:)
     send(ctx.editor, {:minga_input, {:paste_event, command}})

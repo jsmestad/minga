@@ -245,10 +245,14 @@ defmodule Minga.Buffer do
           {:ok, pid(), :existing | :started} | {:error, term()}
   def stage_existing_file(path, events_registry, opts) when is_binary(path) do
     options_server = Keyword.fetch!(opts, :options_server)
-    buffer_opts = [allow_missing: false] ++ Keyword.take(opts, [:swap_dir])
+
+    policy =
+      if Keyword.get(opts, :reuse_backing_file, false), do: :backing_file, else: :exact_path
+
+    buffer_opts = [allow_missing: false, open_policy: policy] ++ Keyword.take(opts, [:swap_dir])
 
     existing =
-      if Keyword.get(opts, :reuse_backing_file, false),
+      if policy == :backing_file,
         do: file_buffer(path),
         else: pid_for_path(path)
 
@@ -283,17 +287,28 @@ defmodule Minga.Buffer do
   end
 
   @spec acquire_new_file(String.t(), Minga.Events.registry(), keyword()) ::
-          {:ok, pid(), :started} | {:error, term()}
+          {:ok, pid(), :started | :existing} | {:error, term()}
   defp acquire_new_file(path, events_registry, opts) do
     if File.exists?(path) or Keyword.get(opts, :allow_missing, false) do
       options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
       history_attribution = Keyword.get(opts, :history_attribution, :active_workspace)
       {buffer_opts, author} = minga_open(opts)
 
-      with {:ok, pid, :started} = started <-
-             start_buffer_for_path(path, events_registry, options_server, buffer_opts) do
-        publish_file_opened(pid, path, history_attribution, events_registry, author)
-        started
+      case start_buffer_for_path(
+             path,
+             events_registry,
+             options_server,
+             [open_policy: :backing_file] ++ buffer_opts
+           ) do
+        {:ok, pid, :started} = started ->
+          publish_file_opened(pid, path, history_attribution, events_registry, author)
+          started
+
+        {:ok, _pid, :existing} ->
+          acquire_file(path, events_registry, opts)
+
+        {:error, _reason} = error ->
+          error
       end
     else
       {:error, :enoent}
@@ -317,7 +332,7 @@ defmodule Minga.Buffer do
           Minga.Events.registry(),
           Minga.Config.Options.server(),
           keyword()
-        ) :: {:ok, pid(), :started} | {:error, term()}
+        ) :: {:ok, pid(), :started | :existing} | {:error, term()}
   defp start_buffer_for_path(
          abs_path,
          events_registry,
@@ -335,6 +350,9 @@ defmodule Minga.Buffer do
          ) do
       {:ok, pid} ->
         {:ok, pid, :started}
+
+      {:error, {:already_open, pid}} ->
+        {:ok, pid, :existing}
 
       {:error, reason} ->
         {:error, reason}
