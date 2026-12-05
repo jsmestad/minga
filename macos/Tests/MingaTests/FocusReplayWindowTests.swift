@@ -198,12 +198,15 @@ struct FocusReplayWindowTests {
             return scroll
         }
 
-        func waitForVisibleRow(_ index: Int, in drawer: AnatomyPartFrame) async throws {
-            let rowTitle: String = switch covered {
+        func rowTitle(_ index: Int) -> String {
+            switch covered {
             case .tasks: "Task \(index)"
             case .diagnostics: "Diagnostic \(index)"
             case .quickfix: "file.txt:\(index)"
             }
+        }
+        func waitForVisibleRow(_ index: Int, in drawer: AnatomyPartFrame) async throws {
+            let rowTitle = rowTitle(index)
             func isVisible() -> Bool {
                 recorder.frames.contains {
                     $0.name == "listRow.title" && $0.text == rowTitle && drawer.frame.contains($0.frame)
@@ -288,8 +291,31 @@ struct FocusReplayWindowTests {
         try await waitForVisibleRow(40, in: restoredDrawer)
         #expect(nativeFields(in: host).allSatisfy { $0.accessibilityIdentifier() != "minga.picker.query" })
 
+        // The existing reading position must also survive selecting an already
+        // visible row. The BEAM changes its selection, but revealSelection has
+        // no reason to move the native clip view and emits no viewport change.
+        try commit(6, [drawerCommand(selected: 40), .guiFocusOwner(editorOwner)])
+        _ = try await settlePart("listRow.selection", text: rowTitle(40))
+        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
+        #expect(selectedID() == 40)
+        try commit(7, [hidden, switcher(query: "", selected: 1), .guiFocusOwner(pickerOwner)])
+        _ = try await settle(kind: "picker_query", editor: editor, host: host, window: window,
+                             application: application, observation: "switcher covers visible selection")
+        try commit(8, [
+            .guiPicker(visible: false, selectedIndex: 0, filteredCount: 0, totalCount: 0, title: "", query: "",
+                       hasPreview: false, items: [], modePrefix: "", loadStatus: .ready,
+                       queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0),
+            drawerCommand(selected: 40),
+            .guiFocusOwner(editorOwner)
+        ])
+        _ = try await settle(kind: "editor_view", editor: editor, host: host, window: window,
+                             application: application, observation: "switcher restores visible selection")
+        _ = try await settlePart("listRow.selection", text: rowTitle(40))
+        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
+        #expect(selectedID() == 40)
+
         // A subsequent committed selection still takes precedence over the local reading position.
-        try commit(6, [drawerCommand(selected: 80), .guiFocusOwner(editorOwner)])
+        try commit(9, [drawerCommand(selected: 80), .guiFocusOwner(editorOwner)])
         _ = try await settleScroll { distance($0) > readingOffset + 300 }
         #expect(selectedID() == 80)
     }

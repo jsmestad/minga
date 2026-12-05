@@ -118,6 +118,7 @@ public struct DiagnosticsDrawerView: View {
                 if selected {
                     Rectangle().fill(color).frame(width: TasksDrawerMetrics.selectionEdgeWidth)
                         .padding(.leading, Spacing.xs)
+                        .anatomyPart("listRow.selection", text: row.message)
                         .allowsHitTesting(false)
                 }
             }

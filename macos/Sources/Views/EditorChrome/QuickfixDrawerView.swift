@@ -119,6 +119,7 @@ public struct QuickfixDrawerView: View {
                 if selected {
                     Rectangle().fill(theme.accent).frame(width: TasksDrawerMetrics.selectionEdgeWidth)
                         .padding(.leading, Spacing.xs)
+                        .anatomyPart("listRow.selection", text: row.location)
                         .allowsHitTesting(false)
                 }
             }

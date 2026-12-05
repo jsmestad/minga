@@ -363,6 +363,7 @@ struct TasksDrawerRowView: View {
             if row.isSelected {
                 Rectangle().fill(stateColor).frame(width: TasksDrawerMetrics.selectionEdgeWidth)
                     .padding(.leading, Spacing.xs)
+                    .anatomyPart("listRow.selection", text: row.title)
             }
         }
         .contentShape(Rectangle())
@@ -520,6 +521,20 @@ enum ListDrawerViewportKey: Equatable {
     case tasks(view: Wire.TasksDrawer.View, title: String, offset: Int, selected: String?, emptySelection: UInt8?)
     case diagnostics(offer: UInt64, selected: UInt64, emptySelection: UInt8?)
     case quickfix(offer: UInt64, selected: UInt32)
+
+    /// A different selection in the same resident list does not by itself
+    /// invalidate its measured viewport. Replacing the offer or view does.
+    func hasSameList(as other: Self) -> Bool {
+        switch (self, other) {
+        case (.tasks(.list, _, _, _, let empty), .tasks(.list, _, _, _, let otherEmpty)):
+            return (empty == nil) == (otherEmpty == nil)
+        case (.diagnostics(let offer, _, _), .diagnostics(let otherOffer, _, _)),
+             (.quickfix(let offer, _), .quickfix(let otherOffer, _)):
+            return offer == otherOffer
+        default:
+            return false
+        }
+    }
 }
 
 /// A discardable native reading position, owned by the drawer state rather than
@@ -529,15 +544,25 @@ final class ListDrawerViewport {
     private var active: (mount: UUID, key: ListDrawerViewportKey)?
 
     func install(mount: UUID, key: ListDrawerViewportKey, restore: Bool) -> CGFloat? {
+        let previous = active
         active = (mount, key)
         if restore, saved?.key == key { return saved?.offset }
-        saved = nil
+        if let previous, previous.mount == mount, previous.key.hasSameList(as: key),
+           let saved, saved.key == previous.key {
+            // Revealing an already-visible selection can be a geometry no-op.
+            // Carry the last measured position to the new committed selection;
+            // a real move will replace it when the list reports its geometry.
+            self.saved = (key, saved.offset)
+        } else {
+            saved = nil
+        }
         return nil
     }
 
     func record(offset: CGFloat, for key: ListDrawerViewportKey, mount: UUID) {
-        guard active?.mount == mount, active?.key == key else { return }
-        saved = (key, offset)
+        guard let active, active.mount == mount,
+              active.key == key || active.key.hasSameList(as: key) else { return }
+        saved = (active.key, offset)
     }
 
     func detach(mount: UUID) {
@@ -596,7 +621,7 @@ struct RetainListDrawerViewport: ViewModifier {
                 }
             }
             .onScrollGeometryChange(for: Geometry.self) { Geometry($0) } action: { _, geometry in
-                guard let key, installedKey == key else { return }
+                guard let key else { return }
                 // A new ScrollView first lays out at the top. Do not replace its
                 // saved reading position with that transient initial geometry.
                 if let restoringOffset {
