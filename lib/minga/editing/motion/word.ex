@@ -199,7 +199,6 @@ defmodule Minga.Editing.Motion.Word do
     if Helpers.whitespace?(grapheme), do: :whitespace, else: :word
   end
 
-
   @spec scan_next_lines_result(
           Readable.t(),
           non_neg_integer(),
@@ -220,9 +219,14 @@ defmodule Minga.Editing.Motion.Word do
 
       text ->
         case scan_forward_line(text, 0, 0, policy, :whitespace) do
-          {:found, col} -> {{line, col}, :found}
-          {:line_end, _col} when is_nil(last_line) -> scan_next_lines_result(buf, line + 1, nil, 0, policy)
-          {:line_end, col} -> scan_next_lines_result(buf, line + 1, line, col, policy)
+          {:found, col} ->
+            {{line, col}, :found}
+
+          {:line_end, _col} when is_nil(last_line) ->
+            scan_next_lines_result(buf, line + 1, nil, 0, policy)
+
+          {:line_end, col} ->
+            scan_next_lines_result(buf, line + 1, line, col, policy)
         end
     end
   end
@@ -466,103 +470,75 @@ defmodule Minga.Editing.Motion.Word do
 
   @spec operator_word_end_result(Readable.t(), position()) ::
           {position(), :operator_word | :operator_whitespace}
-  def operator_word_end_result(buf, {line, col} = pos) do
-    kind =
-      case Readable.line_at(buf, line) do
-        text when is_binary(text) and col < byte_size(text) ->
-          {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-          if Helpers.whitespace?(grapheme), do: :operator_whitespace, else: :operator_word
-
-        _ ->
-          :operator_word
-      end
-
-    {operator_word_end(buf, pos), kind}
-  end
+  def operator_word_end_result(buf, pos), do: operator_word_end_result(buf, pos, :word)
 
   @spec operator_word_end_big_result(Readable.t(), position()) ::
           {position(), :operator_word | :operator_whitespace}
-  def operator_word_end_big_result(buf, {line, col} = pos) do
-    kind =
-      case Readable.line_at(buf, line) do
-        text when is_binary(text) and col < byte_size(text) ->
-          {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-          if Helpers.whitespace?(grapheme), do: :operator_whitespace, else: :operator_word
+  def operator_word_end_big_result(buf, pos),
+    do: operator_word_end_result(buf, pos, :big_word)
 
-        _ ->
-          :operator_word
-      end
-
-    {operator_word_end_big(buf, pos), kind}
+  @spec operator_word_end_result(Readable.t(), position(), forward_policy()) ::
+          {position(), :operator_word | :operator_whitespace}
+  defp operator_word_end_result(buf, {line, col} = pos, policy) do
+    kind = operator_word_kind(buf, line, col)
+    {operator_word_end(buf, pos, policy), kind}
   end
 
-  @spec operator_word_end_with_whitespace(Readable.t(), position()) :: position()
-  def operator_word_end_with_whitespace(buf, pos),
-    do: operator_word_end_with_whitespace(buf, pos, :word)
+  @spec operator_word_kind(Readable.t(), non_neg_integer(), non_neg_integer()) ::
+          :operator_word | :operator_whitespace
+  defp operator_word_kind(buf, line, col) do
+    case Readable.line_at(buf, line) do
+      text when is_binary(text) and col < byte_size(text) ->
+        {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+        if Helpers.whitespace?(grapheme), do: :operator_whitespace, else: :operator_word
 
-  @spec operator_word_end_with_whitespace_big(Readable.t(), position()) :: position()
-  def operator_word_end_with_whitespace_big(buf, pos),
-    do: operator_word_end_with_whitespace(buf, pos, :big_word)
-
-  @spec operator_word_end_with_whitespace(Readable.t(), position(), forward_policy()) :: position()
-  defp operator_word_end_with_whitespace(buf, pos, policy) do
-    target = operator_word_end(buf, pos, policy)
-    {line, col} = target
-    text = Readable.line_at(buf, line) || ""
-    extend_through_whitespace(text, line, col, target)
-  end
-
-  @spec extend_through_whitespace(String.t(), non_neg_integer(), non_neg_integer(), position()) :: position()
-  defp extend_through_whitespace(text, line, col, target) when col < byte_size(text) do
-    {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-    next_col = col + byte_size(grapheme)
-
-    if next_col < byte_size(text) do
-      {next_grapheme, _rest} = String.next_grapheme(binary_part(text, next_col, byte_size(text) - next_col))
-
-      if Helpers.whitespace?(next_grapheme) do
-        extend_through_whitespace(text, line, next_col, {line, next_col})
-      else
-        target
-      end
-    else
-      target
+      _ ->
+        :operator_word
     end
   end
-
-  defp extend_through_whitespace(_text, _line, _col, target), do: target
 
   @spec operator_word_end(Readable.t(), position(), forward_policy()) :: position()
-  # credo:disable-for-next-line Credo.Check.Refactor.Nesting
   defp operator_word_end(buf, {line, col} = pos, policy) do
     case Readable.line_at(buf, line) do
-      nil ->
-        pos
-      line_text ->
-        {gs, bos} = line_graphemes(line_text)
-        total = tuple_size(gs)
-
-        if total == 0 do
-          pos
-        else
-          g_idx = clamped_gidx(bos, col, total)
-          grapheme = elem(gs, g_idx)
-
-          if Helpers.whitespace?(grapheme) do
-            move_forward(buf, pos, policy)
-          else
-            class = if policy == :word, do: Helpers.classify_char(grapheme), else: :word
-
-            end_idx =
-              if policy == :word,
-                do: run_end(gs, g_idx, total - 1, class),
-                else: big_run_end(gs, g_idx, total - 1)
-
-            pos_at(line, bos, end_idx, byte_size(line_text))
-          end
-        end
+      nil -> pos
+      line_text -> operator_word_end_on_line(buf, line, col, pos, policy, line_text)
     end
   end
+
+  @spec operator_word_end_on_line(
+          Readable.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          position(),
+          forward_policy(),
+          String.t()
+        ) :: position()
+  defp operator_word_end_on_line(buf, line, col, pos, policy, line_text) do
+    {gs, bos} = line_graphemes(line_text)
+    total = tuple_size(gs)
+
+    cond do
+      total == 0 ->
+        pos
+
+      Helpers.whitespace?(elem(gs, clamped_gidx(bos, col, total))) ->
+        move_forward(buf, pos, policy)
+
+      true ->
+        g_idx = clamped_gidx(bos, col, total)
+        end_idx = operator_word_end_index(gs, g_idx, total - 1, policy)
+        pos_at(line, bos, end_idx, byte_size(line_text))
+    end
+  end
+
+  @spec operator_word_end_index(tuple(), non_neg_integer(), non_neg_integer(), forward_policy()) ::
+          non_neg_integer()
+  defp operator_word_end_index(gs, g_idx, last_idx, :word) do
+    run_end(gs, g_idx, last_idx, Helpers.classify_char(elem(gs, g_idx)))
+  end
+
+  defp operator_word_end_index(gs, g_idx, last_idx, :big_word),
+    do: big_run_end(gs, g_idx, last_idx)
 
   # ── word_forward_big (W) ──────────────────────────────────────────────────
 

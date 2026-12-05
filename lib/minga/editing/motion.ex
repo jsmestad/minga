@@ -94,12 +94,6 @@ defmodule Minga.Editing.Motion do
           {position(), :operator_word | :operator_whitespace}
   defdelegate operator_word_end_big_result(buf, pos), to: Word
 
-  @spec operator_word_end_with_whitespace(Readable.t(), position()) :: position()
-  defdelegate operator_word_end_with_whitespace(buf, pos), to: Word
-
-  @spec operator_word_end_with_whitespace_big(Readable.t(), position()) :: position()
-  defdelegate operator_word_end_with_whitespace_big(buf, pos), to: Word
-
   @doc """
   Move forward to the start of the next WORD (Vim's `W`).
 

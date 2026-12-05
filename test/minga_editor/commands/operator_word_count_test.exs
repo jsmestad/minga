@@ -28,6 +28,7 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     assert buffer_content(ctx) == "X three"
     assert unnamed_register(ctx) == {"one two", :charwise}
   end
+
   test "counted forward word operators exclude the next word start" do
     ctx = start_editor("one two.three   final")
     send_keys_sync(ctx, "d2w")
@@ -125,7 +126,6 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     assert unnamed_register(ctx) == {"αβ γδ", :charwise}
   end
 
-
   test "counted word operators preserve multiline ranges and linewise boundaries" do
     ctx = start_editor("one two\nthree four")
     send_keys_sync(ctx, "d2w")
@@ -152,5 +152,4 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     |> MingaEditor.Editing.registers()
     |> Registers.get("")
   end
-
 end

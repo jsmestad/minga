@@ -77,6 +77,7 @@ defmodule Minga.Mode.OperatorPending do
   alias Minga.Mode
   alias Minga.Mode.OperatorPendingState, as: OPState
   alias Minga.Mode.TextObjectKeys
+
   @word_motions [
     :word_forward,
     :word_backward,

@@ -500,16 +500,14 @@ defmodule MingaEditor.Commands.Helpers do
     end
   end
 
-  # credo:disable-for-next-line Credo.Check.Refactor.Nesting
   def apply_operator_motion_counted(buf, state, motion, count, action) when count > 1 do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
     effective_motion = operator_motion(action, motion)
-    start_pos = cursor
 
     case repeated_motion_target(
            gb,
-           start_pos,
+           cursor,
            effective_motion,
            buf,
            state.parser.parser_manager,
@@ -519,43 +517,50 @@ defmodule MingaEditor.Commands.Helpers do
         state
 
       {target, status} ->
-        if target == start_pos and effective_motion in [:word_backward, :word_backward_big] do
-          state
-        else
-          {range_start, _range_end} = sort_positions(start_pos, target)
-          end_pos =
-            counted_operator_target(
-              gb,
-              effective_motion,
-              start_pos,
-              target,
-              status
-            )
-
-          {_ignored_start, range_end} = sort_positions(range_start, end_pos)
-
-          if action in [:delete, :yank] and
-               effective_motion in [:word_backward, :word_backward_big] and
-               elem(start_pos, 1) == 0 and elem(target, 0) < elem(start_pos, 0) do
-            start_line = elem(target, 0)
-            end_line = elem(start_pos, 0) - 1
-            apply_counted_linewise(buf, state, start_line, 0, end_line, action)
-          else
-            apply_operator_range(
-              buf,
-              gb,
-              state,
-              range_start,
-              range_end,
-              action,
-              action == :delete
-            )
-          end
-        end
+        apply_counted_operator_result(
+          buf,
+          gb,
+          state,
+          cursor,
+          effective_motion,
+          target,
+          status,
+          action
+        )
     end
   end
 
-  # credo:disable-for-next-line Credo.Check.Refactor.Nesting
+  defp apply_counted_operator_result(
+         buf,
+         gb,
+         state,
+         start_pos,
+         motion,
+         target,
+         status,
+         action
+       ) do
+    if target == start_pos and motion in [:word_backward, :word_backward_big] do
+      state
+    else
+      end_pos = counted_operator_target(gb, motion, start_pos, target, status)
+      apply_counted_operator_range(buf, gb, state, start_pos, motion, target, end_pos, action)
+    end
+  end
+
+  defp apply_counted_operator_range(buf, gb, state, start_pos, motion, target, end_pos, action) do
+    {range_start, _} = sort_positions(start_pos, target)
+    {_, range_end} = sort_positions(range_start, end_pos)
+
+    if action in [:delete, :yank] and
+         motion in [:word_backward, :word_backward_big] and
+         elem(start_pos, 1) == 0 and elem(target, 0) < elem(start_pos, 0) do
+      apply_counted_linewise(buf, state, elem(target, 0), 0, elem(start_pos, 0) - 1, action)
+    else
+      apply_operator_range(buf, gb, state, range_start, range_end, action, action == :delete)
+    end
+  end
+
   defp repeated_motion_target(gb, cursor, motion, buf, parser_manager, count) do
     case resolve_operator_motion_step(gb, cursor, motion, buf, parser_manager) do
       nil ->
@@ -565,19 +570,7 @@ defmodule MingaEditor.Commands.Helpers do
         {target, :saturated}
 
       {target, kind} when kind in [:operator_word, :operator_whitespace] ->
-        if count == 1 do
-          {target, :landed}
-        else
-          next_motion =
-            case {motion, kind} do
-              {:change_word_end, :operator_whitespace} -> :change_word_end_whitespace
-              {:change_word_end_big, :operator_whitespace} -> :change_word_end_whitespace_big
-              {:change_word_end, :operator_word} -> :word_end
-              {:change_word_end_big, :operator_word} -> :word_end_big
-            end
-
-          repeat_motion_target(gb, target, next_motion, buf, parser_manager, count - 1)
-        end
+        repeat_change_motion(gb, target, motion, kind, buf, parser_manager, count)
 
       {target, _status} when target == cursor ->
         {cursor, :saturated}
@@ -585,6 +578,21 @@ defmodule MingaEditor.Commands.Helpers do
       {target, _status} ->
         repeat_motion_target(gb, target, motion, buf, parser_manager, count - 1)
     end
+  end
+
+  defp repeat_change_motion(_gb, target, _motion, _kind, _buf, _parser_manager, 1),
+    do: {target, :landed}
+
+  defp repeat_change_motion(gb, target, motion, kind, buf, parser_manager, count) do
+    next_motion =
+      case {motion, kind} do
+        {:change_word_end, :operator_whitespace} -> :word_forward
+        {:change_word_end_big, :operator_whitespace} -> :word_forward_big
+        {:change_word_end, :operator_word} -> :word_end
+        {:change_word_end_big, :operator_word} -> :word_end_big
+      end
+
+    repeat_motion_target(gb, target, next_motion, buf, parser_manager, count - 1)
   end
 
   @spec repeat_motion_target(
@@ -696,19 +704,6 @@ defmodule MingaEditor.Commands.Helpers do
     CoreEditing.Motion.operator_word_end_big(gb, cursor)
   end
 
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end_current, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end(gb, cursor)
-  end
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end_current_big, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end_big(gb, cursor)
-  end
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end_whitespace, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end_with_whitespace(gb, cursor)
-  end
-
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end_whitespace_big, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end_with_whitespace_big(gb, cursor)
-  end
   defp resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
     resolve_motion_target(gb, cursor, motion, buf, parser_manager)
   end
@@ -745,8 +740,6 @@ defmodule MingaEditor.Commands.Helpers do
       target -> {target, :landed}
     end
   end
-
-
 
   @spec counted_operator_target(
           Buffer.document(),
