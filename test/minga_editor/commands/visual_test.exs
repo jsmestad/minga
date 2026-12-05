@@ -61,6 +61,30 @@ defmodule MingaEditor.Commands.VisualTest do
       assert register_entry(state) == {"hello\nworld\n", :linewise}
     end
 
+    test "change_visual_selection clears reversed linewise selection and stores the complete lines" do
+      buffer = start_buffer("before\n先頭\r\n後半\r\nafter")
+      BufferProcess.move_to(buffer, {1, 0})
+      state = command_state(buffer) |> with_visual_selection({2, 0}, :line)
+
+      state = Visual.execute(state, :change_visual_selection)
+
+      assert BufferProcess.content(buffer) == "before\n\r\nafter"
+      assert BufferProcess.cursor(buffer) == {1, 0}
+      assert register_entry(state) == {"先頭\n後半\n", :linewise}
+    end
+
+    test "changing through a final empty row does not yank a synthetic extra line" do
+      buffer = start_buffer("one\r\ntwo\r\n")
+      BufferProcess.move_to(buffer, {2, 0})
+      state = command_state(buffer) |> with_visual_selection({0, 0}, :line)
+
+      state = Visual.execute(state, :change_visual_selection)
+
+      assert BufferProcess.content(buffer) == "\r\n"
+      assert BufferProcess.cursor(buffer) == {0, 0}
+      assert register_entry(state) == {"one\ntwo\n", :linewise}
+    end
+
     test "yank_visual_selection leaves content unchanged and stores the selection" do
       buffer = start_buffer("hello world")
       BufferProcess.move_to(buffer, {0, 2})

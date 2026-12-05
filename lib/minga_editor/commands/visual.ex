@@ -18,6 +18,7 @@ defmodule MingaEditor.Commands.Visual do
 
   @command_specs [
     {:delete_visual_selection, "Delete visual selection", true},
+    {:change_visual_selection, "Change visual selection", true},
     {:yank_visual_selection, "Yank visual selection", true},
     {:select_all, "Select all", true}
   ]
@@ -35,6 +36,34 @@ defmodule MingaEditor.Commands.Visual do
 
   def execute(state, :copy_or_interrupt) do
     MingaEditor.Input.Interrupt.interrupt(state)
+  end
+
+  def execute(
+        %{
+          workspace: %{
+            buffers: %{active: buf},
+            editing: %{mode_state: %VisualState{visual_type: :line} = ms}
+          }
+        } = state,
+        :change_visual_selection
+      ) do
+    if Buffer.read_only?(buf) do
+      MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Buffer is read-only")
+    else
+      {anchor_line, _} = ms.visual_anchor
+      {cursor_line, _} = Buffer.cursor(buf)
+      first_line = min(anchor_line, cursor_line)
+      last_line = max(anchor_line, cursor_line)
+      {:ok, text} = Buffer.change_lines(buf, first_line, last_line)
+      put_register(state, text, :delete, :linewise)
+    end
+  end
+
+  def execute(
+        %{workspace: %{editing: %{mode_state: %VisualState{visual_type: :char}}}} = state,
+        :change_visual_selection
+      ) do
+    execute(state, :delete_visual_selection)
   end
 
   def execute(

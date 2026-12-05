@@ -100,12 +100,7 @@ defmodule MingaEditor.Commands.Operators do
       total = Buffer.line_count(buf)
       end_line = min(line + count - 1, total - 1)
 
-      # Yank all lines first, then clear/delete
-      yanked = Buffer.linewise_register_text(buf, line, end_line)
-
-      # Delete extra lines (all but the first), then clear the remaining one
-      delete_trailing_lines(buf, line, end_line)
-      {:ok, _} = Buffer.clear_line(buf, line)
+      {:ok, yanked} = Buffer.change_lines(buf, line, end_line)
       Helpers.put_register(state, yanked, :delete, :linewise)
     end
   end
@@ -155,14 +150,6 @@ defmodule MingaEditor.Commands.Operators do
   end
 
   # ── Helpers ────────────────────────────────────────────────────────────────
-
-  @spec delete_trailing_lines(pid(), non_neg_integer(), non_neg_integer()) :: :ok
-  defp delete_trailing_lines(_buf, same, same), do: :ok
-
-  defp delete_trailing_lines(buf, start_line, end_line) do
-    Buffer.delete_lines(buf, start_line + 1, end_line)
-    :ok
-  end
 
   @spec read_only?(pid()) :: boolean()
   defp read_only?(buf), do: Buffer.read_only?(buf)

@@ -319,9 +319,9 @@ defmodule Minga.Mode.Visual do
     {:execute_then_transition, [:yank_visual_selection], :normal, state}
   end
 
-  # c — delete selection, enter Insert
+  # c — change selection, enter Insert
   def handle_key({?c, 0}, state) do
-    {:execute_then_transition, [:delete_visual_selection], :insert, state}
+    {:execute_then_transition, [:change_visual_selection], :insert, state}
   end
 
   # y — yank selection, return to Normal

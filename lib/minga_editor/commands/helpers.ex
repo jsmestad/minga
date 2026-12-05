@@ -590,20 +590,19 @@ defmodule MingaEditor.Commands.Helpers do
           operator_action()
         ) :: state()
   defp apply_counted_linewise(buf, state, start_line, start_col, end_line, action) do
-    text = Buffer.linewise_register_text(buf, start_line, end_line)
-
     case action do
       :delete ->
+        text = Buffer.linewise_register_text(buf, start_line, end_line)
         Buffer.delete_lines(buf, start_line, end_line)
         normalize_counted_delete_cursor(buf, {start_line, start_col})
         put_register(state, text, :delete, :linewise)
 
       :change ->
-        if end_line > start_line, do: Buffer.delete_lines(buf, start_line + 1, end_line)
-        {:ok, _} = Buffer.clear_line(buf, start_line)
+        {:ok, text} = Buffer.change_lines(buf, start_line, end_line)
         put_register(state, text, :delete, :linewise)
 
       :yank ->
+        text = Buffer.linewise_register_text(buf, start_line, end_line)
         state = put_register(state, text, :yank, :linewise)
         maybe_start_yank_flash(state, buf, {start_line, 0}, {end_line, 0}, :linewise)
     end
@@ -758,22 +757,19 @@ defmodule MingaEditor.Commands.Helpers do
        ) do
     first_line = min(start_line, end_line)
     last_line = max(start_line, end_line)
-    text = Buffer.linewise_register_text(buf, first_line, last_line)
 
     case action do
       :delete ->
+        text = Buffer.linewise_register_text(buf, first_line, last_line)
         Buffer.delete_lines(buf, first_line, last_line)
         put_register(state, text, :delete, :linewise)
 
       :change ->
-        if first_line < last_line do
-          Buffer.delete_lines(buf, first_line + 1, last_line)
-        end
-
-        {:ok, _} = Buffer.clear_line(buf, first_line)
+        {:ok, text} = Buffer.change_lines(buf, first_line, last_line)
         put_register(state, text, :delete, :linewise)
 
       :yank ->
+        text = Buffer.linewise_register_text(buf, first_line, last_line)
         state = put_register(state, text, :yank, :linewise)
         maybe_start_yank_flash(state, buf, {first_line, 0}, {last_line, 0}, :linewise)
     end
