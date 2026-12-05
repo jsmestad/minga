@@ -228,8 +228,8 @@ struct TaskReviewPaneTests {
         #expect(state.presentedDecision(windowID: 7, intent: .reject, in: window, receivedAt: beforeReplacement) == nil)
     }
 
-    @Test("Empty Review shows both next steps and follows the committed resident cursor at wide and compact window sizes",
-          arguments: [CGFloat(1440), 480])
+    @Test("Empty Review shows both next steps and follows the committed resident cursor at the 1440 and 480 storyboard pane sizes",
+          arguments: [CGFloat(1432.5), 477.5])
     func emptyActionsDraw(width: CGFloat) async throws {
         let gui = GUIState()
         let state = gui.taskReviewPaneState
@@ -247,26 +247,32 @@ struct TaskReviewPaneTests {
         }
         let show = action(3, key: "SPC a a", label: " Show tasks", primary: true)
         let create = action(4, key: "SPC a n", label: " New task", primary: false)
+        let why = "Minga’s changes appear here when a task finishes or asks you to look."
         let nodes = [
             Node(id: "header", parentID: "", kind: .header, line: 0xFFFFFFF0, flags: 0, fields: [
-                Field(role: .title, state: 0, action: 0, firstByte: 0, lastByte: 14, text: "*minga-review*")
+                Field(role: .title, state: 0, action: 0, firstByte: 0, lastByte: 14, text: "*minga-review*"),
+                Field(role: .meta, state: 0, action: 0, firstByte: 14, lastByte: 25, text: " · SPC a r")
             ]),
             Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: [
                 Field(role: .key, state: 0, action: 3, firstByte: 0, lastByte: 1, text: "q"),
                 Field(role: .action, state: 0, action: 3, firstByte: 1, lastByte: 7, text: " Close")
             ]),
             Node(id: "title", parentID: "", kind: .outcome, line: 0, flags: 0, fields: [
-                Field(role: .title, state: 0, action: 0, firstByte: 0, lastByte: 18, text: "Nothing to review.")
+                Field(role: .plain, state: 0, action: 0, firstByte: 0, lastByte: 2, text: "  "),
+                Field(role: .title, state: 0, action: 0, firstByte: 2, lastByte: 20, text: "Nothing to review.")
             ]),
             Node(id: "why", parentID: "", kind: .outcome, line: 1, flags: 0, fields: [
-                Field(role: .meta, state: 0, action: 0, firstByte: 0, lastByte: 30, text: "Minga’s changes appear here.")
+                Field(role: .plain, state: 0, action: 0, firstByte: 0, lastByte: 2, text: "  "),
+                Field(role: .meta, state: 0, action: 0, firstByte: 2, lastByte: 2 + UInt32(why.utf8.count), text: why)
             ]),
             Node(id: "blank", parentID: "", kind: .outcome, line: 2, flags: 0, fields: []),
             show, create
         ]
-        let review = Wire.TaskReview(windowID: 7, generation: 1, offer: 0,
+        // Like the recorded empty Review frames, this document has a
+        // nonzero offer identity despite having no selected change.
+        let review = Wire.TaskReview(windowID: 7, generation: 1, offer: 101,
             selectedLine: nil, closedGroups: [], replaceNodes: true, nodes: nodes)
-        let texts = ["Nothing to review.", "Minga’s changes appear here.", "", "SPC a a Show tasks", "SPC a n New task"]
+        let texts = ["  Nothing to review.", "  " + why, "", "SPC a a Show tasks", "SPC a n New task"]
         let content = try windowContent(anchor: 0, resident: true, texts: texts, cursorVisible: false)
         let count = UInt32(texts.count)
         func semantics(row: UInt32, revision: UInt32, eligible: Bool = true) -> GUIResidentSemanticsUpdate {
@@ -320,19 +326,23 @@ struct TaskReviewPaneTests {
         }
         try await awaitSelection(" Show tasks")
         let parts = recorder.frames
+        let paneFrame = try #require(parts.first { $0.name == "review.pane" }).frame
+        let header = try #require(parts.first { $0.name == "review.header" }).frame
+        #expect(paneFrame.height == 160)
+        #expect(header.height == TaskReviewFit.rowPitch)
         let selected = try #require(parts.first { $0.name == "review.emptySelection" })
         for (node, key, label) in [(show, "SPC a a", " Show tasks"), (create, "SPC a n", " New task")] {
             let keyPart = try #require(parts.first { $0.text == key })
             let labelPart = try #require(parts.first { $0.text == label })
             #expect(keyPart.frame.width > 0 && labelPart.frame.width > 0)
-            #expect(keyPart.frame.minX >= 0 && labelPart.frame.maxX <= width)
-            #expect(labelPart.frame.maxY <= 160 && abs(keyPart.frame.midY - labelPart.frame.midY) < 2)
+            #expect(paneFrame.contains(keyPart.frame) && paneFrame.contains(labelPart.frame))
+            #expect(labelPart.frame.minY >= header.maxY && abs(keyPart.frame.midY - labelPart.frame.midY) < 2)
             #expect(selected.frame.contains(labelPart.frame) == (node.id == show.id))
             view.press(node, index: 0)
         }
         #expect(sent.filter { if case .intent(_, _, _, .field) = $0 { return true }; return false } == [
-            .intent(windowID: 7, generation: 1, offer: 0, intent: .field(line: 3, index: 0)),
-            .intent(windowID: 7, generation: 1, offer: 0, intent: .field(line: 4, index: 0))
+            .intent(windowID: 7, generation: 1, offer: review.offer, intent: .field(line: 3, index: 0)),
+            .intent(windowID: 7, generation: 1, offer: review.offer, intent: .field(line: 4, index: 0))
         ])
 
         // A cursor-only A9 commit changes neither the document nor its row

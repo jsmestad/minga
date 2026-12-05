@@ -33,7 +33,7 @@ public struct TaskReviewPaneView: View {
             let actionRows = document.pinned.filter { $0.kind == .actions }
             // The empty drawer's close action shares its title row, leaving
             // room for both committed next-step rows within the allocated split.
-            let inlineHeader = document.offer == 0 && document.nodes.values.contains { $0.kind == .emptyAction }
+            let inlineHeader = document.nodes.values.contains { $0.kind == .emptyAction }
             let fit = TaskReviewFit(size: geo.size, headerRows: titles.count + (actionRows.isEmpty || inlineHeader ? 0 : 1), columnWidth: columnWidth)
             let rows = pane.bodyRows(capacity: Int(fit.rows))
             let selectionVisible = rows.contains { $0.node.line == document.selectedLine }
