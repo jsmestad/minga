@@ -512,6 +512,19 @@ defmodule Minga.Buffer do
           {:ok, position(), position()} | :unset
   defdelegate jump_to_local_mark(server, name, kind), to: BufferProcess
 
+  @doc "Begins a temporary traversal of original lines at the given change sequence."
+  @spec start_line_traversal(t(), ChangeLog.sequence(), [non_neg_integer()]) ::
+          {:ok, reference()} | :stale
+  defdelegate start_line_traversal(server, sequence, lines), to: BufferProcess
+
+  @doc "Moves to and consumes the next surviving original line, or reports completion."
+  @spec visit_next_line(t(), reference()) :: :ok | :done
+  defdelegate visit_next_line(server, traversal), to: BufferProcess
+
+  @doc "Releases a temporary line traversal."
+  @spec end_line_traversal(t(), reference()) :: :ok
+  defdelegate end_line_traversal(server, traversal), to: BufferProcess
+
   @doc "Returns the cursor together with its buffer change sequence."
   @spec cursor_checkpoint(t()) :: Cursor.checkpoint()
   defdelegate cursor_checkpoint(server), to: BufferProcess

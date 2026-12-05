@@ -3680,7 +3680,13 @@ defmodule Minga.Buffer.UndoHistory do
       }
 
       history = %{history | provenance: provenance, tick: tick, last_recorded_at: 0}
-      restore = %{Restore.new(version, flipped, entry.source) | local_marks: restored_marks}
+
+      restore = %{
+        Restore.new(version, flipped, entry.source)
+        | local_marks: restored_marks,
+          mark_changes: changes
+      }
+
       {:ok, restore, opposite, history}
     end
   end
