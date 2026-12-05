@@ -11,12 +11,16 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
   alias Minga.Project.FileTree
   alias Minga.Test.FileTreeCopyFixture, as: CopyFixture
   alias MingaEditor.Commands.FileTree, as: FileTreeCommands
+  alias MingaEditor.Effect.Outcome
+  alias MingaEditor.EffectScheduler
+  alias MingaEditor.FileTree.Copy
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
 
   setup :verify_on_exit!
 
@@ -50,7 +54,9 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
 
   describe "copy, move, and paste" do
     @tag :tmp_dir
-    test "copies marked file into selected directory", %{tmp_dir: tmp_dir} do
+    test "copies marked file with later in-place edits into selected directory", %{
+      tmp_dir: tmp_dir
+    } do
       source = Path.join(tmp_dir, "alpha.txt")
       target_dir = Path.join(tmp_dir, "dest")
       File.write!(source, "alpha")
@@ -59,6 +65,8 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
       state =
         tmp_dir |> build_state() |> select_entry("alpha.txt") |> FileTreeCommands.mark_copy()
 
+      File.write!(source, "new contents")
+
       state =
         state
         |> CopyFixture.install_scheduler()
@@ -66,12 +74,12 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
         |> FileTreeCommands.paste()
         |> CopyFixture.complete_copy()
 
-      assert File.read!(Path.join(target_dir, "alpha.txt")) == "alpha"
+      assert File.read!(Path.join(target_dir, "alpha.txt")) == "new contents"
       assert ft(state).clipboard_mark.operation == :copy
     end
 
     @tag :tmp_dir
-    test "moves marked file into selected directory and clears move mark", %{tmp_dir: tmp_dir} do
+    test "moves marked file with later in-place edits and clears move mark", %{tmp_dir: tmp_dir} do
       source = Path.join(tmp_dir, "alpha.txt")
       target_dir = Path.join(tmp_dir, "dest")
       File.write!(source, "alpha")
@@ -80,11 +88,208 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
       state =
         tmp_dir |> build_state() |> select_entry("alpha.txt") |> FileTreeCommands.mark_move()
 
+      File.write!(source, "new contents")
+
       state = state |> select_entry("dest") |> FileTreeCommands.paste()
 
       refute File.exists?(source)
-      assert File.read!(Path.join(target_dir, "alpha.txt")) == "alpha"
+      assert File.read!(Path.join(target_dir, "alpha.txt")) == "new contents"
       assert ft(state).clipboard_mark == nil
+    end
+
+    @tag :tmp_dir
+    test "copy validates the marked entry after scheduling and before worker execution", %{
+      tmp_dir: root
+    } do
+      source = Path.join(root, "alpha.txt")
+      kept = source <> ".kept"
+      target = Path.join(root, "dest/alpha.txt")
+      File.mkdir!(Path.dirname(target))
+      File.write!(source, "original")
+
+      state =
+        root
+        |> build_state()
+        |> CopyFixture.install_scheduler()
+        |> select_entry("alpha.txt")
+        |> FileTreeCommands.mark_copy()
+        |> select_entry("dest")
+
+      supervisor = EffectScheduler.task_supervisor(state.effect_scheduler)
+      # The scheduler announces admission before starting the task. Suspend only
+      # its private task supervisor so the worker cannot read the source yet.
+      :ok = :sys.suspend(supervisor)
+
+      task =
+        try do
+          task = Task.async(fn -> FileTreeCommands.paste(state) end)
+          assert_receive {:effect_lifecycle, %Outcome{request: %{handler: Copy}, value: :running}}
+          File.rename!(source, kept)
+          File.write!(source, "replacement")
+          task
+        after
+          :ok = :sys.resume(supervisor)
+        end
+
+      result = task |> Task.await() |> CopyFixture.complete_copy(:failed)
+
+      assert NoticeWorkflow.message(result) =~ "Mark again to retry"
+      assert File.read!(source) == "replacement"
+      assert File.read!(kept) == "original"
+      assert File.lstat(target) == {:error, :enoent}
+    end
+
+    for operation <- [:copy, :move] do
+      @tag :tmp_dir
+      test "#{operation} refuses a replacement until explicitly marked again", %{tmp_dir: root} do
+        source = Path.join(root, "alpha.txt")
+        kept = source <> ".kept"
+        target = Path.join(root, "dest/alpha.txt")
+        File.mkdir!(Path.dirname(target))
+        File.write!(source, "original")
+
+        state =
+          root
+          |> build_state()
+          |> CopyFixture.install_scheduler()
+          |> select_entry("alpha.txt")
+          |> mark(unquote(operation))
+
+        File.rename!(source, kept)
+        File.write!(source, "replacement")
+
+        state = state |> select_entry("dest") |> paste(unquote(operation), :failed)
+
+        assert NoticeWorkflow.message(state) =~ "Mark again to retry"
+        assert File.read!(kept) == "original"
+        assert File.read!(source) == "replacement"
+        assert File.lstat(target) == {:error, :enoent}
+
+        state =
+          state
+          |> select_entry("alpha.txt")
+          |> mark(unquote(operation))
+          |> select_entry("dest")
+          |> paste(unquote(operation), :completed)
+
+        assert File.read!(target) == "replacement"
+        assert File.read!(kept) == "original"
+
+        case unquote(operation) do
+          :copy ->
+            assert File.read!(source) == "replacement"
+            assert ft(state).clipboard_mark.operation == :copy
+
+          :move ->
+            assert File.lstat(source) == {:error, :enoent}
+            assert ft(state).clipboard_mark == nil
+        end
+      end
+
+      @tag :tmp_dir
+      test "#{operation} refuses a missing marked source", %{tmp_dir: root} do
+        source = Path.join(root, "alpha.txt")
+        File.write!(source, "original")
+        File.mkdir!(Path.join(root, "dest"))
+
+        state =
+          root
+          |> build_state()
+          |> CopyFixture.install_scheduler()
+          |> select_entry("alpha.txt")
+          |> mark(unquote(operation))
+
+        File.rm!(source)
+        state = state |> select_entry("dest") |> paste(unquote(operation), :failed)
+
+        assert NoticeWorkflow.message(state) =~ "Mark again to retry"
+        assert File.lstat(Path.join(root, "dest/alpha.txt")) == {:error, :enoent}
+      end
+
+      @tag :tmp_dir
+      test "#{operation} refuses a replaced directory", %{tmp_dir: root} do
+        source = Path.join(root, "alpha")
+        kept = source <> ".kept"
+        File.mkdir!(source)
+        File.write!(Path.join(source, "original.txt"), "original")
+        File.mkdir!(Path.join(root, "dest"))
+
+        state =
+          root
+          |> build_state()
+          |> CopyFixture.install_scheduler()
+          |> select_entry("alpha")
+          |> mark(unquote(operation))
+
+        File.rename!(source, kept)
+        File.mkdir!(source)
+        File.write!(Path.join(source, "replacement.txt"), "replacement")
+
+        state = state |> select_entry("dest") |> paste(unquote(operation), :failed)
+
+        assert NoticeWorkflow.message(state) =~ "Mark again to retry"
+        assert File.read!(Path.join(kept, "original.txt")) == "original"
+        assert File.read!(Path.join(source, "replacement.txt")) == "replacement"
+        assert File.lstat(Path.join(root, "dest/alpha")) == {:error, :enoent}
+      end
+
+      @tag :tmp_dir
+      test "#{operation} refuses a replaced symlink even to the same target", %{tmp_dir: root} do
+        source = Path.join(root, "alpha")
+        kept = source <> ".kept"
+        target = Path.join(root, "target.txt")
+        File.write!(target, "target")
+        File.ln_s!(target, source)
+        File.mkdir!(Path.join(root, "dest"))
+
+        state =
+          root
+          |> build_state()
+          |> CopyFixture.install_scheduler()
+          |> select_entry("alpha")
+          |> mark(unquote(operation))
+
+        File.rename!(source, kept)
+        File.ln_s!(target, source)
+
+        state = state |> select_entry("dest") |> paste(unquote(operation), :failed)
+
+        assert NoticeWorkflow.message(state) =~ "Mark again to retry"
+        assert File.read_link!(source) == target
+        assert File.read_link!(kept) == target
+        assert File.lstat(Path.join(root, "dest/alpha")) == {:error, :enoent}
+      end
+    end
+
+    @tag :tmp_dir
+    test "refusing a replaced move source does not retarget a dirty open buffer", %{tmp_dir: root} do
+      source = Path.join(root, "alpha.txt")
+      kept = source <> ".kept"
+      target = Path.join(root, "dest/alpha.txt")
+      File.mkdir!(Path.dirname(target))
+      File.write!(source, "original")
+      buffer = start_supervised!({BufferProcess, file_path: source})
+      BufferProcess.replace_content(buffer, "unsaved", :user)
+      {:ok, old_ref} = FileRef.from_path(root, source)
+
+      state =
+        root
+        |> build_state(Buffers.add(%Buffers{}, buffer))
+        |> set_buffer_file_tab(old_ref)
+        |> select_entry("alpha.txt")
+        |> FileTreeCommands.mark_move()
+
+      File.rename!(source, kept)
+      File.write!(source, "replacement")
+      state = state |> select_entry("dest") |> FileTreeCommands.paste()
+
+      assert NoticeWorkflow.message(state) =~ "Mark again to retry"
+      assert BufferProcess.file_path(buffer) == source
+      assert BufferProcess.dirty?(buffer)
+      assert TabBar.active(state.shell_runtime.state.tab_bar).payload.file_ref == old_ref
+      assert File.read!(source) == "replacement"
+      assert File.read!(kept) == "original"
+      assert File.lstat(target) == {:error, :enoent}
     end
 
     @tag :tmp_dir
@@ -537,6 +742,14 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
         |> SessionState.set_file_tree(FileTreeState.open(%FileTreeState{}, tree, nil))
     }
   end
+
+  defp mark(state, :copy), do: FileTreeCommands.mark_copy(state)
+  defp mark(state, :move), do: FileTreeCommands.mark_move(state)
+
+  defp paste(state, :copy, status),
+    do: state |> FileTreeCommands.paste() |> CopyFixture.complete_copy(status)
+
+  defp paste(state, :move, _status), do: FileTreeCommands.paste(state)
 
   defp ft(state), do: state.workspace.file_tree
   defp tree(state), do: state |> ft() |> FileTreeState.tree()

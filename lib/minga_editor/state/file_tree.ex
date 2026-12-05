@@ -642,11 +642,9 @@ defmodule MingaEditor.State.FileTree do
   end
 
   @doc "Stores a pending file tree clipboard operation."
-  @spec mark_clipboard(t(), String.t(), String.t(), boolean(), clipboard_operation()) :: t()
-  def mark_clipboard(%__MODULE__{} = ft, path, name, dir?, operation)
-      when is_binary(path) and is_binary(name) and is_boolean(dir?) and
-             operation in [:copy, :move] do
-    %{ft | clipboard_mark: ClipboardMark.new(path, name, dir?, operation)}
+  @spec mark_clipboard(t(), clipboard_mark()) :: t()
+  def mark_clipboard(%__MODULE__{} = ft, %ClipboardMark{} = mark) do
+    %{ft | clipboard_mark: mark}
   end
 
   @doc "Clears a pending file tree clipboard operation."
