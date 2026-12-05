@@ -111,6 +111,13 @@ defmodule Minga.Project do
     GenServer.call(server, :snapshot)
   end
 
+  @doc "Returns the active directory identity without copying its cached inventory."
+  @spec workspace_identity(GenServer.server()) ::
+          {String.t(), WorkspaceSnapshot.activation_id()} | nil
+  def workspace_identity(server \\ __MODULE__) do
+    GenServer.call(server, :workspace_identity)
+  end
+
   @doc """
   Replaces the home directory prefix with `~` for display.
 
@@ -370,6 +377,15 @@ defmodule Minga.Project do
   def handle_call(:snapshot, _from, state) do
     {:reply, state.workspace, state}
   end
+
+  def handle_call(
+        :workspace_identity,
+        _from,
+        %{workspace: %WorkspaceSnapshot{root: %{path: root}, activation_id: id}} = state
+      ),
+      do: {:reply, {root, id}, state}
+
+  def handle_call(:workspace_identity, _from, state), do: {:reply, nil, state}
 
   def handle_call(:files, _from, state) do
     {:reply, workspace_files(state.workspace), state}

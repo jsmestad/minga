@@ -692,6 +692,11 @@ func EncodeGUIAgentFolderRecovery(messageID uint32, offer [16]byte) []byte {
 	return encodeGUIAgentToolOffer(generated.GUIActionAgentFolderRecovery, messageID, offer)
 }
 
+// EncodeGUIAgentOpenTranscriptSource echoes the exact offered source of the displayed step.
+func EncodeGUIAgentOpenTranscriptSource(messageID uint32, offer [16]byte) []byte {
+	return encodeGUIAgentToolOffer(generated.GUIActionAgentOpenTranscriptSource, messageID, offer)
+}
+
 func encodeGUIAgentToolOffer(action byte, messageID uint32, offer [16]byte) []byte {
 	if messageID == 0 || offer == [16]byte{} {
 		return nil

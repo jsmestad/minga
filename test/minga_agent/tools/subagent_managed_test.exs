@@ -193,6 +193,7 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
     assert_receive {:agent_event, ^parent, {:status_changed, :idle}}, @timeout
 
     assert Enum.map(parent_results(parent), & &1.id) == ["left", "right"]
+    assert Enum.all?(parent_results(parent), &is_nil(&1.source))
     refute_receive {:agent_event, ^parent, {:tool_ended, %Event.ToolEnd{name: "subagent"}}}, 0
 
     file = Path.join(right.project_root, "user-change.txt")

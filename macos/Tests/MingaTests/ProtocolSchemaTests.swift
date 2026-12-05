@@ -215,7 +215,8 @@ struct ProtocolSchemaSwiftTests {
             ("agent_notification_open", GUI_ACTION_AGENT_NOTIFICATION_OPEN),
             ("agent_prompt_scroll", GUI_ACTION_AGENT_PROMPT_SCROLL),
             ("scroll_to_visual_rank", GUI_ACTION_SCROLL_TO_VISUAL_RANK),
-            ("agent_read_retained_output", GUI_ACTION_AGENT_READ_RETAINED_OUTPUT)
+            ("agent_read_retained_output", GUI_ACTION_AGENT_READ_RETAINED_OUTPUT),
+            ("agent_open_transcript_source", GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE)
         ])
     }
 

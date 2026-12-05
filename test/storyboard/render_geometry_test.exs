@@ -102,6 +102,24 @@ defmodule Minga.Storyboard.RenderGeometryTest do
     end
   end
 
+  test "a real completed edit reserves the measured native timeline row without changing the TUI grid" do
+    session = Registry.drive("minga.conversation.source_link")
+
+    try do
+      model = Session.model(session)
+      assert Model.open?(model, :agent_chat)
+      assert Model.open?(model, :edit_timeline)
+
+      assert %{grid_cols: 183, grid_rows: 44, prompt_fit: {84, 8}} =
+               Render.fitted_target(target(:macos, "1440"), model)
+
+      assert %{grid_cols: 120, grid_rows: 40, prompt_fit: nil} =
+               Render.fitted_target(target(:tui, "120x40"), model)
+    after
+      Session.stop(session)
+    end
+  end
+
   test "the composer carries its own chrome profile on macOS, and only there" do
     mac = target(:macos, "1440")
 

@@ -1215,11 +1215,14 @@ defmodule MingaAgent.Providers.NativeTest do
       tool_starts = Enum.filter(events, &match?(%Event.ToolStart{}, &1))
       assert [first_start | _] = tool_starts
       assert first_start.name == "read_file"
+      assert {_, _, call_id} = first_start.invocation_key
+      assert call_id == first_start.tool_call_id
 
       tool_ends = Enum.filter(events, &match?(%Event.ToolEnd{}, &1))
       assert [first_end | _] = tool_ends
       assert first_end.result =~ "file contents"
       assert first_end.is_error == false
+      assert first_end.invocation_key == nil
       assert %MingaAgent.Tool.Output{reference: reference} = first_end.output
       assert reference.bytes == byte_size("file contents")
 

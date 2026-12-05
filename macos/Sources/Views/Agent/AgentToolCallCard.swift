@@ -6,10 +6,11 @@ public struct AgentToolCallCard: View {
     public enum Action: Equatable, Sendable {
         case toggle(messageID: UInt32)
         case readRetainedOutput(messageID: UInt32, offer: Wire.RetainedOutputOffer)
+        case openSource(messageID: UInt32, offer: Wire.TranscriptSourceOffer)
         case folderRecovery(messageID: UInt32, offer: Wire.FolderRecoveryOffer)
     }
 
-    public init(messageID: Int, name: String, summary: String, step: Wire.ToolStep, collapsed: Bool, autoApprovedScope: UInt8, result: String? = nil, resultLines: [[Wire.StyledTextRun]]? = nil, previewLines: [String], retainedOutputOffer: Wire.RetainedOutputOffer? = nil, sendAction: ViewActionHandler<Action>?) {
+    public init(messageID: Int, name: String, summary: String, step: Wire.ToolStep, collapsed: Bool, autoApprovedScope: UInt8, result: String? = nil, resultLines: [[Wire.StyledTextRun]]? = nil, previewLines: [String], retainedOutputOffer: Wire.RetainedOutputOffer? = nil, sourceOffer: Wire.TranscriptSourceOffer? = nil, sendAction: ViewActionHandler<Action>?) {
         self.messageID = messageID
         self.name = name
         self.summary = summary
@@ -20,6 +21,7 @@ public struct AgentToolCallCard: View {
         self.resultLines = resultLines
         self.previewLines = previewLines
         self.retainedOutputOffer = retainedOutputOffer
+        self.sourceOffer = sourceOffer
         self.sendAction = sendAction
     }
     public let messageID: Int
@@ -32,6 +34,7 @@ public struct AgentToolCallCard: View {
     public let resultLines: [[Wire.StyledTextRun]]?
     public let previewLines: [String]
     public let retainedOutputOffer: Wire.RetainedOutputOffer?
+    public let sourceOffer: Wire.TranscriptSourceOffer?
     @Environment(\.themeColors) private var theme
     public let sendAction: ViewActionHandler<Action>?
 
@@ -51,33 +54,21 @@ public struct AgentToolCallCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-                StateMark(state: state)
-                    .frame(width: Self.markSize, height: Self.markSize)
-
-                Text(sentence)
-                    .font(Typography.font(.body))
-                    .foregroundStyle(theme.agentTextFg)
-                    .lineLimit(step.folderRecovery == nil ? 1 : nil)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: step.folderRecovery != nil)
-                    .layoutPriority(1)
-
-                if hasResult && sendAction != nil {
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                        .font(Typography.font(.micro, weight: .medium))
-                        .foregroundStyle(theme.agentMutedFg)
+            if let sourceOffer {
+                sourceStepRow(sourceOffer)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                    stepMark
+                    stepText
+                    if hasResult && sendAction != nil {
+                        resultChevron
+                    }
+                    Spacer(minLength: 0)
                 }
-
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(state.word): \(sentence)")
-            .onTapGesture {
-                if hasResult, let messageID = UInt32(exactly: messageID), messageID != 0 {
-                    sendAction?(.toggle(messageID: messageID))
-                }
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(state.word): \(sentence)")
+                .onTapGesture { toggleResult() }
             }
 
             if let offer = retainedOutputOffer, let sendAction, let id = UInt32(exactly: messageID), id != 0 {
@@ -114,6 +105,73 @@ public struct AgentToolCallCard: View {
             if !collapsed {
                 expandedDetail
             }
+        }
+    }
+
+    private var stepMark: some View {
+        StateMark(state: state)
+            .frame(width: Self.markSize, height: Self.markSize)
+    }
+
+    private var stepText: some View {
+        Text(sentence)
+            .font(Typography.font(.body))
+            .foregroundStyle(theme.agentTextFg)
+            .lineLimit(step.folderRecovery == nil ? 1 : nil)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: step.folderRecovery != nil)
+            .layoutPriority(1)
+    }
+
+    private var resultChevron: some View {
+        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+            .font(Typography.font(.micro, weight: .medium))
+            .foregroundStyle(theme.agentMutedFg)
+    }
+
+    /// The filename is a sibling of the result controls, never inside their tap target.
+    private func sourceStepRow(_ offer: Wire.TranscriptSourceOffer) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                stepMark
+                stepText
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(state.word): \(sentence)")
+            .onTapGesture { toggleResult() }
+
+            Button {
+                if let id = UInt32(exactly: messageID), id != 0 {
+                    sendAction?(.openSource(messageID: id, offer: offer))
+                }
+            } label: {
+                Text(offer.label)
+                    .underline()
+                    .font(Typography.font(.body))
+                    .foregroundStyle(theme.accent)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .buttonStyle(.plain)
+            .disabled(sendAction == nil)
+            .accessibilityLabel("Open \(offer.label) in editor")
+            .accessibilityIdentifier("agent-transcript-source-\(messageID)")
+            .layoutPriority(1)
+
+            if hasResult && sendAction != nil {
+                Button { toggleResult() } label: { resultChevron }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(collapsed ? "Expand result" : "Collapse result")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func toggleResult() {
+        if hasResult, let id = UInt32(exactly: messageID), id != 0 {
+            sendAction?(.toggle(messageID: id))
         }
     }
 

@@ -1325,6 +1325,22 @@ exits = [
 notes = "With the conversation focused, the title bar and modeline do not show a missing-file placeholder."
 
 [[scenario]]
+id = "minga.conversation.source_link"
+journey = "minga"
+title = "Completed verified edit offers its exact local filename"
+surfaces = ["editor", "split:conversation", "composer", "modeline"]
+states = ["done"]
+frontends = ["macos", "tui"]
+status = "designed"
+boards = { macos = "V41Talk.dc.html", tui = "V41TuiTalkOpen.dc.html" }
+reached_by = "Minga completes a verified local edit in Talk"
+exits = [
+  { key = "gf ↩", click = "underlined edited filename", to = "edit.plain", note = "In transcript Normal mode, gf opens the completed-step source picker; confirm the chosen step with Return. Clicking its filename opens that same source directly." },
+  { key = "q", click = "close split", to = "edit.plain" },
+]
+notes = "Escape twice from the Insert composer to reach transcript Normal mode. The fixture executes a real read and conditional edit against a private project, rather than inferring source from seeded transcript text."
+
+[[scenario]]
 id = "minga.queue"
 journey = "minga"
 title = "*minga-queue* with two queued messages"

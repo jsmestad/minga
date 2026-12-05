@@ -97,12 +97,18 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
     path = write(ctx.root, "lib/original.ex", "before\n")
     link = Path.join(ctx.root, "lib/alias.ex")
     File.ln_s!("original.ex", link)
+    {:ok, canonical} = Minga.Project.Root.canonical_path(path)
+    canonical_link = Path.join(Path.dirname(canonical), "alias.ex")
     buffer = start_supervised!({Buffer.Process, file_path: path})
     opts = [lease_holder: holder()]
 
-    assert {:ok, %Receipt{}} = mutate(ctx.view, "lib/original.ex", {:replace, "after\n"}, opts)
+    assert {:ok, %Receipt{path: ^canonical}} =
+             mutate(ctx.view, "lib/alias.ex", {:replace, "after\n"}, opts)
+
     assert [_change] = review = Buffer.minga_changes(buffer, "task")
-    assert {:ok, %Receipt{after: :absent}} = mutate(ctx.view, "lib/alias.ex", :delete, opts)
+
+    assert {:ok, %Receipt{path: ^canonical_link, after: :absent}} =
+             mutate(ctx.view, "lib/alias.ex", :delete, opts)
 
     assert File.read_link(link) == {:error, :enoent}
     assert File.read!(path) == "after\n"
@@ -122,6 +128,7 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
 
   test "a buffer you have open waits for your save and is not closed when the task ends", ctx do
     path = write(ctx.root, "lib/open.ex", "one\ntwo\n")
+    {:ok, canonical} = Minga.Project.Root.canonical_path(path)
     buffer = start_supervised!({Buffer.Process, file_path: path})
     :ok = Buffer.replace_content(buffer, "one\ntwo\nmine\n", :user)
     assert {:ok, "one\ntwo\nmine\n"} = ProjectView.read_file(ctx.view, "lib/open.ex")
@@ -141,7 +148,7 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
     assert File.read!(path) == "one\ntwo\n"
 
     assert :ok = Buffer.save(buffer)
-    assert {:ok, %Receipt{waited?: true}} = Task.await(edit)
+    assert {:ok, %Receipt{path: ^canonical, waited?: true}} = Task.await(edit)
     assert File.read!(path) == "one\nTWO\nmine\n"
 
     end_holder(task)

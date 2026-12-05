@@ -8,9 +8,12 @@ defmodule MingaAgent.Tool.FileMutationResult do
 
   @type t :: %__MODULE__{path: String.t(), receipt: Receipt.t(), text: String.t()}
 
-  @doc "Pairs the exact mutation receipt with the resolved tool target and response."
+  @doc """
+  Pairs the mutation receipt with its response. Use the owner's checked local
+  destination when available; the fallback is only for legacy change attribution.
+  """
   @spec new(String.t(), Receipt.t(), String.t()) :: t()
-  def new(path, %Receipt{} = receipt, text) do
-    %__MODULE__{path: path, receipt: receipt, text: text}
+  def new(fallback_path, %Receipt{} = receipt, text) do
+    %__MODULE__{path: receipt.path || fallback_path, receipt: receipt, text: text}
   end
 end

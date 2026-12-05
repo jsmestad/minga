@@ -4,6 +4,7 @@ defmodule MingaEditor.Agent.ConversationRestore do
   @behaviour MingaEditor.Effect
 
   alias Minga.Distribution.ConnectionManager
+  alias Minga.Project.Root
   alias MingaAgent.{ModelCatalog, Session, SessionManager, SessionStore, WorkingFolder}
   alias MingaEditor.Agent.{ConversationWorkflow, UIState}
   alias MingaEditor.AgentLifecycle
@@ -253,7 +254,11 @@ defmodule MingaEditor.Agent.ConversationRestore do
          # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
          :ok <- Session.subscribe(session, context.subscriber, questions?: true) do
       # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
-      {:ok, {entry(id, session), {:local, Session.metadata(session).title}}}
+      root = canonical_source_root(Session.source_project_root(session))
+
+      # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
+      title = Session.metadata(session).title
+      {:ok, {Conversation.in_project(entry(id, session), root), {:local, title}}}
     end
   catch
     :exit, reason -> {:error, reason}
@@ -263,6 +268,16 @@ defmodule MingaEditor.Agent.ConversationRestore do
     with {:ok, remote_node} <- ConnectionManager.node_for_server(server),
          {:ok, session} <- SessionClient.session_pid(remote_node, id) do
       acquire_remote(context, id, server, session, nil, last_seen)
+    end
+  end
+
+  @spec canonical_source_root(String.t() | nil) :: String.t() | nil
+  defp canonical_source_root(nil), do: nil
+
+  defp canonical_source_root(root) do
+    case Root.canonical_path(root) do
+      {:ok, canonical} -> canonical
+      {:error, _reason} -> nil
     end
   end
 
@@ -583,9 +598,13 @@ defmodule MingaEditor.Agent.ConversationRestore do
           state
       end
 
+    root = if is_nil(remote), do: entry.project_root, else: state.workspace.file_tree.project_root
+
     state
-    |> Conversations.open(Conversation.in_project(entry, state.workspace.file_tree.project_root))
+    |> Conversations.open(Conversation.in_project(entry, root))
     |> Conversations.update(id, fn current ->
+      current = if is_nil(remote), do: Conversation.in_project(current, root), else: current
+
       current
       |> Conversation.attach(session)
       |> update_applied_remote(remote)

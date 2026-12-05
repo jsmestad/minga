@@ -741,6 +741,8 @@ func (m Model) renderAgentToolMessage(msg protocol.AgentChatMessage, width int) 
 	var lines []string
 	if msg.FolderRecovery != nil {
 		lines = m.renderAgentFolderRecovery(msg, lead, width)
+	} else if msg.SourceLink != nil {
+		lines = []string{m.renderAgentSourceStep(msg, lead, width)}
 	} else {
 		text := lipgloss.NewStyle().Foreground(p.AgentText()).Background(surface).Render(firstCompactLine(agentToolStepText(msg), agentTranscriptTextWidth(width, lead)))
 		lines = []string{lipgloss.NewStyle().Background(surface).Width(width).Render(fitStyled(lead+text, width))}
@@ -775,6 +777,29 @@ func (m Model) renderAgentToolMessage(msg protocol.AgentChatMessage, width int) 
 		}
 	}
 	return lines
+}
+
+// The offer marks only the filename cells that fit on the tool's step line,
+// never the verb or the padding. No terminal hyperlink leaves the application.
+func (m Model) renderAgentSourceStep(msg protocol.AgentChatMessage, lead string, width int) string {
+	p := m.palette()
+	style := lipgloss.NewStyle().Foreground(p.AgentText()).Background(p.AgentPanel())
+	available := max(width-lipgloss.Width(lead)-agentTranscriptInset.cols(), 0)
+	step := ansi.Truncate(sanitizeTerminalText(msg.Step), available, "")
+	row := lead + style.Render(step)
+	remaining := available - lipgloss.Width(step) - spaceXS.cols()
+	if remaining > 0 {
+		label := ansi.Truncate(sanitizeTerminalText(msg.SourceLink.Label), remaining, "")
+		if lipgloss.Width(label) > 0 {
+			link := style.Underline(true).Render(label)
+			if m.zones != nil && msg.ID != 0 && msg.SourceLink.Offer != ([16]byte{}) {
+				zone := fmt.Sprintf("%s%d:%x", zonePrefixAgentSourceLink, msg.ID, msg.SourceLink.Offer)
+				link = m.zones.markCachedTranscriptControl(zone, link)
+			}
+			row += gap(spaceXS) + link
+		}
+	}
+	return lipgloss.NewStyle().Background(p.AgentPanel()).Width(width).Render(fitStyled(row, width))
 }
 
 type agentFolderRecoveryLayout struct {

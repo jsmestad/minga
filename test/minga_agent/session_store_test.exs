@@ -12,6 +12,7 @@ defmodule MingaAgent.SessionStoreTest do
   alias MingaAgent.ModelSelection
   alias MingaAgent.Session.Continuation
   alias MingaAgent.Session.ContinuationCodec
+  alias MingaAgent.Session.FileChange
   alias MingaAgent.Session.JobLedger
   alias MingaAgent.Tool.Output
   alias MingaAgent.Tool.Output.Attachment
@@ -78,6 +79,233 @@ defmodule MingaAgent.SessionStoreTest do
       ],
       memory: "- [2026-01-01 00:00 UTC] Use concise answers\n"
     }
+  end
+
+  describe "persisted tool sources" do
+    test "restores each reused call ID from its own committed receipt", %{tmp_dir: dir} do
+      first = %FileChange{
+        identity: {"request-one", "checkpoint-one", "call"},
+        path: Path.join(dir, "one/review.txt"),
+        source_verified?: true,
+        before: :absent,
+        after: :unavailable
+      }
+
+      second = %FileChange{
+        first
+        | identity: {"request-two", "checkpoint-two", "call"},
+          path: Path.join(dir, "two/review.txt")
+      }
+
+      first_source = %{identity: first.identity, path: first.path}
+      second_source = %{identity: second.identity, path: second.path}
+      first_tool = completed_source_tool(first_source, "first edit")
+      second_tool = completed_source_tool(second_source, "second edit")
+
+      unlinked = %FileChange{first | identity: {"request-three", "checkpoint-three", "call"}}
+
+      unlinked_tool =
+        ToolCall.new("call", "write_file", %{"path" => "review.txt"}, unlinked.identity)
+        |> ToolCall.complete("old unlinked edit")
+
+      branch =
+        Branch.new(
+          "earlier",
+          [TranscriptEntry.new(10, {:tool_call, first_tool})],
+          ~U[2026-01-01 00:00:00Z]
+        )
+
+      data =
+        sample_data("source-reuse")
+        |> Map.merge(%{
+          messages: [
+            {:tool_call, first_tool},
+            {:tool_call, second_tool},
+            {:tool_call, unlinked_tool}
+          ],
+          message_ids: [10, 20, 30],
+          pinned_ids: MapSet.new([10]),
+          branches: [branch],
+          file_changes: [unlinked, second, first]
+        })
+
+      assert :ok = SessionStore.save(data, dir)
+      assert {:ok, restored} = SessionStore.load(data.id, dir)
+
+      assert [
+               {:tool_call, %ToolCall{source: ^first_source, result: "first edit"}},
+               {:tool_call, %ToolCall{source: ^second_source, result: "second edit"}},
+               {:tool_call, %ToolCall{source: nil, result: "old unlinked edit"}}
+             ] = restored.messages
+
+      assert [restored_branch] = restored.branches
+      assert [{:tool_call, %ToolCall{source: ^first_source}}] = Branch.messages(restored_branch)
+      assert restored.message_ids == [10, 20, 30]
+      assert restored.file_changes == [unlinked, second, first]
+    end
+
+    test "unverified sources stay unlinked without dropping committed changes", %{tmp_dir: dir} do
+      receipt = %FileChange{
+        identity: {"request", "checkpoint", "call"},
+        path: Path.join(dir, "one/review.txt"),
+        source_verified?: true,
+        before: :absent,
+        after: :unavailable
+      }
+
+      other_path = Path.join(dir, "two/review.txt")
+      other_identity = {"other-request", "other-checkpoint", "call"}
+      source = %{identity: receipt.identity, path: receipt.path}
+
+      cases = [
+        {"missing", [], source},
+        {"unverified", [%FileChange{receipt | source_verified?: false}], source},
+        {"wrong-identity", [%FileChange{receipt | identity: other_identity}], source},
+        {"wrong-path", [%FileChange{receipt | path: other_path}], source},
+        {"duplicate", [receipt, receipt], source},
+        {"ambiguous", [receipt, %FileChange{receipt | path: other_path}], source},
+        {"deleted", [%FileChange{receipt | before: :unavailable, after: :absent}], source}
+      ]
+
+      for {id, changes, offered_source} <- cases do
+        tool = completed_source_tool(offered_source, "completed edit")
+
+        branch =
+          Branch.new(
+            "earlier",
+            [TranscriptEntry.new(10, {:tool_call, tool})],
+            ~U[2026-01-01 00:00:00Z]
+          )
+
+        data =
+          sample_data("source-" <> id)
+          |> Map.merge(%{
+            messages: [{:tool_call, tool}],
+            message_ids: [10],
+            pinned_ids: MapSet.new(),
+            branches: [branch],
+            file_changes: changes
+          })
+
+        assert :ok = SessionStore.save(data, dir)
+        assert {:ok, restored} = SessionStore.load(data.id, dir)
+        key = receipt.identity
+
+        assert [
+                 {:tool_call,
+                  %ToolCall{source: nil, invocation_key: ^key, result: "completed edit"}}
+               ] =
+                 restored.messages
+
+        assert [restored_branch] = restored.branches
+        assert [{:tool_call, %ToolCall{source: nil}}] = Branch.messages(restored_branch)
+        assert restored.file_changes == changes
+      end
+    end
+
+    test "old versioned records preserve file changes without trusting source metadata", %{
+      tmp_dir: dir
+    } do
+      receipt = %FileChange{
+        identity: {"request", "checkpoint", "call"},
+        path: Path.join(dir, "review.txt"),
+        source_verified?: true,
+        before: :absent,
+        after: :unavailable
+      }
+
+      source = %{identity: receipt.identity, path: receipt.path}
+
+      data =
+        sample_data("legacy-source")
+        |> Map.merge(%{
+          messages: [{:tool_call, completed_source_tool(source, "completed edit")}],
+          message_ids: [10],
+          pinned_ids: MapSet.new(),
+          branches: [],
+          file_changes: [receipt]
+        })
+
+      assert :ok = SessionStore.save(data, dir)
+      legacy = read_saved_record(dir, data.id) |> Map.put("version", 5)
+      path = Path.join(SessionStore.sessions_dir(dir), "#{data.id}.json")
+      File.write!(path, JSON.encode!(legacy))
+
+      assert {:ok, restored} = SessionStore.load(data.id, dir)
+
+      assert [{:tool_call, %ToolCall{source: nil, invocation_key: nil, result: "completed edit"}}] =
+               restored.messages
+
+      assert restored.file_changes == [receipt]
+      assert :ok = SessionStore.save(restored, dir)
+
+      assert {:ok, %{messages: [{:tool_call, %ToolCall{source: nil}}]}} =
+               SessionStore.load(data.id, dir)
+    end
+
+    test "legacy import strips source metadata from active and frozen history", %{tmp_dir: dir} do
+      receipt = %FileChange{
+        identity: {"request", "checkpoint", "call"},
+        path: Path.join(dir, "review.txt"),
+        source_verified?: true,
+        before: :absent,
+        after: :unavailable
+      }
+
+      tool = %{
+        "type" => "tool_call",
+        "id" => "call",
+        "name" => "write_file",
+        "status" => "complete",
+        "result" => "completed edit",
+        "invocation_key" => Tuple.to_list(receipt.identity),
+        "source" => %{"identity" => Tuple.to_list(receipt.identity), "path" => receipt.path}
+      }
+
+      legacy = %{
+        "version" => 1,
+        "id" => "legacy-import-source",
+        "timestamp" => "2026-01-01T00:00:00Z",
+        "model_name" => "test-model",
+        "messages" => [tool],
+        "branches" => [
+          %{
+            "name" => "earlier",
+            "messages" => [Map.put(tool, "invocation_key", "unknown-format")],
+            "created_at" => "2026-01-01T00:00:00Z"
+          }
+        ],
+        "file_changes" => [FileChange.encode(receipt)],
+        "usage" => %{}
+      }
+
+      sessions_dir = SessionStore.sessions_dir(dir)
+      File.mkdir_p!(sessions_dir)
+      path = Path.join(sessions_dir, "legacy-import-source.json")
+      original = JSON.encode!(legacy)
+      File.write!(path, original)
+
+      assert {:ok, imported} = SessionStore.load_legacy("legacy-import-source", dir)
+
+      assert [{:tool_call, %ToolCall{source: nil, invocation_key: nil, result: "completed edit"}}] =
+               imported.messages
+
+      assert [branch] = imported.branches
+      assert [{:tool_call, %ToolCall{source: nil, invocation_key: nil}}] = Branch.messages(branch)
+
+      assert :ok = SessionStore.save(%{imported | id: "imported-source"}, dir)
+
+      assert {:ok, %{messages: [{:tool_call, %ToolCall{source: nil}}]}} =
+               SessionStore.load("imported-source", dir)
+
+      assert File.read!(path) == original
+    end
+  end
+
+  defp completed_source_tool(source, result) do
+    ToolCall.new("call", "write_file", %{"path" => "review.txt"}, source.identity)
+    |> ToolCall.complete(result)
+    |> ToolCall.bind_source(source)
   end
 
   test "saves checklist facts without changing the conversation or its unsent draft", %{

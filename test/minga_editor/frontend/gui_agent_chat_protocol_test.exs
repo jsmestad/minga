@@ -3,6 +3,7 @@ defmodule MingaEditor.Frontend.GUIAgentChatProtocolTest do
 
   alias Minga.Frontend.Adapter.GUI.AgentChatMessageCodec
   alias Minga.RenderModel.UI.AgentChat.ApprovalView
+  alias Minga.RenderModel.UI.AgentChat.ToolCallView
   alias MingaAgent.ToolApproval.Target
   alias MingaEditor.Frontend.Protocol.GUI, as: ProtocolGUI
   alias MingaEditor.Frontend.Protocol
@@ -44,6 +45,41 @@ defmodule MingaEditor.Frontend.GUIAgentChatProtocolTest do
 
     assert :error == ProtocolGUI.decode_gui_action(0x6A, <<0::32, offer::binary>>)
     assert :error == ProtocolGUI.decode_gui_action(0x6A, <<42::32>>)
+  end
+
+  test "plain and styled tool bodies carry independent source and retained output offers" do
+    source = <<42::128>>
+    retained = <<43::128>>
+    label = "é.ex"
+    tc = %ToolCallView{name: "edit_file", status: :complete, state: :done, step: "Edited é.ex"}
+
+    for {kind, base_kind, body} <- [
+          {0x0E, 0x04, &{:tool_call, &1}},
+          {0x0F, 0x08, &{:styled_tool_call, &1, []}}
+        ] do
+      <<^base_kind, suffix::binary>> = AgentChatMessageCodec.encode_message_body(body.(tc))
+      linked = %{tc | source_link: {source, label}}
+
+      assert AgentChatMessageCodec.encode_message_body(body.(linked)) ==
+               <<kind, source::binary, 5::16, label::binary, 0, suffix::binary>>
+
+      assert AgentChatMessageCodec.encode_message_body(
+               body.(%{linked | retained_output_offer: retained})
+             ) ==
+               <<kind, source::binary, 5::16, label::binary, 1, retained::binary, suffix::binary>>
+    end
+  end
+
+  test "source activation accepts only an exact nonzero occurrence and offer" do
+    offer = <<42::128>>
+
+    assert {:ok,
+            {:agent_open_transcript_source,
+             %MingaEditor.Agent.TranscriptSourceTarget{offer: ^offer, message_id: 5}}} =
+             ProtocolGUI.decode_gui_action(0x81, <<5::32, offer::binary>>)
+
+    for invalid <- [<<0::32, offer::binary>>, <<5::32, 0::128>>, <<5::32, offer::binary, 0>>],
+        do: assert(:error == ProtocolGUI.decode_gui_action(0x81, invalid))
   end
 
   test "folder recovery identifies one displayed tool step and rejects invalid echoes" do

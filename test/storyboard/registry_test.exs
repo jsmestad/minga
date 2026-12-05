@@ -152,6 +152,137 @@ defmodule Minga.Storyboard.RegistryTest do
     )
   end
 
+  @tag scenario: "minga.conversation.source_link"
+  test "the source picker and filename open the same completed edit and return to the draft" do
+    entry = Registry.fetch!("minga.conversation.source_link")
+
+    for action <- [:keyboard, :pointer] do
+      Explorer.with_session(fn -> Registry.drive(entry) end, fn session ->
+        session =
+          session
+          |> Session.press("i")
+          |> Session.paste("An unsent follow-up")
+          |> Session.press("esc")
+
+        model = Session.model(session)
+        assert model.mode == :normal
+        assert model.ui.agent_chat.input_focused
+
+        [{id, offer}] =
+          Enum.flat_map(model.ui.agent_chat.resident_messages, fn
+            {id, {:tool_call, %{source_link: {offer, "retry.ex"}}}} -> [{id, offer}]
+            {id, {:styled_tool_call, %{source_link: {offer, "retry.ex"}}, _}} -> [{id, offer}]
+            _other -> []
+          end)
+
+        opened =
+          case action do
+            :keyboard ->
+              transcript = Session.press(session, "esc")
+              transcript_model = Session.model(transcript)
+              assert transcript_model.mode == :normal
+              assert transcript_model.focus.surface == :agent
+              refute transcript_model.ui.agent_chat.input_focused
+
+              choosing = Session.press(transcript, "gf")
+              picker = Session.model(choosing)
+
+              assert picker.focus.surface == :picker
+              assert picker.picker_title == "Open source from completed step"
+
+              assert [%{label: "lib/retry.ex", description: "Edited · step " <> step}] =
+                       picker.ui.picker.items
+
+              assert step == Integer.to_string(id)
+              assert picker.ui.picker.enter_selects?
+              Session.press(choosing, "↩")
+
+            :pointer ->
+              target = MingaEditor.Agent.TranscriptSourceTarget.new(offer, id)
+              Session.click(session, {:gui_action, {:agent_open_transcript_source, target}})
+          end
+
+        assert Registry.classify(Session.model(opened)) == "edit.plain"
+        state = Minga.Test.EditorCase.editor_state(opened.ctx)
+
+        assert %{content: {:buffer, buffer}} =
+                 MingaEditor.Session.State.active_window_struct(state.workspace)
+
+        assert {:ok, path} =
+                 Minga.Project.Root.canonical_path(Path.join(session.root, "lib/retry.ex"))
+
+        assert Minga.Buffer.file_path(buffer) == path
+        assert File.read!(path) =~ "reason != :usage_limit_reached"
+
+        returned = opened |> Session.press("SPC a v") |> Session.model()
+        assert returned.ui.agent_chat.prompt == "An unsent follow-up"
+      end)
+    end
+  end
+
+  @tag scenario: "minga.conversation.source_link"
+  test "q in transcript Normal closes the completed conversation and restores source focus" do
+    Explorer.with_session(
+      fn -> Registry.drive("minga.conversation.source_link") end,
+      fn session ->
+        closed = session |> Session.press("q") |> Session.model()
+        refute closed.ui.agent_chat.visible?
+        assert closed.focus.window_id == session.home_window
+        assert Registry.classify(closed) == "edit.plain"
+      end
+    )
+  end
+
+  @tag scenario: "minga.conversation.source_link"
+  test "the verified edit source remains available after either review decision" do
+    for {decision, expected} <- [
+          {"y", "reason != :usage_limit_reached"},
+          {"n", "def retry?(_reason), do: true"}
+        ] do
+      Explorer.with_session(
+        fn ->
+          Session.start(
+            file_name: "lib/retry.ex",
+            content: "defmodule Retry do\n  def retry?(_reason), do: true\nend\n",
+            conversation: [
+              verified_source?: true,
+              prompt: "Do not retry when the plan limit is reached.",
+              turn: :completed
+            ]
+          )
+          |> Session.press("SPC a v esc")
+        end,
+        fn session ->
+          reviewed = Session.press(session, "SPC a r")
+          decided = Session.press(reviewed, decision)
+          assert Session.model(decided).review_text =~ "Nothing left to decide."
+
+          returned = decided |> Session.press("q") |> Session.press("SPC a v")
+
+          [{id, offer}] =
+            Enum.flat_map(Session.model(returned).ui.agent_chat.resident_messages, fn
+              {id, {:tool_call, %{source_link: {offer, "retry.ex"}}}} -> [{id, offer}]
+              {id, {:styled_tool_call, %{source_link: {offer, "retry.ex"}}, _}} -> [{id, offer}]
+              _other -> []
+            end)
+
+          target = MingaEditor.Agent.TranscriptSourceTarget.new(offer, id)
+          opened = Session.click(returned, {:gui_action, {:agent_open_transcript_source, target}})
+          state = Minga.Test.EditorCase.editor_state(opened.ctx)
+
+          assert %{content: {:buffer, buffer}} =
+                   MingaEditor.Session.State.active_window_struct(state.workspace)
+
+          assert {:ok, path} =
+                   Minga.Project.Root.canonical_path(Path.join(opened.root, "lib/retry.ex"))
+
+          assert {:ok, ^path} = Minga.Project.Root.canonical_path(Minga.Buffer.file_path(buffer))
+          assert Minga.Buffer.content(buffer) =~ expected
+        end
+      )
+    end
+  end
+
   describe "built scenarios" do
     for entry <- Registry.built() do
       @id entry.id

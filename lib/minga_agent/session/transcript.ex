@@ -482,6 +482,32 @@ defmodule MingaAgent.Session.Transcript do
     end
   end
 
+  @doc """
+  Revises the unique invocation from a checkpoint. Older unkeyed transcripts
+  can receive their usual result, but a keyed occurrence is never substituted.
+  """
+  @spec update_checkpoint_tool_call(
+          t(),
+          MingaAgent.Tool.Invocation.key(),
+          (ToolCall.t() -> ToolCall.t())
+        ) ::
+          t()
+  def update_checkpoint_tool_call(%__MODULE__{} = transcript, {_, _, id} = key, update) do
+    case Active.tool_ordinals(transcript.active, key) do
+      [ordinal] ->
+        update_at(transcript, ordinal, fn {:tool_call, tool} -> {:tool_call, update.(tool)} end)
+
+      [] ->
+        update_tool_call(transcript, id, fn
+          %ToolCall{invocation_key: nil} = legacy -> update.(legacy)
+          keyed -> keyed
+        end)
+
+      _ambiguous ->
+        transcript
+    end
+  end
+
   @doc "Collapses every expanded thinking entry without changing identity."
   @spec collapse_thinking(t()) :: t()
   def collapse_thinking(%__MODULE__{} = transcript) do

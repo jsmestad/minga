@@ -99,11 +99,29 @@ defmodule MingaEditor.WindowFocus do
   @spec prepare_buffer_focus_result(state(), Window.id(), pid()) ::
           {:ok, prepared_buffer_focus()} | {:error, focus_failure()}
   def prepare_buffer_focus_result(%EditorState{} = state, target_id, target_buffer)
+      when is_pid(target_buffer),
+      do:
+        prepare_buffer_focus_result(
+          state,
+          target_id,
+          target_buffer,
+          state.workspace.buffers.active
+        )
+
+  @doc "Prepares a staged buffer replacement using the active buffer before staging for presentation finalization."
+  @spec prepare_buffer_focus_result(state(), Window.id(), pid(), pid() | nil) ::
+          {:ok, prepared_buffer_focus()} | {:error, focus_failure()}
+  def prepare_buffer_focus_result(
+        %EditorState{} = state,
+        target_id,
+        target_buffer,
+        previous_buffer
+      )
       when is_pid(target_buffer) do
     with :ok <- target_buffer_available(target_buffer),
          {:ok, %Window{content: {:buffer, ^target_buffer}}} <-
            fetch_window(state.workspace.windows, target_id) do
-      prepare_matching_buffer_focus(state, target_id, target_buffer)
+      prepare_matching_buffer_focus(state, target_id, target_buffer, previous_buffer)
     else
       {:ok, %Window{}} -> {:error, :target_mismatch}
       {:error, _reason} = error -> error
@@ -113,6 +131,15 @@ defmodule MingaEditor.WindowFocus do
   @doc "Returns the effect-free editor state from a prepared focus transition."
   @spec prepared_buffer_focus_state(prepared_buffer_focus()) :: EditorState.t()
   def prepared_buffer_focus_state({state, _old_buffer}), do: state
+
+  @doc "Restores the selected pane's cursor after a prepared file visit has passed its final checks."
+  @spec restore_prepared_buffer_cursor(prepared_buffer_focus()) ::
+          :ok | {:error, :buffer_unavailable}
+  def restore_prepared_buffer_cursor({state, _old_buffer}) do
+    state.workspace.windows
+    |> Windows.active_struct()
+    |> restore_target_cursor()
+  end
 
   @doc "Runs presentation effects for an accepted prepared focus transition."
   @spec commit_prepared_buffer_focus(prepared_buffer_focus(), EditorState.t()) :: EditorState.t()
@@ -128,24 +155,25 @@ defmodule MingaEditor.WindowFocus do
     )
   end
 
-  @spec prepare_matching_buffer_focus(state(), Window.id(), pid()) ::
+  @spec prepare_matching_buffer_focus(state(), Window.id(), pid(), pid() | nil) ::
           {:ok, prepared_buffer_focus()} | {:error, focus_failure()}
   defp prepare_matching_buffer_focus(
          %EditorState{workspace: %{windows: %{active: target_id}}} = state,
          target_id,
-         target_buffer
+         target_buffer,
+         previous_buffer
        ) do
-    prepared_buffer_focus_result(state, state.workspace.buffers.active, target_buffer)
+    prepared_buffer_focus_result(state, previous_buffer, target_buffer)
   end
 
-  defp prepare_matching_buffer_focus(state, target_id, target_buffer) do
+  defp prepare_matching_buffer_focus(state, target_id, target_buffer, previous_buffer) do
     windows = state.workspace.windows
     old_buffer = state.workspace.buffers.active
 
     with {:ok, old_window} <- fetch_window(windows, windows.active),
          {:ok, outgoing_cursor} <- outgoing_cursor(old_window, old_buffer) do
       focused = apply_workspace_focus(state, target_id, {:buffer, target_buffer}, outgoing_cursor)
-      prepared_buffer_focus_result(focused, old_buffer, target_buffer)
+      prepared_buffer_focus_result(focused, previous_buffer, target_buffer)
     end
   end
 

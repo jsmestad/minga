@@ -52,8 +52,8 @@ defmodule MingaAgent.ArtifactStoreTest do
 
     mutation =
       FileMutationResult.new(
-        "/fixture.bin",
-        Receipt.committed({:error, :enoent}, bytes),
+        "/requested/alias.bin",
+        Receipt.committed({:error, :enoent}, bytes, "/fixture.bin"),
         "created"
       )
 
@@ -62,10 +62,15 @@ defmodule MingaAgent.ArtifactStoreTest do
     assert {:ok,
             %FileChange{
               identity: {"request", "checkpoint", "call"},
+              path: "/fixture.bin",
+              source_verified?: true,
               before: :absent,
               after: reference
             }} =
              change |> FileChange.encode() |> FileChange.decode()
+
+    assert {:ok, %FileChange{source_verified?: false}} =
+             change |> FileChange.encode() |> Map.delete("source_verified") |> FileChange.decode()
 
     candidate = {:snapshot, "candidate"}
     assert :ok = ArtifactStore.pin(store, candidate, [reference])
@@ -81,10 +86,19 @@ defmodule MingaAgent.ArtifactStoreTest do
     deletion =
       FileMutationResult.new("/fixture.bin", Receipt.committed({:ok, bytes}, :deleted), "deleted")
 
-    assert %FileChange{before: prior, after: :absent} =
+    assert %FileChange{before: prior, after: :absent, source_verified?: false} =
              FileChange.capture(store, {"request", "checkpoint", "delete"}, deletion)
 
     assert {:ok, ^bytes} = FileChange.read_side(store, prior)
+
+    no_op =
+      FileMutationResult.new(
+        "/fixture.bin",
+        Receipt.committed({:ok, bytes}, bytes, "/fixture.bin"),
+        ""
+      )
+
+    assert nil == FileChange.capture(store, {"request", "checkpoint", "no-op"}, no_op)
   end
 
   test "checkpoint recovery reclaims snapshots abandoned by a dead worker", %{tmp_dir: root} do

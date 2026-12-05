@@ -32,6 +32,7 @@ public struct AgentChatView: View {
         case executeCommand(name: String)
         case agentToolToggle(messageID: UInt32)
         case agentReadRetainedOutput(messageID: UInt32, offer: Wire.RetainedOutputOffer)
+        case agentOpenTranscriptSource(messageID: UInt32, offer: Wire.TranscriptSourceOffer)
         case agentFolderRecovery(messageID: UInt32, offer: Wire.FolderRecoveryOffer)
         case composerSubmit(generation: UInt64, offer: UInt64)
         case composerQueue(generation: UInt64, offer: UInt64, followUp: Bool, target: AgentQueueTarget)
@@ -366,7 +367,7 @@ struct AgentConversationList: View {
 
     private func startedStep(_ step: Wire.SubagentPeek.Step, state: SubagentPeekState, window: UInt16, message: ChatMessageEntry) -> some View {
         let wireState = switch message {
-        case .toolCall(_, _, _, _, _, _, _, _, _, _, _, _, let tool), .styledToolCall(_, _, _, _, _, _, _, _, _, _, _, _, let tool):
+        case .toolCall(_, _, _, _, _, _, _, _, _, _, _, _, _, let tool), .styledToolCall(_, _, _, _, _, _, _, _, _, _, _, _, _, let tool):
             tool.state
         default: UInt8(0)
         }
@@ -412,10 +413,10 @@ struct AgentConversationList: View {
             assistantMessage { assistantMarkdownBlock(blocks) }
         case .thinking(_, let text, let collapsed):
             thinkingBlock(text, collapsed: collapsed)
-        case .toolCall(let id, let name, let summary, _, _, let collapsed, let autoApprovedScope, _, let result, _, let previewLines, let offer, let step):
-            AgentToolCallCard(messageID: id, name: name, summary: summary, step: step, collapsed: collapsed, autoApprovedScope: autoApprovedScope, result: result, resultLines: nil, previewLines: previewLines, retainedOutputOffer: offer, sendAction: toolCallAction)
-        case .styledToolCall(let id, let name, let summary, _, _, let collapsed, let autoApprovedScope, _, let resultLines, _, let previewLines, let offer, let step):
-            AgentToolCallCard(messageID: id, name: name, summary: summary, step: step, collapsed: collapsed, autoApprovedScope: autoApprovedScope, result: nil, resultLines: resultLines, previewLines: previewLines, retainedOutputOffer: offer, sendAction: toolCallAction)
+        case .toolCall(let id, let name, let summary, _, _, let collapsed, let autoApprovedScope, _, let result, _, let previewLines, let offer, let sourceOffer, let step):
+            AgentToolCallCard(messageID: id, name: name, summary: summary, step: step, collapsed: collapsed, autoApprovedScope: autoApprovedScope, result: result, resultLines: nil, previewLines: previewLines, retainedOutputOffer: offer, sourceOffer: sourceOffer, sendAction: toolCallAction)
+        case .styledToolCall(let id, let name, let summary, _, _, let collapsed, let autoApprovedScope, _, let resultLines, _, let previewLines, let offer, let sourceOffer, let step):
+            AgentToolCallCard(messageID: id, name: name, summary: summary, step: step, collapsed: collapsed, autoApprovedScope: autoApprovedScope, result: nil, resultLines: resultLines, previewLines: previewLines, retainedOutputOffer: offer, sourceOffer: sourceOffer, sendAction: toolCallAction)
         case .approvalToolCall(_, let name, let summary, let toolCallId, let sessionId, let requestId, let previewKind, let previewLines):
             AgentApprovalCard(name: name, summary: summary, toolCallId: toolCallId, sessionId: sessionId, requestId: requestId, previewKind: previewKind, previewLines: previewLines, sendAction: childAction { .toolApproval($0) })
         case .system(_, let text, let isError):
@@ -685,6 +686,7 @@ struct AgentConversationList: View {
             switch action {
             case .toggle(let messageID): .agentToolToggle(messageID: messageID)
             case .readRetainedOutput(let messageID, let offer): .agentReadRetainedOutput(messageID: messageID, offer: offer)
+            case .openSource(let messageID, let offer): .agentOpenTranscriptSource(messageID: messageID, offer: offer)
             case .folderRecovery(let messageID, let offer): .agentFolderRecovery(messageID: messageID, offer: offer)
             }
         }

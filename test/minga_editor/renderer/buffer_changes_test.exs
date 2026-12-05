@@ -213,7 +213,8 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :status_bar_data,
                :tasks_drawer,
                :terminal_viewport,
-               :theme
+               :theme,
+               :transcript_source_scope
              ]
 
     assert Map.keys(Map.from_struct(bounded.workspace)) |> Enum.sort() ==

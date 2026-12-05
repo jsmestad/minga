@@ -36,12 +36,17 @@ defmodule MingaEditor.State.Conversation do
   def new(id, %UIState{} = ui, project_root \\ nil) when is_binary(id),
     do: %__MODULE__{id: id, ui: ui, project_root: project_root}
 
-  @doc "Retains the folder selection for a local launch, including a retry."
+  @doc "Retains the launch selection, including its captured canonical source root, for a local start or retry."
   @spec pin_launch_folder(t(), WorkingFolder.launch_selection()) :: t()
+  def pin_launch_folder(%__MODULE__{} = conversation, {{_, _}, {:ok, root, _}} = selection),
+    do: %{conversation | launch_folder: selection, project_root: root}
+
   def pin_launch_folder(%__MODULE__{} = conversation, selection),
-    do: %{conversation | launch_folder: selection}
+    do: %{conversation | launch_folder: selection, project_root: nil}
 
   @spec in_project(t(), String.t() | nil) :: t()
+  def in_project(%__MODULE__{project_root: root} = conversation, root), do: conversation
+
   def in_project(%__MODULE__{} = conversation, root), do: %{conversation | project_root: root}
 
   @spec attach(t(), pid()) :: t()

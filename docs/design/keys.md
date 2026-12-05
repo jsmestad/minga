@@ -312,6 +312,12 @@ Special buffers (git status, the file tree, blame) follow the same rule as Minga
 | Blame | `↩` | On a Minga line, open that task's conversation; on a commit line, open the commit |
 | Blame | `SPC g B`, `q` | Close |
 
+## Conversation transcript
+
+| Keys | Action |
+|---|---|
+| `gf` | Choose a verified completed edit step and open its exact local file |
+
 ## Composer
 
 The composer is a buffer with Vim editing that opens in Insert when `SPC a v` opens the conversation.

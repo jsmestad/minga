@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 82;
+pub const PROTOCOL_VERSION: u16 = 83;
 
 // Input
 
@@ -247,3 +247,4 @@ pub const GUI_ACTION_QUICKFIX_DRAWER_ACTION: u8 = 0x7D;
 pub const GUI_ACTION_HOVER_FOCUS: u8 = 0x7E;
 pub const GUI_ACTION_AGENT_FOLDER_RECOVERY: u8 = 0x7F;
 pub const GUI_ACTION_TASK_REVIEW_ACTION: u8 = 0x80;
+pub const GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE: u8 = 0x81;

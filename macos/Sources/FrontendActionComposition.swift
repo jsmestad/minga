@@ -25,6 +25,7 @@ nonisolated public enum FrontendActionComposition {
         case .executeCommand(let name): .executeCommand(name: name)
         case .agentToolToggle(let messageID): .agentToolToggle(messageID: messageID)
         case .agentReadRetainedOutput(let messageID, let offer): .agentReadRetainedOutput(messageID: messageID, offer: offer)
+        case .agentOpenTranscriptSource(let messageID, let offer): .agentOpenTranscriptSource(messageID: messageID, offer: offer)
         case .agentFolderRecovery(let messageID, let offer): .agentFolderRecovery(messageID: messageID, offer: offer)
         case .composerSubmit(let generation, let offer): .agentComposerSubmit(generation: generation, offer: offer)
         case .composerQueue(let generation, let offer, let followUp, let target):

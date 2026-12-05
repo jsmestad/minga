@@ -412,6 +412,32 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
                 "preview_lines": previewLines
             ]
         }
+        let sourceLinks = messages.compactMap { message -> [String: Any]? in
+            guard let source = message.sourceOffer else { return nil }
+            let step: Wire.ToolStep
+            let styled: Bool
+            switch message.content {
+            case .toolCall(_, _, _, _, _, _, _, _, _, _, let value):
+                step = value
+                styled = false
+            case .styledToolCall(_, _, _, _, _, _, _, _, _, _, let value):
+                step = value
+                styled = true
+            default:
+                return nil
+            }
+            let retained: Any = message.retainedOutputOffer.map {
+                String(format: "%016llx%016llx", $0.high, $0.low)
+            } as Any? ?? NSNull()
+            return [
+                "beam_id": Int(message.beamId),
+                "label": source.label,
+                "offer": String(format: "%016llx%016llx", source.high, source.low),
+                "retained_output_offer": retained,
+                "step": step.text,
+                "styled": styled
+            ]
+        }
         return [
             "type": "gui_agent_transcript",
             "mode": Int(mode),
@@ -420,7 +446,8 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
             "trim_front": Int(trimFront),
             "base_count": Int(baseCount),
             "message_ids": messages.map { Int($0.beamId) },
-            "approvals": approvals
+            "approvals": approvals,
+            "source_links": sourceLinks
         ]
 
     case .guiGutterSeparator(let col, let r, let g, let b):

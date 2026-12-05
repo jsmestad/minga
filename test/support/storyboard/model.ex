@@ -62,6 +62,7 @@ defmodule Minga.Test.Storyboard.Model do
             | :minga
             | {:step, atom(), String.t()}
             | {:folder_recovery, String.t(), String.t(), String.t()}
+            | {:source_link, String.t(), String.t()}
             | {:notice, atom(), String.t()}
             | atom()
           ],
@@ -180,6 +181,7 @@ defmodule Minga.Test.Storyboard.Model do
           | :minga
           | {:step, atom(), String.t()}
           | {:folder_recovery, String.t(), String.t(), String.t()}
+          | {:source_link, String.t(), String.t()}
           | {:notice, atom(), String.t()}
           | atom()
   defp block({id, body}) when is_integer(id), do: block(body)
@@ -191,6 +193,12 @@ defmodule Minga.Test.Storyboard.Model do
 
   defp block({:tool_call, %{folder_recovery: {_offer, label, hint}, step: step}}),
     do: {:folder_recovery, step, label, hint}
+
+  defp block({:tool_call, %{source_link: {_offer, label}, step: step}}),
+    do: {:source_link, step, label}
+
+  defp block({:styled_tool_call, %{source_link: {_offer, label}, step: step}, _lines}),
+    do: {:source_link, step, label}
 
   defp block({:tool_call, view}), do: {:step, view.state, view.step}
   defp block({:styled_tool_call, view, _lines}), do: {:step, view.state, view.step}

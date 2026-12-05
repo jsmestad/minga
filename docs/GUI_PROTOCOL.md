@@ -1243,9 +1243,13 @@ Typed body payloads:
 0x0B (tool_call_with_retained_output): type(1) + retained_output_offer(16) + fields from `0x04` after its type byte.
 0x0C (styled_tool_call_with_retained_output): type(1) + retained_output_offer(16) + fields from `0x08` after its type byte.
 0x0D (tool_call_with_folder_recovery): type(1) + folder_recovery_offer(16) + action_label(string16) + key_hint(string16) + fields from `0x04` after its type byte.
+0x0E (tool_call_with_source): type(1) + source_offer(16) + source_label(string16) + retained_output_present(1: 0/1) + retained_output_offer(16 if present) + fields from `0x04` after its type byte.
+0x0F (styled_tool_call_with_source): type(1) + source_offer(16) + source_label(string16) + retained_output_present(1: 0/1) + retained_output_offer(16 if present) + fields from `0x08` after its type byte.
 ```
 
 For `0x0D`, draw the stopped step and the action even when the card is collapsed. The BEAM supplies the full reason in `step`. Keep the action readable when the pane narrows and omit an empty key hint. Activating the action sends the exact message ID and offer from the displayed row; the frontend does not choose or grant folder access.
+
+For `0x0E` and `0x0F`, `step` contains the completed action's words without the filename. Draw the source label as an in-app file link beside it, including while collapsed. The label is the BEAM's verified local filename, not a Markdown URL or a line number. The stable nonzero message ID and source offer are echoed by `agent_open_transcript_source`; the two offers are independent if retained output is also present. The frontend never sends a pathname. A malformed or zero source offer, empty label, or invalid retained-output presence byte is rejected.
 
 Folder review uses the text prompt's scrollable input for the canonical path. Return (without modifiers) and clicking Confirm send the same `semantic_item_activate` action with surface 4, intent 1, the presented minibuffer generation, and item ID `Confirm`. A bare Return cannot submit a value review: it can be in flight from the previous prompt. Ordinary text prompts continue to accept a bare Return.
 
@@ -1438,6 +1442,7 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x42 | git_open_diff | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open a diff for the displayed file and section |
 | 0x7E | hover_focus | offer_id(8) | Focus the exact compact code hover the frontend presented (protocol version 76) |
 | 0x7F | agent_folder_recovery | message_id(4) + folder_recovery_offer(16) | Choose a folder from the exact blocked step. Both fields must be nonzero (protocol version 79). |
+| 0x81 | agent_open_transcript_source | message_id(4) + source_offer(16) | Open the exact verified local file offered by the displayed completed step; both fields must be nonzero (protocol version 83). |
 
 Native Cmd+V and the Edit menu send `execute_command("paste_system_clipboard")` instead of sampling the general pasteboard in the frontend. The editor resolves the focused paste through its ordered system clipboard owner; later durable input, text-presentation lifecycle events and input barriers follow it in order. Native field editors keep their own Paste selector, and terminal and IME text still use their payload-bearing paste events.
 

@@ -1566,6 +1566,11 @@ defmodule MingaEditor.Commands.Agent do
     end
   end
 
+  @doc "Chooses one verified source link in the conversation transcript."
+  @spec scope_open_transcript_source(state()) :: state()
+  def scope_open_transcript_source(state),
+    do: MingaEditor.UI.Picker.AgentTranscriptSource.open(state)
+
   # ── Apply code block ───────────────────────────────────────────────────────
 
   @doc "Compares the code block with an existing file or creates an absent target."
@@ -2210,6 +2215,8 @@ defmodule MingaEditor.Commands.Agent do
     {:agent_copy_code_block, "Copy code block", :scope_copy_code_block},
     {:agent_copy_message, "Copy message", :scope_copy_message},
     {:agent_open_code_block, "Open code block", :scope_open_code_block},
+    {:agent_open_transcript_source, "Open source from completed step",
+     :scope_open_transcript_source},
     {:agent_apply_code_block, "Apply code block to file", :scope_apply_code_block},
     {:agent_pin_message, "Pin/unpin message at cursor", :scope_pin_message},
     {:agent_focus_input, "Focus agent input", :scope_focus_input},

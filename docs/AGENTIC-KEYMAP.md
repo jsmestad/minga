@@ -330,7 +330,7 @@ Use `:Minga review` to put the unreviewed changes in the shared quickfix list an
 
 Press `SPC a v` to open the conversation beside your source. The split shows the task's name, transcript and composer. While you read the transcript, single letters are commands. Press `?` to see the keys that apply there.
 
-To edit a local project file without losing your place, use [Find file in project](PROJECTS.md#open-a-project-file-from-a-conversation) (`SPC p f`). From the file, `SPC a v` returns to this conversation and its draft.
+Click the underlined filename in a completed edit, or use `gf` from Normal mode in the transcript to choose an exact edit step. To open another local file, use [Find file in project](PROJECTS.md#open-a-project-file-from-a-conversation) (`SPC p f`). From the file, `SPC a v` returns to this conversation and its draft.
 
 ### Reading the conversation
 
@@ -349,7 +349,7 @@ These apply while the composer is not focused.
 | `]F` | Browse all the files the agent changed |
 | `y` | Copy the code block at the cursor |
 | `Y` | Copy the whole message at the cursor |
-| `gf` | Open the code block at the cursor in an editor buffer |
+| `gf` | Choose a verified completed edit step and open its exact local file |
 | `ga` | Apply the code block at the cursor to its file |
 | `gp` | Pin or unpin the message |
 | `gd` | Go to definition |

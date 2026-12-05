@@ -598,9 +598,9 @@ struct AgentChatTranscriptTests {
         guard case .assistantMarkdown(4, let blocks) = state.messages[3] else { Issue.record("expected markdown"); return }
         #expect(blocks[0].isComplete)
         guard case .thinking(5, "t", true) = state.messages[4] else { Issue.record("expected thinking"); return }
-        guard case .toolCall(6, "read", "s", 1, false, true, 1, 2, "r", 3, let toolPreview, nil, _) = state.messages[5] else { Issue.record("expected tool"); return }
+        guard case .toolCall(6, "read", "s", 1, false, true, 1, 2, "r", 3, let toolPreview, nil, nil, _) = state.messages[5] else { Issue.record("expected tool"); return }
         #expect(toolPreview == ["lib.ex"])
-        guard case .styledToolCall(7, "run", "s2", 2, true, false, 2, 3, let resultLines, 1, let styledPreview, nil, _) = state.messages[6] else { Issue.record("expected styled tool"); return }
+        guard case .styledToolCall(7, "run", "s2", 2, true, false, 2, 3, let resultLines, 1, let styledPreview, nil, nil, _) = state.messages[6] else { Issue.record("expected styled tool"); return }
         #expect(resultLines[0][0].underline)
         #expect(styledPreview == ["-old", "+new"])
         guard case .approvalToolCall(8, "edit", "needs ok", "tc", "session-a", "request-a", 2, let approvalPreview) = state.messages[7] else { Issue.record("expected approval"); return }
@@ -816,6 +816,7 @@ struct AgentChatTranscriptTests {
             manyPreviewLines.append("+preview \(index) é")
         }
         let offer = Wire.RetainedOutputOffer(high: 7, low: 9)
+        let source = Wire.TranscriptSourceOffer(high: 25, low: 27, label: "café.ex")
         let recovery = Wire.FolderRecoveryOffer(high: 11, low: 13, label: "New conversation in folder…", keyHint: "SPC a f")
         var messages: [Wire.ChatMessage] = []
         messages.append(Wire.ChatMessage(beamId: baseId, content: .user(text: "Why does ß differ? 👋")))
@@ -828,7 +829,7 @@ struct AgentChatTranscriptTests {
         messages.append(Wire.ChatMessage(beamId: baseId + 7, content: .toolCall(name: "shell", summary: "mix test", status: 2, isError: false, collapsed: false, autoApprovedScope: 1, durationMs: 1_200, result: longOutput, previewKind: 1, previewLines: manyPreviewLines), retainedOutputOffer: offer))
         let stopped = Wire.ToolStep(text: "Stopped: no working folder.", state: 4, folderRecovery: recovery)
         messages.append(Wire.ChatMessage(beamId: baseId + 8, content: .toolCall(name: "read", summary: "", status: 4, isError: true, collapsed: true, autoApprovedScope: 0, durationMs: 0, result: "", previewKind: 0, previewLines: [], step: stopped)))
-        messages.append(Wire.ChatMessage(beamId: baseId + 9, content: .styledToolCall(name: "run", summary: "styled", status: 2, isError: false, collapsed: false, autoApprovedScope: 2, durationMs: 3, resultLines: lines, previewKind: 2, previewLines: ["-old", "+new"]), retainedOutputOffer: offer))
+        messages.append(Wire.ChatMessage(beamId: baseId + 9, content: .styledToolCall(name: "edit", summary: "styled", status: 1, isError: false, collapsed: false, autoApprovedScope: 2, durationMs: 3, resultLines: lines, previewKind: 2, previewLines: ["-old", "+new"], step: .init(text: "Edited", state: 6)), retainedOutputOffer: offer, sourceOffer: source))
         messages.append(Wire.ChatMessage(beamId: baseId + 10, content: .approvalToolCall(name: "edit", summary: "needs approval", toolCallId: "tc-1", sessionId: "session-ä", requestId: "request-1", previewKind: 2, previewLines: ["mix test", ""])))
         messages.append(Wire.ChatMessage(beamId: baseId + 11, content: .system(text: "Session resumed ⚠️", isError: false)))
         messages.append(Wire.ChatMessage(beamId: baseId + 12, content: .system(text: "Provider error", isError: true)))

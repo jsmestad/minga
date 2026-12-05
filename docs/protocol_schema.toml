@@ -124,7 +124,8 @@ version = "2.0.0"
 # protocol_version 80 (#4819) binds Tasks drawer and Tasks Act menu keys to their displayed offer.
 # protocol_version 81 (#4688) adds the source Review position and terminal Review frame to full and incremental window content.
 # protocol_version 82 (#4688) adds the pane-scoped semantic Review document, exact presented review actions and selected comparison row marks in gui_gutter.
-protocol_version = 82
+# protocol_version 83 (#4923) adds verified source links to plain and styled completed tool rows and their exact activation.
+protocol_version = 83
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1729,6 +1730,11 @@ value = 0x7F
 [[gui_actions]]
 name = "task_review_action"
 value = 0x80
+
+# Stable tool message ID (u32) + opaque 16-byte local source offer from the displayed tool step.
+[[gui_actions]]
+name = "agent_open_transcript_source"
+value = 0x81
 
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #

@@ -863,6 +863,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
       session = start_session(context, [tool_calls: [read_other()]] ++ opts)
       assert :ok = Session.load_session(session, record)
       refute read_only_line?(session)
+      assert Session.source_project_root(session) == project
 
       assert :ok = Session.send_prompt(session, "read lib/other.ex")
       await_done(session, "read_file")
@@ -880,6 +881,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
       assert MingaAgent.Providers.Native.working_folder(provider) == {:project, context.project}
 
       assert :ok = Session.load_session(session, record)
+      assert is_nil(Session.source_project_root(session))
 
       line =
         "This conversation can only be read here. Start a new conversation, or restore it in " <>
@@ -2283,6 +2285,15 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     end
 
     {:complete_tool_effect, request, checkpoint, call_id, message, change} = completion
+    identity = {request, checkpoint, call_id}
+    expected_source = %{identity: identity, path: path}
+
+    assert {:tool_call, %ToolCall{status: :complete, source: ^expected_source}} =
+             Enum.find(
+               Session.messages(session),
+               &match?({:tool_call, %{name: "write_file"}}, &1)
+             )
+
     conflicting = %{change | path: path <> ".other"}
 
     assert {:error, {:tool_outcome_persistence_failed, :file_change_identity_conflict}} =
@@ -2313,6 +2324,12 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     after
       @timeout -> flunk("restored connection target was not published")
     end
+
+    assert {:tool_call, %ToolCall{status: :complete, source: ^expected_source}} =
+             Enum.find(
+               Session.messages(reopened),
+               &match?({:tool_call, %{name: "write_file"}}, &1)
+             )
 
     assert {:ok, source} = ProjectView.resolve_source(view, "buffer.txt")
 
@@ -2364,6 +2381,103 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     assert Minga.Buffer.content(buffer) == "draft\n"
   end
 
+  test "reused native call IDs retain their own committed source and transcript revision",
+       context do
+    first = Path.join(context.project, "first.txt")
+    second = Path.join(context.project, "second.txt")
+    File.write!(first, "original\n")
+    File.write!(second, "original\n")
+    {:ok, first} = Minga.Project.Root.canonical_path(first)
+    {:ok, second} = Minga.Project.Root.canonical_path(second)
+    {:ok, view} = ProjectView.direct(context.project)
+
+    assert {:ok, _} =
+             Options.set(context.options_name, :agent_tool_permissions, %{"write_file" => :ask})
+
+    client = fn model, messages, _options ->
+      reversed = Enum.reverse(messages)
+      user = Enum.find(reversed, &(&1.role == :user))
+      prompt = Enum.map_join(user.content, "", & &1.text)
+      path = if prompt == "first\n", do: "first.txt", else: "second.txt"
+      stream_response(model, file_writer_chunks(path, reversed, "reused"))
+    end
+
+    session = start_session(context, provider_opts: [project_view: view, llm_client: client])
+
+    sources =
+      for {prompt, path} <- [{"first\n", first}, {"second\n", second}] do
+        assert :ok = Session.send_prompt(session, prompt)
+
+        assert_receive {:agent_event, ^session,
+                        {:tool_started,
+                         %Event.ToolStart{
+                           name: "write_file",
+                           tool_call_id: "reused",
+                           invocation_key: {request, checkpoint, "reused"} = key
+                         }}},
+                       @timeout
+
+        assert is_binary(request) and is_binary(checkpoint)
+
+        assert_receive {:agent_event, ^session, {:approval_pending, %Public{target: approval}}},
+                       @timeout
+
+        assert {:snapshot, snapshot} = Session.transcript_since(session, :snapshot)
+
+        entry =
+          Enum.find(snapshot.entries, fn
+            %{message: {:tool_call, %ToolCall{invocation_key: ^key}}} -> true
+            _ -> false
+          end)
+
+        assert %{id: entry_id, message: {:tool_call, %ToolCall{status: :running, source: nil}}} =
+                 entry
+
+        assert :ok = Session.respond_to_approval(session, approval, :approve)
+
+        assert_receive {:agent_event, ^session,
+                        {:tool_ended,
+                         %Event.ToolEnd{
+                           name: "write_file",
+                           outcome: :complete,
+                           result: result,
+                           output: output
+                         }}},
+                       @timeout
+
+        await_idle(session)
+        source = %{identity: key, path: path}
+
+        assert {:changes, changes} = Session.transcript_since(session, snapshot.cursor)
+
+        assert %{
+                 message:
+                   {:tool_call, %ToolCall{source: ^source, result: ^result, output: ^output}}
+               } =
+                 Enum.find(changes.entries, &(&1.id == entry_id))
+
+        assert File.read!(path) == prompt
+        source
+      end
+
+    [first_source, second_source] = sources
+    refute first_source.identity == second_source.identity
+
+    assert {:ok, saved} =
+             SessionStore.load(Session.session_id(session), context.store_dir,
+               artifact_runtime: context.runtime
+             )
+
+    saved_sources =
+      for {:tool_call, %ToolCall{name: "write_file", source: source}} <- saved.messages,
+          do: source
+
+    assert saved_sources == sources
+
+    assert MapSet.new(Enum.map(saved.file_changes, &{&1.identity, &1.path})) ==
+             MapSet.new(Enum.map(sources, &{&1.identity, &1.path}))
+  end
+
   defp replace_advice_result do
     owner = self()
 
@@ -2375,11 +2489,11 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
 
   defp file_writer_client(path) do
     fn model, messages, _options ->
-      stream_response(model, file_writer_chunks(path, Enum.reverse(messages)))
+      stream_response(model, file_writer_chunks(path, Enum.reverse(messages), nil))
     end
   end
 
-  defp file_writer_chunks(path, [%{role: :user} | _]) do
+  defp file_writer_chunks(path, [%{role: :user} | _], _write_id) do
     [
       StreamChunk.tool_call("read_file", %{"path" => path}, %{
         id: "read-" <> Integer.to_string(System.unique_integer([:positive]))
@@ -2390,7 +2504,8 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
 
   defp file_writer_chunks(
          path,
-         [%{role: :tool, name: "read_file", content: parts} | _] = messages
+         [%{role: :tool, name: "read_file", content: parts} | _] = messages,
+         write_id
        ) do
     result = Enum.map_join(parts, "", & &1.text)
 
@@ -2408,7 +2523,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
               "content" => content,
               "expected_revision" => revision
             },
-            %{id: "write-" <> Integer.to_string(System.unique_integer([:positive]))}
+            %{id: write_id || "write-" <> Integer.to_string(System.unique_integer([:positive]))}
           ),
           StreamChunk.meta(%{finish_reason: :tool_use})
         ]
@@ -2418,7 +2533,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     end
   end
 
-  defp file_writer_chunks(_path, _messages), do: [StreamChunk.text("finished")]
+  defp file_writer_chunks(_path, _messages, _write_id), do: [StreamChunk.text("finished")]
 
   defp run_policy_fence(context, publication) do
     install_write_tool(context)

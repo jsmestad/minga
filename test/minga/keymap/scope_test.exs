@@ -74,9 +74,17 @@ defmodule Minga.Keymap.ScopeTest do
       assert {:command, :move_to_document_start} = Scope.resolve_key_in_node(g_node, {?g, 0})
     end
 
-    test "gf resolves to agent_open_code_block via prefix walk" do
+    test "gf selects completed step sources only in transcript Normal" do
       {:prefix, g_node} = Scope.resolve_key(:agent, :normal, {?g, 0})
-      assert {:command, :agent_open_code_block} = Scope.resolve_key_in_node(g_node, {?f, 0})
+
+      assert {:command, :agent_open_transcript_source} =
+               Scope.resolve_key_in_node(g_node, {?f, 0})
+
+      for mode <- [:input_normal, :insert, :visual, :cua] do
+        assert :not_found = Scope.resolve_key(:agent, mode, {?g, 0})
+      end
+
+      assert :not_found = Scope.resolve_key(:editor, :normal, {?g, 0})
     end
 
     test "z is a prefix in normal mode" do

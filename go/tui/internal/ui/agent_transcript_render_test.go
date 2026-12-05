@@ -612,7 +612,7 @@ func TestAgentFolderRecoveryDrawsClickableActionAtConversationWidths(t *testing.
 		t.Run(fmt.Sprint(tc.width), func(t *testing.T) {
 			message := folderRecoveryMessageForTest()
 			out := make(chan []byte, 32)
-			model := folderRecoveryModelForTest(t, tc.width, out, message)
+			model := offeredToolModelForTest(t, tc.width, 30, out, message)
 			shown := model.View()
 			screen := ansi.Strip(shown.Content)
 			flat := strings.Join(strings.Fields(screen), " ")
@@ -665,7 +665,7 @@ func TestAgentFolderRecoveryDrawsClickableActionAtConversationWidths(t *testing.
 func TestAgentFolderRecoveryFlushedViewKeepsDisplayedOffer(t *testing.T) {
 	message := folderRecoveryMessageForTest()
 	out := make(chan []byte, 32)
-	model := folderRecoveryModelForTest(t, 80, out, message)
+	model := offeredToolModelForTest(t, 80, 30, out, message)
 	old := model.View()
 	click := folderRecoveryClickForTest(t, ansi.Strip(old.Content), message.FolderRecovery.Label)
 	oldOffer := message.FolderRecovery.Offer
@@ -714,9 +714,9 @@ func folderRecoveryMessageForTest() protocol.AgentChatMessage {
 	}
 }
 
-func folderRecoveryModelForTest(t *testing.T, width int, out chan []byte, message protocol.AgentChatMessage) Model {
+func offeredToolModelForTest(t *testing.T, width, height int, out chan []byte, message protocol.AgentChatMessage) Model {
 	t.Helper()
-	model := New(uint16(width), 30, out)
+	model := New(uint16(width), uint16(height), out)
 	chat := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
 		Opcode: generated.OPGuiAgentChat, AgentChat: visibleAgentChat(),
 	}}
