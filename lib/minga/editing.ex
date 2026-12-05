@@ -259,6 +259,10 @@ defmodule Minga.Editing do
   @spec apply_substitutions(String.t(), [Minga.Editing.Search.match()], String.t()) :: String.t()
   defdelegate apply_substitutions(content, matches, replacement), to: Minga.Editing.Search
 
+  @doc "Returns the nonoverlapping matches a literal substitution would replace."
+  @spec substitution_matches(String.t(), String.t(), boolean()) :: [Minga.Editing.Search.match()]
+  defdelegate substitution_matches(content, pattern, global?), to: Minga.Editing.Search
+
   @doc "Substitute matches in a single line, returning styled spans for preview."
   @spec substitute_line_preview(
           String.t(),

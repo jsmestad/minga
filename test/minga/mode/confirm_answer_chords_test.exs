@@ -37,7 +37,8 @@ defmodule Minga.Mode.ConfirmAnswerChordsTest do
       {DeleteConfirm, delete, [?y, ?n]},
       {DeleteConfirm, DeleteConfirmState.to_permanent(delete), [?y, ?n]},
       {ToolConfirm, %ToolConfirmState{pending: [:pyright], declined: MapSet.new()}, [?y, ?n]},
-      {SubstituteConfirm, SubstituteConfirmState.new([Match.new(0, 0, 3)], "foo", "bar", "foo"),
+      {SubstituteConfirm,
+       SubstituteConfirmState.new([Match.new(0, 0, 3)], "foo", "bar", "foo", self(), 0),
        [?y, ?n, ?a, ?q]},
       {ExtensionConfirm, %ExtensionConfirmState{updates: [update]}, [?Y, ?n, ?d, ?q]}
     ]

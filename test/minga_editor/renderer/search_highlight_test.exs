@@ -32,7 +32,7 @@ defmodule MingaEditor.Renderer.SearchHighlightTest do
     first = Match.new(0, 0, 1)
     second = Match.new(1, 1, 1)
     matches = [first, second]
-    mode_state = SubstituteConfirmState.new(matches, "x", "y", Enum.join(lines, "\n"))
+    mode_state = SubstituteConfirmState.new(matches, "x", "y", Enum.join(lines, "\n"), self(), 0)
     workspace = SessionState.transition_mode(%SessionState{}, :substitute_confirm, mode_state)
     editor = %EditorState{workspace: workspace}
 

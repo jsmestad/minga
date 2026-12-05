@@ -5,6 +5,7 @@ defmodule Minga.Mode.SubstituteConfirmState do
   Keeps the remaining matches in offered order and accepted matches in
   reverse offered order for application. Progress and the first offered line
   do not depend on which matches the user accepts.
+  The original content and version belong to the buffer that owns the transaction.
   The generic mode dispatcher's `count` is separate from confirmation progress.
   """
 
@@ -16,7 +17,9 @@ defmodule Minga.Mode.SubstituteConfirmState do
     :first_offered_line,
     :pattern,
     :replacement,
-    :original_content
+    :original_content,
+    :buffer,
+    :version
   ]
   defstruct [
     :remaining,
@@ -25,6 +28,8 @@ defmodule Minga.Mode.SubstituteConfirmState do
     :pattern,
     :replacement,
     :original_content,
+    :buffer,
+    :version,
     :count,
     ordinal: 1,
     accepted: []
@@ -38,20 +43,39 @@ defmodule Minga.Mode.SubstituteConfirmState do
           pattern: String.t(),
           replacement: String.t(),
           original_content: String.t(),
+          buffer: pid(),
+          version: non_neg_integer(),
           accepted: [Match.t()],
           count: non_neg_integer() | nil
         }
 
-  @doc "Starts confirmation with at least one match in the order it will be offered."
-  @spec new(nonempty_list(Match.t()), String.t(), String.t(), String.t()) :: t()
-  def new([%Match{line: line} | _] = matches, pattern, replacement, original_content) do
+  @doc "Starts confirmation against a particular buffer content revision."
+  @spec new(
+          nonempty_list(Match.t()),
+          String.t(),
+          String.t(),
+          String.t(),
+          pid(),
+          non_neg_integer()
+        ) ::
+          t()
+  def new(
+        [%Match{line: line} | _] = matches,
+        pattern,
+        replacement,
+        original_content,
+        buffer,
+        version
+      ) do
     %__MODULE__{
       remaining: matches,
       total: length(matches),
       first_offered_line: line,
       pattern: pattern,
       replacement: replacement,
-      original_content: original_content
+      original_content: original_content,
+      buffer: buffer,
+      version: version
     }
   end
 

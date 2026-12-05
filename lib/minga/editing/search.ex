@@ -465,6 +465,34 @@ defmodule Minga.Editing.Search do
     end
   end
 
+  @doc "Returns the nonoverlapping matches a substitution would replace, in document order."
+  @spec substitution_matches(String.t(), String.t(), boolean()) :: [match()]
+  def substitution_matches(_content, "", _global?), do: []
+
+  def substitution_matches(content, pattern, global?) do
+    matcher = compile_matcher(pattern, [])
+
+    content
+    |> :binary.split("\n", [:global])
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {text, line} ->
+      text
+      |> substitution_line_matches(matcher, global?)
+      |> Enum.map(fn {col, length} -> Match.new(line, col, length) end)
+    end)
+  end
+
+  @spec substitution_line_matches(String.t(), matcher(), boolean()) ::
+          [{non_neg_integer(), non_neg_integer()}]
+  defp substitution_line_matches(line, matcher, true), do: matches_in(line, matcher)
+
+  defp substitution_line_matches(line, matcher, false) do
+    case match_in(line, matcher) do
+      nil -> []
+      match -> [match]
+    end
+  end
+
   @spec do_substitute_all(
           String.t(),
           [{non_neg_integer(), non_neg_integer()}],
