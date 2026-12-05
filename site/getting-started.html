@@ -112,6 +112,7 @@ curl -fsSL https://packages.mingacode.dev/minga.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key 2C5D2396B82C1278D4596A0965711C0C3853857B
 curl -fsSL https://packages.mingacode.dev/arch/minga.conf | sudo tee -a /etc/pacman.conf &gt; /dev/null
 sudo pacman -Syu minga</code></pre>
+              <p>For a desktop window, install <code>sudo pacman -Syu minga-gtk</code>. Use <code>minga --tui</code> to stay in the terminal.</p>
             </div>
 
             <div class="code-tab-panel" role="tabpanel" id="panel-gs-deb" aria-labelledby="tab-gs-deb" data-copy-id="gs-deb">
@@ -127,6 +128,7 @@ sudo apt update &amp;&amp; sudo apt install minga</code></pre>
               <div class="code-tab-noscript">Fedora · dnf</div>
               <pre><code id="gs-rpm">sudo curl -fsSLo /etc/yum.repos.d/minga.repo https://packages.mingacode.dev/rpm/minga.repo
 sudo dnf install minga</code></pre>
+              <p>For a desktop window, install <code>sudo dnf install minga-gtk</code>. Use <code>minga --tui</code> to stay in the terminal.</p>
             </div>
 
             <div class="code-tab-panel" role="tabpanel" id="panel-gs-source" aria-labelledby="tab-gs-source" data-copy-id="gs-source">

@@ -101,6 +101,7 @@ def local_assets(bundle, version, with_gtk=False):
     names = release_assets(version)
     if with_gtk:
         names += tuple(f"minga-gtk_{version}_{arch}.deb" for arch in ("amd64", "arm64"))
+        names += tuple(f"minga-gtk-{version}.{arch}.rpm" for arch in ("x86_64", "aarch64"))
     for name in names:
         path = bundle / name
         require(path.is_file(), f"missing bundle asset: {path}")
