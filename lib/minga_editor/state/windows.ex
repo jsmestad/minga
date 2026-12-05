@@ -6,6 +6,7 @@ defmodule MingaEditor.State.Windows do
   window id, and the next available window id for splits.
   """
 
+  alias Minga.Buffer.CursorShift
   alias Minga.Editing.Fold.Range, as: FoldRange
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
@@ -215,9 +216,9 @@ defmodule MingaEditor.State.Windows do
   end
 
   @doc """
-  Records one change to a buffer in every window showing it, and carries their folds through it.
+  Records one change to a buffer in every window showing it, carrying folds and inactive cursors through it.
 
-  Returns whether any fold or fold range moved, so the caller knows a frame is due.
+  Returns whether a fold, fold range, or inactive cursor moved, so the caller knows a frame is due.
 
   Only the user's own edit, and only in the active window, opens a fold whose hidden lines it adds to or removes from: that is the one window whose cursor follows the edit. Other windows and other writers leave every fold closed.
   """
@@ -227,21 +228,29 @@ defmodule MingaEditor.State.Windows do
         %Minga.Events.BufferChangedEvent{buffer: buffer} = event
       )
       when is_pid(buffer) do
+    shift = event.cursor_shift || CursorShift.from_delta(event.delta)
+
     {map, moved?} =
       for {id, %Window{content: {:buffer, ^buffer}} = window} <- windows,
           mode = if(id == active and event.source == :user, do: :reveal, else: :move),
           next = Window.apply_edit(window, event.delta, mode),
+          next =
+            if(id == active,
+              do: next,
+              else: Window.follow_cursor_edit(next, shift, event.sequence)
+            ),
           next != window,
           reduce: {windows, false} do
-        {map, moved?} -> {Map.put(map, id, next), moved? or folds_moved?(window, next)}
+        {map, moved?} -> {Map.put(map, id, next), moved? or anchors_moved?(window, next)}
       end
 
     {set_map(state, map), moved?}
   end
 
-  @spec folds_moved?(Window.t(), Window.t()) :: boolean()
-  defp folds_moved?(%Window{} = before, %Window{} = next) do
-    before.fold_map != next.fold_map or
+  @spec anchors_moved?(Window.t(), Window.t()) :: boolean()
+  defp anchors_moved?(%Window{} = before, %Window{} = next) do
+    before.cursor != next.cursor or
+      before.fold_map != next.fold_map or
       before.extension_fold_ranges != next.extension_fold_ranges
   end
 

@@ -20,9 +20,7 @@ defmodule MingaEditor.UI.Picker.LocationSource do
 
   @behaviour MingaEditor.UI.Picker.Source
 
-  alias Minga.Buffer
-  alias Minga.Core.PositionEncoding
-  alias MingaEditor.State, as: EditorState
+  alias MingaEditor.LspLocationNavigation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.Source
@@ -52,11 +50,11 @@ defmodule MingaEditor.UI.Picker.LocationSource do
         state
       )
       when encoding in [:utf8, :utf16, :utf32] do
-    jump_to_location(state, path, line, col, encoding)
+    LspLocationNavigation.open(state, path, {line, col}, encoding)
   end
 
   def on_select(%Item{id: {path, line, col}}, state) do
-    jump_to_location(state, path, line, col, nil)
+    LspLocationNavigation.open(state, path, {line, col}, nil)
   end
 
   @impl true
@@ -89,87 +87,6 @@ defmodule MingaEditor.UI.Picker.LocationSource do
       description: String.trim(label),
       meta: meta
     }
-  end
-
-  @spec jump_to_location(
-          EditorState.t(),
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer(),
-          PositionEncoding.encoding() | nil
-        ) :: EditorState.t()
-  defp jump_to_location(state, path, line, col, encoding) do
-    # Set jump mark before navigating
-    state = MingaEditor.Editing.record_jump_here(state)
-
-    current_path =
-      case state.workspace.buffers.active do
-        nil -> nil
-        buf -> Buffer.file_path(buf)
-      end
-
-    state =
-      if path == current_path do
-        state
-      else
-        open_or_switch_to_file(state, path)
-      end
-
-    case state.workspace.buffers.active do
-      nil ->
-        state
-
-      buf ->
-        case move_to_location(buf, path, line, col, encoding) do
-          :ok ->
-            state
-
-          {:ok, _position} ->
-            state
-
-          {:error, _reason} ->
-            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-              state,
-              "Reference target changed"
-            )
-        end
-    end
-  end
-
-  @spec move_to_location(
-          pid(),
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer(),
-          PositionEncoding.encoding() | nil
-        ) :: :ok | {:ok, tuple()} | {:error, atom()}
-  defp move_to_location(buffer, _path, line, col, nil) do
-    Buffer.move_to(buffer, {line, col})
-    :ok
-  end
-
-  defp move_to_location(buffer, path, line, col, encoding) do
-    with %{file_path: ^path, lines: [text], version: version} <-
-           Buffer.render_snapshot(buffer, line, 1),
-         {:ok, byte_col} <- PositionEncoding.exact_byte_column(text, col, encoding) do
-      Buffer.move_to_if_version(buffer, version, {line, byte_col})
-    else
-      _ -> {:error, :invalid_location}
-    end
-  end
-
-  @spec open_or_switch_to_file(EditorState.t(), String.t()) :: EditorState.t()
-  defp open_or_switch_to_file(state, file_path) do
-    case MingaEditor.Handlers.BufferRegistry.open_or_activate_path(state, file_path) do
-      {:ok, new_state, _pid, _status} ->
-        new_state
-
-      {:error, _reason} ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-          state,
-          "Could not open #{file_path}"
-        )
-    end
   end
 
   @spec project_root(Context.t()) :: String.t() | nil

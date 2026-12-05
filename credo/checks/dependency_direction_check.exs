@@ -48,6 +48,7 @@ defmodule Minga.Credo.DependencyDirectionCheck do
     "Minga.Buffer.ChangeLog",
     "Minga.Buffer.ConflictIndex",
     "Minga.Buffer.Cursor",
+    "Minga.Buffer.CursorShift",
     "Minga.Buffer.Document",
     "Minga.Buffer.DraftOrigins",
     "Minga.Buffer.EditDelta",

@@ -13,6 +13,7 @@ defmodule Minga.Buffer do
 
   alias Minga.Buffer.ChangeLog
   alias Minga.Buffer.Conflict
+  alias Minga.Buffer.Cursor
   alias Minga.Buffer.CursorContext
   alias Minga.Buffer.Document
   alias Minga.Buffer.FileMutation
@@ -235,6 +236,9 @@ defmodule Minga.Buffer do
 
   The caller publishes a new buffer only if it accepts or retains it; an
   already-open buffer is unchanged.
+
+  Pass `reuse_backing_file: true` to prefer the exact path but reuse a buffer
+  visiting the same file through another spelling if the exact path is not open.
   """
   @spec stage_existing_file(String.t(), Minga.Events.registry(), keyword()) ::
           {:ok, pid(), :existing | :started} | {:error, term()}
@@ -242,7 +246,12 @@ defmodule Minga.Buffer do
     options_server = Keyword.fetch!(opts, :options_server)
     buffer_opts = [allow_missing: false] ++ Keyword.take(opts, [:swap_dir])
 
-    case pid_for_path(path) do
+    existing =
+      if Keyword.get(opts, :reuse_backing_file, false),
+        do: file_buffer(path),
+        else: pid_for_path(path)
+
+    case existing do
       {:ok, pid} ->
         {:ok, pid, :existing}
 
@@ -467,6 +476,10 @@ defmodule Minga.Buffer do
   @spec cursor(t()) :: position()
   defdelegate cursor(server), to: BufferProcess
 
+  @doc "Returns the cursor together with its buffer change sequence."
+  @spec cursor_checkpoint(t()) :: Cursor.checkpoint()
+  defdelegate cursor_checkpoint(server), to: BufferProcess
+
   @doc "Coherent cursor-local text and buffer metadata."
   @spec cursor_context(t()) :: CursorContext.t()
   defdelegate cursor_context(server), to: BufferProcess
@@ -474,6 +487,10 @@ defmodule Minga.Buffer do
   @doc "Move the cursor to an exact position."
   @spec move_to(t(), position()) :: :ok
   defdelegate move_to(server, pos), to: BufferProcess
+
+  @doc "Restores a saved cursor in the current text, following line edits above it."
+  @spec restore_cursor(t(), Cursor.checkpoint()) :: :ok
+  defdelegate restore_cursor(server, checkpoint), to: BufferProcess
 
   @doc "Moves to an exact byte position only while the expected content revision is current."
   @spec move_to_if_version(t(), non_neg_integer(), position()) ::
@@ -528,6 +545,10 @@ defmodule Minga.Buffer do
           :ok | {:error, :read_only}
   defdelegate insert_text(server, text, source \\ Minga.Buffer.EditSource.user()),
     to: BufferProcess
+
+  @doc "Inserts newline-terminated text as complete lines above the cursor, which lands on the first new line."
+  @spec insert_lines_above(t(), String.t()) :: :ok | {:error, :read_only}
+  defdelegate insert_lines_above(server, lines), to: BufferProcess
 
   @doc """
   Replace a characterwise inclusive range with new text (the general-purpose edit operation).

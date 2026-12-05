@@ -251,21 +251,19 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     row_viewport =
       row_viewport(viewport, resident_result, wrapped_coordinates?, visible_row_start_index)
 
-    {display_cursor_row, display_cursor_col} =
+    {display_cursor_row, display_cursor_col, cursor_on_screen?} =
       case resident_cursor do
         {index, col} ->
-          {max(resident_visible_rank(resident_build_state, index) - visible_row_start_index, 0),
-           col}
+          row = resident_visible_rank(resident_build_state, index) - visible_row_start_index
+          {max(row, 0), col, row >= 0 and row < visible_row_count}
 
         nil ->
           compute_display_cursor(
-            cursor_line,
-            cursor_byte_col,
-            cursor_col,
+            scroll,
             row_viewport,
-            window.fold_map,
             ctx.decorations,
             visual_entries,
+            visible_row_count,
             wrapped_coordinates?
           )
       end
@@ -280,29 +278,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         cursor_shape,
         committed_rows
       )
-
-    # Whether the cursor's line currently falls inside the visible viewport.
-    # After VSCode-style wheel free-scroll (#2684) the cursor can leave the
-    # viewport without moving; when it does, the caret and cursorline must
-    # disappear rather than ghost at the edge row (the clamp in
-    # `compute_display_cursor/7` and the encoder both pin a negative relative
-    # row to 0). Cursor-follow re-anchors on the next cursor-moving key.
-    cursor_on_screen? =
-      case resident_cursor do
-        {index, _} ->
-          rank = resident_visible_rank(resident_build_state, index)
-          rank >= visible_row_start_index and rank < visible_row_start_index + visible_row_count
-
-        nil ->
-          cursor_on_screen?(
-            {cursor_line, cursor_byte_col},
-            row_viewport,
-            window.fold_map,
-            visual_entries,
-            visible_row_count,
-            wrapped_coordinates?
-          )
-      end
 
     # Hide the editor cursor when the minibuffer has focus (command, search,
     # eval, search_prompt modes). The native SwiftUI minibuffer shows its
@@ -1041,8 +1016,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp hidden_ranges(_resident, _wrapped?), do: []
 
   # DisplayMap already selected the visible rows, including a partial source group at the top.
-  defp presentation_anchor(%WindowScroll{visible_line_map: %DisplayMap{}} = scroll, nil),
-    do: {scroll, scroll.viewport, 0}
+  defp presentation_anchor(%WindowScroll{visible_line_map: visible_line_map} = scroll, nil)
+       when visible_line_map != nil,
+       do: {scroll, scroll.viewport, 0}
 
   defp presentation_anchor(scroll, nil),
     do:
@@ -3576,99 +3552,62 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp selection_coordinates(_source_selection, display_selection, false), do: display_selection
 
   @spec compute_display_cursor(
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer(),
+          WindowScroll.t(),
           Viewport.t(),
-          FoldMap.t(),
           Decorations.t(),
           [visual_row_entry()],
+          non_neg_integer(),
           boolean()
-        ) :: {non_neg_integer(), non_neg_integer()}
+        ) :: {non_neg_integer(), non_neg_integer(), boolean()}
   defp compute_display_cursor(
-         cursor_line,
-         cursor_byte_col,
-         _cursor_col,
+         %WindowScroll{cursor_line: line, cursor_byte_col: byte},
          _viewport,
-         _fold_map,
          _decorations,
-         visual_entries,
+         entries,
+         _visible_rows,
          true
        ) do
-    compute_wrapped_display_cursor(cursor_line, cursor_byte_col, visual_entries)
+    # A continuation of the cursor line can be visible without containing the cursor.
+    case wrapped_cursor_entry(entries, line, byte) do
+      {entry, offset} ->
+        {entry.display_row, VisualRow.display_col_at_composed(entry, offset), true}
+
+      nil ->
+        {0, 0, false}
+    end
   end
 
   defp compute_display_cursor(
-         cursor_line,
-         _cursor_byte_col,
-         cursor_col,
-         viewport,
-         fold_map,
-         decorations,
-         _visual_entries,
-         false
-       ) do
-    visible_cursor =
-      if FoldMap.empty?(fold_map) do
-        cursor_line
-      else
-        FoldMap.buffer_to_visible(fold_map, cursor_line)
-      end
-
-    row = max(visible_cursor - viewport.top, 0)
-    col = Decorations.buf_col_to_display_col(decorations, cursor_line, cursor_col)
-    {row, col}
-  end
-
-  # A visible continuation of the cursor's source line is not enough: the
-  # continuation that contains the cursor itself must be on-screen.
-  @spec cursor_on_screen?(
-          {non_neg_integer(), non_neg_integer()},
-          Viewport.t(),
-          FoldMap.t(),
-          [visual_row_entry()],
-          non_neg_integer(),
-          boolean()
-        ) :: boolean()
-  defp cursor_on_screen?(
-         {cursor_line, cursor_byte},
+         %WindowScroll{cursor_line: line, cursor_col: col, visible_line_map: visible_line_map},
          _viewport,
-         _fold_map,
-         visual_entries,
-         _visible_row_count,
-         true
-       ) do
-    not is_nil(wrapped_cursor_entry(visual_entries, cursor_line, cursor_byte))
+         decorations,
+         entries,
+         _visible_rows,
+         false
+       )
+       when is_list(visible_line_map) do
+    col = Decorations.buf_col_to_display_col(decorations, line, col)
+
+    case Enum.find(entries, fn entry ->
+           source_lines = Row.source_lines(entry.row)
+           line >= entry.buf_line and line < entry.buf_line + source_lines
+         end) do
+      %VisualRow{display_row: row} -> {row, col, true}
+      nil -> {0, col, false}
+    end
   end
 
-  defp cursor_on_screen?(
-         {cursor_line, _cursor_byte},
+  defp compute_display_cursor(
+         %WindowScroll{cursor_line: line, cursor_col: col, window: %{fold_map: folds}},
          viewport,
-         fold_map,
-         _visual_entries,
-         visible_row_count,
+         decorations,
+         _entries,
+         visible_rows,
          false
        ) do
-    visible_cursor =
-      if FoldMap.empty?(fold_map) do
-        cursor_line
-      else
-        FoldMap.buffer_to_visible(fold_map, cursor_line)
-      end
-
-    visible_cursor >= viewport.top and visible_cursor < viewport.top + visible_row_count
-  end
-
-  @spec compute_wrapped_display_cursor(
-          non_neg_integer(),
-          non_neg_integer(),
-          [visual_row_entry()]
-        ) :: {non_neg_integer(), non_neg_integer()}
-  defp compute_wrapped_display_cursor(cursor_line, cursor_byte, visual_entries) do
-    case wrapped_cursor_entry(visual_entries, cursor_line, cursor_byte) do
-      {entry, offset} -> {entry.display_row, VisualRow.display_col_at_composed(entry, offset)}
-      nil -> {0, 0}
-    end
+    col = Decorations.buf_col_to_display_col(decorations, line, col)
+    row = FoldMap.buffer_to_visible(folds, line) - viewport.top
+    {max(row, 0), col, row >= 0 and row < visible_rows}
   end
 
   defp wrapped_cursor_entry(entries, line, byte) do
@@ -4110,7 +4049,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   defp published_top(%WindowScroll{} = scroll), do: scroll.viewport.top
 
-  defp presentation_offset(%WindowScroll{visible_line_map: %DisplayMap{}}), do: 0
+  # A display-map payload starts at the viewport itself, not at the start of its first group.
+  # Keep the group offset in the editor viewport for the next scroll and hit test, but don't ask
+  # frontends to skip rows the display map already removed.
+  defp presentation_offset(%WindowScroll{visible_line_map: visible_line_map})
+       when visible_line_map != nil,
+       do: 0
+
   defp presentation_offset(scroll), do: scroll.viewport.visual_row_offset
 
   @spec total_visual_rows(WindowScroll.t(), term()) :: non_neg_integer()

@@ -12,6 +12,41 @@ defmodule Minga.Editing.Motion.Char do
   @typedoc "A zero-indexed {line, byte_col} cursor position."
   @type position :: {non_neg_integer(), non_neg_integer()}
 
+  @type direction :: :f | :F | :t | :T
+  @type search_kind :: :initial | :repeat
+
+  @doc """
+  Search for the `count`th occurrence on the current line, then place the
+  cursor on (`f`/`F`) or beside (`t`/`T`) that occurrence.
+
+  A single repeated till motion skips an adjacent target that would leave
+  the cursor unchanged. Counted repeats count all occurrences beyond the
+  cursor, including an adjacent one. If there are too few targets, the
+  original position is returned.
+  """
+  @spec find_char(Readable.t(), position(), direction(), String.t(), pos_integer(), search_kind()) ::
+          position()
+  def find_char(buf, {line, col} = pos, direction, char, count, kind) do
+    case Readable.line_at(buf, line) do
+      nil ->
+        pos
+
+      text ->
+        origin = search_origin(text, col, direction, count, kind)
+
+        target =
+          case direction do
+            dir when dir in [:f, :t] -> find_forward_byte(text, char, origin, count, 0)
+            dir when dir in [:F, :T] -> find_backward_byte(text, char, origin, count)
+          end
+
+        case target do
+          nil -> pos
+          byte_col -> {line, stop_at(text, byte_col, direction)}
+        end
+    end
+  end
+
   @doc """
   Move forward to the next occurrence of `char` on the current line (Vim's `f`).
   Returns the original position if `char` is not found.
@@ -23,19 +58,7 @@ defmodule Minga.Editing.Motion.Char do
       {0, 4}
   """
   @spec find_char_forward(Readable.t(), position(), String.t()) :: position()
-  def find_char_forward(buf, {line, col}, char) do
-    case Readable.line_at(buf, line) do
-      nil ->
-        {line, col}
-
-      text ->
-        # Search starting after current byte_col
-        case find_forward_byte(text, char, col) do
-          nil -> {line, col}
-          byte_col -> {line, byte_col}
-        end
-    end
-  end
+  def find_char_forward(buf, pos, char), do: find_char(buf, pos, :f, char, 1, :initial)
 
   @doc """
   Move backward to the previous occurrence of `char` on the current line (Vim's `F`).
@@ -48,18 +71,7 @@ defmodule Minga.Editing.Motion.Char do
       {0, 4}
   """
   @spec find_char_backward(Readable.t(), position(), String.t()) :: position()
-  def find_char_backward(buf, {line, col}, char) do
-    case Readable.line_at(buf, line) do
-      nil ->
-        {line, col}
-
-      text ->
-        case find_backward_byte(text, char, col) do
-          nil -> {line, col}
-          byte_col -> {line, byte_col}
-        end
-    end
-  end
+  def find_char_backward(buf, pos, char), do: find_char(buf, pos, :F, char, 1, :initial)
 
   @doc """
   Move to one before the next occurrence of `char` on the current line (Vim's `t`).
@@ -72,18 +84,7 @@ defmodule Minga.Editing.Motion.Char do
       {0, 3}
   """
   @spec till_char_forward(Readable.t(), position(), String.t()) :: position()
-  def till_char_forward(buf, {line, col}, char) do
-    case find_char_forward(buf, {line, col}, char) do
-      {^line, ^col} ->
-        {line, col}
-
-      {^line, found_col} ->
-        # Move to the grapheme before found_col
-        line_text = Readable.line_at(buf, line) || ""
-        prev_byte = Unicode.prev_grapheme_byte_offset(line_text, found_col)
-        {line, max(col, prev_byte)}
-    end
-  end
+  def till_char_forward(buf, pos, char), do: find_char(buf, pos, :t, char, 1, :initial)
 
   @doc """
   Move to one after the previous occurrence of `char` on the current line (Vim's `T`).
@@ -96,18 +97,7 @@ defmodule Minga.Editing.Motion.Char do
       {0, 5}
   """
   @spec till_char_backward(Readable.t(), position(), String.t()) :: position()
-  def till_char_backward(buf, {line, col}, char) do
-    case find_char_backward(buf, {line, col}, char) do
-      {^line, ^col} ->
-        {line, col}
-
-      {^line, found_col} ->
-        # Move to the grapheme after found_col
-        line_text = Readable.line_at(buf, line) || ""
-        next_byte = Unicode.next_grapheme_byte_offset(line_text, found_col)
-        {line, min(col, next_byte)}
-    end
-  end
+  def till_char_backward(buf, pos, char), do: find_char(buf, pos, :T, char, 1, :initial)
 
   @doc """
   Tree-sitter-backed `%` matching is resolved by the editor command layer, which has the active parser buffer id.
@@ -119,64 +109,82 @@ defmodule Minga.Editing.Motion.Char do
 
   # ── Private helpers ──────────────────────────────────────────────────────────
 
-  # Find char forward in text, starting after `after_byte_col`. Returns byte offset or nil.
-  @spec find_forward_byte(String.t(), String.t(), non_neg_integer()) :: non_neg_integer() | nil
-  defp find_forward_byte(text, char, after_byte_col) do
-    do_find_forward_byte(text, char, after_byte_col, 0, false)
-  end
+  @spec search_origin(String.t(), non_neg_integer(), direction(), pos_integer(), search_kind()) ::
+          non_neg_integer()
+  defp search_origin(text, col, :t, 1, :repeat),
+    do: Unicode.next_grapheme_byte_offset(text, col)
 
-  @spec do_find_forward_byte(
-          String.t(),
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer(),
-          boolean()
-        ) ::
+  defp search_origin(text, col, :T, 1, :repeat),
+    do: Unicode.prev_grapheme_byte_offset(text, col)
+
+  defp search_origin(_text, col, _direction, _count, _kind), do: col
+
+  @spec stop_at(String.t(), non_neg_integer(), direction()) :: non_neg_integer()
+  defp stop_at(text, target, :t), do: Unicode.prev_grapheme_byte_offset(text, target)
+  defp stop_at(text, target, :T), do: Unicode.next_grapheme_byte_offset(text, target)
+  defp stop_at(_text, target, _direction), do: target
+
+  @spec find_forward_byte(String.t(), String.t(), integer(), pos_integer(), non_neg_integer()) ::
           non_neg_integer() | nil
-  defp do_find_forward_byte(text, char, after_byte_col, current_byte, past_start) do
+  defp find_forward_byte(text, char, after_byte, count, current_byte) do
     case String.next_grapheme(text) do
-      {g, rest} ->
-        g_size = byte_size(text) - byte_size(rest)
-        new_past = past_start or current_byte >= after_byte_col
+      {^char, _rest} when current_byte > after_byte and count == 1 ->
+        current_byte
 
-        if new_past and current_byte > after_byte_col and g == char do
-          current_byte
-        else
-          do_find_forward_byte(rest, char, after_byte_col, current_byte + g_size, new_past)
-        end
+      {^char, rest} when current_byte > after_byte ->
+        find_forward_byte(rest, char, after_byte, count - 1, current_byte + byte_size(char))
+
+      {g, rest} ->
+        find_forward_byte(rest, char, after_byte, count, current_byte + byte_size(g))
 
       nil ->
         nil
     end
   end
 
-  # Find char backward in text, before `before_byte_col`. Returns byte offset or nil.
-  @spec find_backward_byte(String.t(), String.t(), non_neg_integer()) :: non_neg_integer() | nil
-  defp find_backward_byte(text, char, before_byte_col) do
-    # Build list of {byte_offset, grapheme} for positions before before_byte_col
-    do_find_backward_byte(text, char, before_byte_col, 0, nil)
+  @spec find_backward_byte(String.t(), String.t(), non_neg_integer(), pos_integer()) ::
+          non_neg_integer() | nil
+  defp find_backward_byte(text, char, before_byte, count) do
+    {matches, last_match} = count_before(text, char, before_byte, 0, 0, nil)
+
+    cond do
+      matches < count -> nil
+      count == 1 -> last_match
+      # Graphemes are scanned in text order. Convert the backward ordinal
+      # into a forward ordinal without allocating a list of all matches.
+      true -> find_forward_byte(text, char, -1, matches - count + 1, 0)
+    end
   end
 
-  @spec do_find_backward_byte(
+  @spec count_before(
           String.t(),
           String.t(),
           non_neg_integer(),
           non_neg_integer(),
+          non_neg_integer(),
           non_neg_integer() | nil
-        ) ::
-          non_neg_integer() | nil
-  defp do_find_backward_byte(text, char, before_byte_col, current_byte, last_match) do
+        ) :: {non_neg_integer(), non_neg_integer() | nil}
+  defp count_before(_text, _char, before_byte, current_byte, count, last_match)
+       when current_byte >= before_byte,
+       do: {count, last_match}
+
+  defp count_before(text, char, before_byte, current_byte, count, last_match) do
     case String.next_grapheme(text) do
+      {g, rest} when g == char ->
+        count_before(
+          rest,
+          char,
+          before_byte,
+          current_byte + byte_size(g),
+          count + 1,
+          current_byte
+        )
+
       {g, rest} ->
-        g_size = byte_size(text) - byte_size(rest)
-
-        new_match =
-          if current_byte < before_byte_col and g == char, do: current_byte, else: last_match
-
-        do_find_backward_byte(rest, char, before_byte_col, current_byte + g_size, new_match)
+        count_before(rest, char, before_byte, current_byte + byte_size(g), count, last_match)
 
       nil ->
-        last_match
+        {count, last_match}
     end
   end
 end

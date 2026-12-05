@@ -25,13 +25,14 @@ defmodule MingaEditor.LspActions do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.CursorContext
   alias Minga.Buffer.TextSnapshot
   alias Minga.Core.Plural
-  alias Minga.Core.PositionEncoding, as: CorePositionEncoding
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Commands
   alias MingaEditor.HoverPopup
   alias MingaEditor.LspDecorations
+  alias MingaEditor.LspLocationNavigation
   alias MingaEditor.PickerUI
   alias MingaEditor.RenderModel.UI.EmptyStateBuilder
   alias MingaEditor.State, as: EditorState
@@ -72,7 +73,7 @@ defmodule MingaEditor.LspActions do
         NoticeWorkflow.publish(state, "No language server")
 
       client ->
-        send_lsp_request(state, client, buf, "textDocument/definition", :definition)
+        send_navigation_request(state, client, buf, "textDocument/definition", :definition)
     end
   end
 
@@ -146,18 +147,35 @@ defmodule MingaEditor.LspActions do
         NoticeWorkflow.publish(state, "No language server")
 
       client ->
-        send_lsp_request(state, client, buf, "textDocument/definition", :peek_definition)
+        send_navigation_request(state, client, buf, "textDocument/definition", :peek_definition)
     end
   end
 
-  @doc "Jumps to an already-resolved LSP location."
+  @doc "Jumps to an already-resolved location with a byte column."
   @spec open_location(state(), String.t(), non_neg_integer(), non_neg_integer()) :: state()
-  def open_location(%{workspace: %{buffers: %{active: nil}}} = state, _uri, _line, _col) do
+  def open_location(state, uri, line, byte_col),
+    do: open_location(state, uri, line, byte_col, nil)
+
+  @doc "Jumps to a location, decoding an LSP column against the destination buffer when encoded."
+  @spec open_location(
+          state(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          PositionEncoding.encoding() | nil
+        ) :: state()
+  def open_location(
+        %{workspace: %{buffers: %{active: nil}}} = state,
+        _uri,
+        _line,
+        _col,
+        _encoding
+      ) do
     NoticeWorkflow.publish(state, "No active buffer")
   end
 
-  def open_location(state, uri, line, col) do
-    jump_to_location(state, uri, line, col)
+  def open_location(state, uri, line, col, encoding) do
+    LspLocationNavigation.open(state, SyncServer.uri_to_path(uri), {line, col}, encoding)
   end
 
   # ── Find references ─────────────────────────────────────────────────────────
@@ -481,7 +499,13 @@ defmodule MingaEditor.LspActions do
         NoticeWorkflow.publish(state, "No language server")
 
       client ->
-        send_lsp_request(state, client, buf, "textDocument/typeDefinition", :type_definition)
+        send_navigation_request(
+          state,
+          client,
+          buf,
+          "textDocument/typeDefinition",
+          :type_definition
+        )
     end
   end
 
@@ -497,7 +521,13 @@ defmodule MingaEditor.LspActions do
         NoticeWorkflow.publish(state, "No language server")
 
       client ->
-        send_lsp_request(state, client, buf, "textDocument/implementation", :implementation)
+        send_navigation_request(
+          state,
+          client,
+          buf,
+          "textDocument/implementation",
+          :implementation
+        )
     end
   end
 
@@ -919,19 +949,24 @@ defmodule MingaEditor.LspActions do
   Parses Location or LocationLink results and navigates to the target.
   Sets the `'` mark before jumping so `''` returns to the previous position.
   """
-  @spec handle_definition_response(state(), {:ok, term()} | {:error, term()}) :: state()
-  def handle_definition_response(state, {:error, error}) do
+  @spec handle_definition_response(
+          state(),
+          {:ok, term()} | {:error, term()},
+          PositionEncoding.encoding()
+        ) ::
+          state()
+  def handle_definition_response(state, {:error, error}, _encoding) do
     Log.debug(:lsp, "Definition request failed: #{inspect(error)}")
     NoticeWorkflow.publish(state, "Definition request failed")
   end
 
-  def handle_definition_response(state, {:ok, result}) do
-    case Location.first(result) do
+  def handle_definition_response(state, {:ok, result}, encoding) do
+    case Location.navigation_target(result) do
       nil ->
         NoticeWorkflow.publish(state, "No definition found")
 
       {uri, line, col} ->
-        jump_to_location(state, uri, line, col)
+        open_location(state, uri, line, col, encoding)
     end
   end
 
@@ -941,19 +976,24 @@ defmodule MingaEditor.LspActions do
   Parses the target location and shows a focused popup with nearby source lines.
   The popup exposes an Open action that jumps to the resolved target location.
   """
-  @spec handle_peek_definition_response(state(), {:ok, term()} | {:error, term()}) :: state()
-  def handle_peek_definition_response(state, {:error, error}) do
+  @spec handle_peek_definition_response(
+          state(),
+          {:ok, term()} | {:error, term()},
+          PositionEncoding.encoding()
+        ) ::
+          state()
+  def handle_peek_definition_response(state, {:error, error}, _encoding) do
     Log.debug(:lsp, "Peek definition request failed: #{inspect(error)}")
     NoticeWorkflow.publish(state, "Peek definition request failed")
   end
 
-  def handle_peek_definition_response(state, {:ok, result}) do
-    case Location.first(result) do
+  def handle_peek_definition_response(state, {:ok, result}, encoding) do
+    case Location.navigation_target(result) do
       nil ->
         NoticeWorkflow.publish(state, "No definition found")
 
       {uri, line, col} ->
-        show_peek_definition_popup(state, uri, line, col)
+        show_peek_definition_popup(state, uri, line, col, encoding)
     end
   end
 
@@ -1042,20 +1082,21 @@ defmodule MingaEditor.LspActions do
         no_references(state, operation_id)
 
       {uri, line, col} ->
-        {state, move_result} =
-          jump_to_location_result(
-            state,
-            uri,
-            line,
-            col,
-            encoding
-          )
+        {state, status, message} =
+          case LspLocationNavigation.jump(
+                 state,
+                 SyncServer.uri_to_path(uri),
+                 {line, col},
+                 encoding
+               ) do
+            {:ok, state} ->
+              {state, :success, "Reference found"}
 
-        {status, message} =
-          case move_result do
-            :ok -> {:success, "Reference found"}
-            {:ok, _position} -> {:success, "Reference found"}
-            {:error, _reason} -> {:error, "Reference target changed"}
+            {:error, :target_changed, state} ->
+              {state, :error, "Reference target changed"}
+
+            {:error, reason, state} ->
+              {state, :error, LspLocationNavigation.failure_message(reason)}
           end
 
         feedback =
@@ -1075,7 +1116,7 @@ defmodule MingaEditor.LspActions do
 
   defp do_handle_references_response(state, {:ok, locations}, operation_id, encoding)
        when is_list(locations) do
-    items = locations_to_picker_items(locations, encoding)
+    items = locations_to_picker_items(locations, encoding, &Location.decode/1)
     finish_references_picker(state, operation_id, items)
   end
 
@@ -1403,61 +1444,51 @@ defmodule MingaEditor.LspActions do
   # ── Type definition / Implementation responses ────────────────────────────
 
   @doc "Handles a textDocument/typeDefinition response (same format as definition)."
-  @spec handle_type_definition_response(state(), {:ok, term()} | {:error, term()}) :: state()
-  def handle_type_definition_response(state, {:error, error}) do
+  @spec handle_type_definition_response(
+          state(),
+          {:ok, term()} | {:error, term()},
+          PositionEncoding.encoding()
+        ) ::
+          state()
+  def handle_type_definition_response(state, {:error, error}, _encoding) do
     Log.debug(:lsp, "Type definition request failed: #{inspect(error)}")
     NoticeWorkflow.publish(state, "Type definition request failed")
   end
 
-  def handle_type_definition_response(state, {:ok, result}) do
-    case Location.first(result) do
+  def handle_type_definition_response(state, {:ok, result}, encoding) do
+    case Location.navigation_target(result) do
       nil ->
         NoticeWorkflow.publish(state, "No type definition found")
 
       {uri, line, col} ->
-        jump_to_location(state, uri, line, col)
+        open_location(state, uri, line, col, encoding)
     end
   end
 
   @doc "Handles a textDocument/implementation response (same format as definition)."
-  @spec handle_implementation_response(state(), {:ok, term()} | {:error, term()}) :: state()
-  def handle_implementation_response(state, {:error, error}) do
+  @spec handle_implementation_response(
+          state(),
+          {:ok, term()} | {:error, term()},
+          PositionEncoding.encoding()
+        ) ::
+          state()
+  def handle_implementation_response(state, {:error, error}, _encoding) do
     Log.debug(:lsp, "Implementation request failed: #{inspect(error)}")
     NoticeWorkflow.publish(state, "Implementation request failed")
   end
 
-  def handle_implementation_response(state, {:ok, nil}) do
-    NoticeWorkflow.publish(state, "No implementation found")
+  def handle_implementation_response(state, {:ok, [_, _ | _] = locations}, encoding) do
+    items = locations_to_picker_items(locations, encoding, &Location.navigation_target/1)
+    PickerUI.open(state, LocationSource, %{locations: items, title: "Implementations"})
   end
 
-  def handle_implementation_response(state, {:ok, []}) do
-    NoticeWorkflow.publish(state, "No implementation found")
-  end
+  def handle_implementation_response(state, {:ok, result}, encoding) do
+    case Location.navigation_target(result) do
+      nil ->
+        NoticeWorkflow.publish(state, "No implementation found")
 
-  def handle_implementation_response(state, {:ok, result}) do
-    # Implementation can return multiple results
-    case result do
-      [single] ->
-        case Location.decode(single) do
-          nil ->
-            NoticeWorkflow.publish(state, "No implementation found")
-
-          {uri, line, col} ->
-            jump_to_location(state, uri, line, col)
-        end
-
-      locations when is_list(locations) ->
-        items = locations_to_picker_items(locations)
-        PickerUI.open(state, LocationSource, %{locations: items, title: "Implementations"})
-
-      single when is_map(single) ->
-        case Location.decode(single) do
-          nil ->
-            NoticeWorkflow.publish(state, "No implementation found")
-
-          {uri, line, col} ->
-            jump_to_location(state, uri, line, col)
-        end
+      {uri, line, col} ->
+        open_location(state, uri, line, col, encoding)
     end
   end
 
@@ -2110,6 +2141,44 @@ defmodule MingaEditor.LspActions do
 
   defp reference_encoding(_state), do: :utf16
 
+  @spec send_navigation_request(state(), pid(), pid(), String.t(), LSPState.navigation_kind()) ::
+          state()
+  defp send_navigation_request(state, client, buffer, method, kind) do
+    with %CursorContext{file_path: path} = context when is_binary(path) <-
+           Buffer.cursor_context(buffer),
+         {:ok, encoding} <- Client.ready_encoding(client) do
+      cursor = CursorContext.position(context)
+
+      params = %{
+        "textDocument" => %{"uri" => SyncServer.path_to_uri(path)},
+        "position" => PositionEncoding.to_lsp(cursor, context.line_text, encoding)
+      }
+
+      ref = Client.request(client, method, params)
+      tab_id = active_tab_id(state)
+
+      track_response_request(
+        state,
+        ref,
+        {kind, encoding},
+        client,
+        buffer,
+        context.version,
+        tab_id,
+        cursor
+      )
+    else
+      %CursorContext{file_path: nil} ->
+        NoticeWorkflow.publish(state, "Buffer has no file path")
+
+      {:error, :client_not_ready} ->
+        NoticeWorkflow.publish(state, "Language server is not ready")
+
+      {:error, :client_unavailable} ->
+        NoticeWorkflow.publish(state, "Language server is unavailable")
+    end
+  end
+
   @spec send_lsp_request(
           state(),
           pid(),
@@ -2126,7 +2195,7 @@ defmodule MingaEditor.LspActions do
 
       path ->
         uri = SyncServer.path_to_uri(path)
-        {line, col} = Buffer.cursor(buffer_pid)
+        {line, col} = cursor = Buffer.cursor(buffer_pid)
 
         params = %{
           "textDocument" => %{"uri" => uri},
@@ -2135,7 +2204,7 @@ defmodule MingaEditor.LspActions do
 
         ref = Client.request(client, method, params)
 
-        track_response_request(state, ref, kind, client, buffer_pid, {line, col})
+        track_response_request(state, ref, kind, client, buffer_pid, cursor)
     end
   end
 
@@ -2297,79 +2366,14 @@ defmodule MingaEditor.LspActions do
     }
   end
 
-  @spec jump_to_location(state(), String.t(), non_neg_integer(), non_neg_integer()) :: state()
-  defp jump_to_location(state, uri, line, col),
-    do: elem(jump_to_location_result(state, uri, line, col, nil), 0)
-
-  @spec jump_to_location_result(
+  @spec show_peek_definition_popup(
           state(),
           String.t(),
           non_neg_integer(),
           non_neg_integer(),
-          PositionEncoding.encoding() | nil
-        ) :: {state(), :ok | {:ok, tuple()} | {:error, atom()}}
-  defp jump_to_location_result(state, uri, line, col, encoding) do
-    target_path = SyncServer.uri_to_path(uri)
-
-    current_path =
-      case state.workspace.buffers.active do
-        nil -> nil
-        buffer -> Buffer.file_path(buffer)
-      end
-
-    # Set jump mark before navigating
-    state = MingaEditor.Editing.record_jump_here(state)
-
-    # This is the seam where an async LSP goto actually lands (#2652): marking
-    # here (not at command dispatch) means a request that errors or returns no
-    # result never discards a frontend-held local scroll offset, while a jump
-    # landing on the same committed top still does.
-    state =
-      if target_path == current_path do
-        state
-      else
-        open_or_switch_to_file(state, target_path)
-      end
-
-    move_result =
-      case state.workspace.buffers.active do
-        nil -> {:error, :target_unavailable}
-        buffer -> move_to_location(buffer, target_path, line, col, encoding)
-      end
-
-    state = %{
-      state
-      | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)
-    }
-
-    {state, move_result}
-  end
-
-  @spec move_to_location(
-          pid(),
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer(),
-          PositionEncoding.encoding() | nil
-        ) :: :ok | {:ok, tuple()} | {:error, atom()}
-  defp move_to_location(buffer, _path, line, col, nil) do
-    Buffer.move_to(buffer, {line, col})
-    :ok
-  end
-
-  defp move_to_location(buffer, path, line, col, encoding) do
-    with %{file_path: ^path, lines: [text], version: version} <-
-           Buffer.render_snapshot(buffer, line, 1),
-         {:ok, byte_col} <- CorePositionEncoding.exact_byte_column(text, col, encoding) do
-      Buffer.move_to_if_version(buffer, version, {line, byte_col})
-    else
-      _ -> {:error, :invalid_location}
-    end
-  end
-
-  @spec show_peek_definition_popup(state(), String.t(), non_neg_integer(), non_neg_integer()) ::
-          state()
-  defp show_peek_definition_popup(state, uri, line, col) do
+          PositionEncoding.encoding()
+        ) :: state()
+  defp show_peek_definition_popup(state, uri, line, col, encoding) do
     path = SyncServer.uri_to_path(uri)
 
     case File.read(path) do
@@ -2381,7 +2385,7 @@ defmodule MingaEditor.LspActions do
           markdown
           |> MingaEditor.HoverPopup.Builder.new(cursor_row, cursor_col)
           |> HoverPopup.focus()
-          |> HoverPopup.with_open_action({:goto_location, uri, line, col})
+          |> HoverPopup.with_open_action({:goto_location, uri, line, col, encoding})
 
         MingaEditor.Shell.Traditional.HoverPopupWorkflow.show(state, popup)
 
@@ -2416,36 +2420,6 @@ defmodule MingaEditor.LspActions do
 
   defp format_peek_line(text, number, _target_line) do
     "  #{String.pad_leading(Integer.to_string(number), 4)} │ #{text}"
-  end
-
-  @spec open_or_switch_to_file(state(), String.t()) :: state()
-  defp open_or_switch_to_file(state, file_path) do
-    # Check if already open
-    idx =
-      Enum.find_index(state.workspace.buffers.list, fn buf ->
-        try do
-          Buffer.file_path(buf) == file_path
-        catch
-          :exit, _ -> false
-        end
-      end)
-
-    case idx do
-      nil ->
-        case Commands.start_buffer(file_path, state.interaction.options_server) do
-          {:ok, pid} ->
-            Commands.add_buffer(state, pid)
-
-          {:error, _reason} ->
-            NoticeWorkflow.publish(
-              state,
-              "Could not open #{file_path}"
-            )
-        end
-
-      i ->
-        MingaEditor.BufferActivation.activate(state, i)
-    end
   end
 
   # Computes the cursor's screen position for anchoring the hover popup.
@@ -2483,25 +2457,17 @@ defmodule MingaEditor.LspActions do
 
   # ── Helpers for new LSP features ──────────────────────────────────────────
 
-  @spec locations_to_picker_items([term()]) :: [
-          {String.t(), non_neg_integer(), non_neg_integer(), String.t()}
-        ]
-  defp locations_to_picker_items(locations), do: locations_to_picker_items(locations, nil)
-
-  @spec locations_to_picker_items([term()], PositionEncoding.encoding() | nil) :: [
-          {String.t(), non_neg_integer(), non_neg_integer(), String.t()}
-          | {String.t(), non_neg_integer(), non_neg_integer(), String.t(), map()}
-        ]
-  defp locations_to_picker_items(locations, encoding) do
-    for location <- locations, decoded = Location.decode(location) do
+  @spec locations_to_picker_items([term()], PositionEncoding.encoding(), (term() ->
+                                                                            Location.t() | nil)) ::
+          [
+            {String.t(), non_neg_integer(), non_neg_integer(), String.t(), map()}
+          ]
+  defp locations_to_picker_items(locations, encoding, decode) do
+    for location <- locations, decoded = decode.(location) do
       {uri, line, col} = decoded
       path = SyncServer.uri_to_path(uri)
       label = read_line_content(path, line)
-      location = {path, line, col, label}
-
-      if encoding,
-        do: Tuple.insert_at(location, tuple_size(location), %{lsp_encoding: encoding}),
-        else: location
+      {path, line, col, label, %{lsp_encoding: encoding}}
     end
   end
 

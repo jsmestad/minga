@@ -58,6 +58,16 @@ defmodule MingaEditor.State.LSP.PendingRequests do
             when is_tuple(cursor) and tuple_size(cursor) == 2 and is_integer(elem(cursor, 0)) and
                    elem(cursor, 0) >= 0 and is_integer(elem(cursor, 1)) and elem(cursor, 1) >= 0
 
+  defguardp navigation_response_guard(kind)
+            when is_tuple(kind) and tuple_size(kind) == 2 and
+                   elem(kind, 0) in [
+                     :definition,
+                     :peek_definition,
+                     :type_definition,
+                     :implementation
+                   ] and
+                   elem(kind, 1) in [:utf8, :utf16, :utf32]
+
   @doc "Tracks one provider-owned completion result request by its full session identity."
   @spec track_completion_result(t(), MingaEditor.CompletionTrigger.tracking_fact()) ::
           {:ok, t()} | {:error, :duplicate_ref}
@@ -151,19 +161,16 @@ defmodule MingaEditor.State.LSP.PendingRequests do
 
   def track_response(%__MODULE__{} = pending, ref, kind, client, buffer, version, tab_id, cursor)
       when is_reference(ref) and is_pid(client) and is_pid(buffer) and is_integer(version) and
-             kind in [
-               :definition,
-               :peek_definition,
-               :hover,
-               :document_highlight,
-               :code_action,
-               :prepare_rename,
-               :type_definition,
-               :implementation,
-               :selection_range,
-               :prepare_call_hierarchy,
-               :prepare_outgoing_hierarchy
-             ] and
+             (navigation_response_guard(kind) or
+                kind in [
+                  :hover,
+                  :document_highlight,
+                  :code_action,
+                  :prepare_rename,
+                  :selection_range,
+                  :prepare_call_hierarchy,
+                  :prepare_outgoing_hierarchy
+                ]) and
              version >= 0 and (is_nil(tab_id) or (is_integer(tab_id) and tab_id > 0)) and
              valid_cursor_guard(cursor) do
     track_request(pending, ref, {:response, kind, client, buffer, version, tab_id, cursor})

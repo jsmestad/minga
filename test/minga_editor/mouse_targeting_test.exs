@@ -271,6 +271,10 @@ defmodule MingaEditor.MouseTargetingTest do
 
   defp fake_lsp_client_loop(parent) do
     receive do
+      {:"$gen_call", from, :ready_encoding} ->
+        GenServer.reply(from, {:ok, :utf16})
+        fake_lsp_client_loop(parent)
+
       {:"$gen_cast", {:async_request, method, params, _caller, _ref}} ->
         send(parent, {:lsp_request, method, params})
         fake_lsp_client_loop(parent)

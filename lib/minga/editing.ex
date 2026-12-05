@@ -31,6 +31,16 @@ defmodule Minga.Editing do
   defdelegate match_bracket(readable, pos), to: Minga.Editing.Motion
   defdelegate paragraph_forward(readable, pos), to: Minga.Editing.Motion
   defdelegate paragraph_backward(readable, pos), to: Minga.Editing.Motion
+
+  @spec find_char(
+          Minga.Editing.Text.Readable.t(),
+          Minga.Editing.Motion.position(),
+          Minga.Editing.Motion.Char.direction(),
+          String.t(),
+          pos_integer(),
+          Minga.Editing.Motion.Char.search_kind()
+        ) :: Minga.Editing.Motion.position()
+  defdelegate find_char(readable, pos, direction, char, count, kind), to: Minga.Editing.Motion
   defdelegate find_char_forward(readable, pos, char), to: Minga.Editing.Motion
   defdelegate find_char_backward(readable, pos, char), to: Minga.Editing.Motion
   defdelegate till_char_forward(readable, pos, char), to: Minga.Editing.Motion

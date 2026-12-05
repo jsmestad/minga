@@ -53,6 +53,138 @@ defmodule Minga.Conformance.RegistersTest do
       compare: @compare
     },
     %{
+      name: "xp puts the deleted multibyte character after the cursor",
+      type: :register,
+      content: "界ab",
+      cursor: %{line: 0, col: 0},
+      keys: "xp",
+      compare: @compare
+    },
+    %{
+      name: "xP puts the deleted multibyte character before the cursor",
+      type: :register,
+      content: "界ab",
+      cursor: %{line: 0, col: 0},
+      keys: "xP",
+      compare: @compare
+    },
+    %{
+      name: "x$p leaves the cursor on the pasted character at end of line",
+      type: :register,
+      content: "界ab",
+      cursor: %{line: 0, col: 0},
+      keys: "x$p",
+      compare: @compare
+    },
+    %{
+      name: "x2p places the cursor on the last copy",
+      type: :register,
+      content: "界ab",
+      cursor: %{line: 0, col: 0},
+      keys: "x2p",
+      compare: @compare
+    },
+    %{
+      name: "p on an empty middle line inserts on that line",
+      type: :register,
+      content: "X\n\nabc",
+      cursor: %{line: 0, col: 0},
+      keys: "xjp",
+      compare: @compare
+    },
+    %{
+      name: "P on an empty middle line inserts on that line",
+      type: :register,
+      content: "X\n\nabc",
+      cursor: %{line: 0, col: 0},
+      keys: "xjP",
+      compare: @compare
+    },
+    %{
+      name: "p on an empty final line inserts on that line",
+      type: :register,
+      content: "X\n",
+      cursor: %{line: 0, col: 0},
+      keys: "xjp",
+      compare: @compare
+    },
+    %{
+      name: "P on an empty final line inserts on that line",
+      type: :register,
+      content: "X\n",
+      cursor: %{line: 0, col: 0},
+      keys: "xjP",
+      compare: @compare
+    },
+    %{
+      name: "p after the last grapheme of a nonempty line inserts before its newline",
+      type: :register,
+      content: "X\nab界\nnext",
+      cursor: %{line: 0, col: 0},
+      keys: "xj$p",
+      compare: @compare
+    },
+    %{
+      name: "counted multiline charwise p starts on an empty middle line",
+      type: :register,
+      content: "top\n\nbottom",
+      cursor: %{line: 1, col: 0},
+      register_setup: %{"a" => "界\nβ"},
+      keys: "\"a2p",
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "counted P repeats the entire charwise register in order",
+      type: :register,
+      content: "abcd",
+      cursor: %{line: 0, col: 1},
+      register_setup: %{"a" => "界β"},
+      keys: "\"a2P",
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "multiline charwise p leaves the cursor on the first inserted character",
+      type: :register,
+      content: "abcd",
+      cursor: %{line: 0, col: 1},
+      register_setup: %{"a" => "界\nβ"},
+      keys: "\"ap",
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "multiline charwise P leaves the cursor on the first inserted character",
+      type: :register,
+      content: "abcd",
+      cursor: %{line: 0, col: 1},
+      register_setup: %{"a" => "界\nβ"},
+      keys: "\"aP",
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "counted multiline charwise p leaves the cursor at the insertion start",
+      type: :register,
+      content: "abcd",
+      cursor: %{line: 0, col: 1},
+      register_setup: %{"a" => "界\nβ"},
+      keys: "\"a2p",
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "multiline charwise P starting with newline clamps the first-line endpoint",
+      type: :register,
+      content: "界bcd",
+      cursor: %{line: 0, col: 3},
+      register_setup: %{"a" => "\nβ"},
+      keys: "\"aP",
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
       name: "dw then p pastes deleted word after cursor",
       type: :register,
       content: "one two three",
@@ -61,9 +193,9 @@ defmodule Minga.Conformance.RegistersTest do
       compare: @compare,
       tags: [:known_divergence],
       known_divergence: %{
-        reason: "Minga still deletes and pastes the wrong span for `dw` + `p`.",
+        reason: "The incorrect `dw` register span changes the paste position and text.",
         failures: [:content, :cursor, :register],
-        actual: %{content: "wone to three", line: 0, col: 6, register: "one t"}
+        actual: %{content: "wone to three", line: 0, col: 5, register: "one t"}
       }
     },
     %{

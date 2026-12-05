@@ -634,6 +634,28 @@ defmodule Minga.Buffer.BufferChangedEventTest do
 
       assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
     end
+
+    test "an oversized whole-line undo preserves a cursor without publishing the restored text" do
+      earlier = String.duplicate("x", 262_144) <> "\n"
+      buf = start_supervised!({BufferProcess, content: earlier <> "anchor distinct"})
+      :ok = BufferProcess.delete_lines(buf, 0, 0)
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, delta: %EditDelta{}}}
+
+      :ok = BufferProcess.move_to(buf, {0, 7})
+      checkpoint = BufferProcess.cursor_checkpoint(buf)
+      :ok = BufferProcess.undo(buf)
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, delta: nil}}
+
+      assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
+
+      :ok = BufferProcess.restore_cursor(buf, checkpoint)
+      assert {line, 7} = BufferProcess.cursor(buf)
+      assert BufferProcess.lines(buf, line, 1) == ["anchor distinct"]
+    end
   end
 
   describe "replace_content broadcasts the edits it makes, with its source" do

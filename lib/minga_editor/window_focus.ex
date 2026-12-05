@@ -2,6 +2,7 @@ defmodule MingaEditor.WindowFocus do
   @moduledoc "Focused workflow for window focus, buffer cursor calls, and shell focus presentation."
 
   alias Minga.Buffer
+  alias Minga.Buffer.Cursor
   alias MingaEditor.HighlightSync
   alias MingaEditor.NativeIPC.NavigationFinalizer
   alias MingaEditor.Session.State, as: SessionState
@@ -152,7 +153,7 @@ defmodule MingaEditor.WindowFocus do
           state(),
           Window.id(),
           Window.Content.t(),
-          SessionState.position() | nil
+          Cursor.checkpoint() | nil
         ) ::
           state()
   defp apply_workspace_focus(state, target_id, content, outgoing_cursor) do
@@ -285,8 +286,8 @@ defmodule MingaEditor.WindowFocus do
     end
   end
 
-  @spec remember_cursor_result(state(), SessionState.position() | nil) :: {:ok, state()}
-  defp remember_cursor_result(state, {_, _} = cursor) do
+  @spec remember_cursor_result(state(), Cursor.checkpoint() | nil) :: {:ok, state()}
+  defp remember_cursor_result(state, {{_, _}, _} = cursor) do
     {:ok,
      %{
        state
@@ -305,9 +306,9 @@ defmodule MingaEditor.WindowFocus do
   end
 
   @spec outgoing_cursor(Window.t(), pid() | nil) ::
-          {:ok, SessionState.position() | nil} | {:error, focus_failure()}
+          {:ok, Cursor.checkpoint() | nil} | {:error, focus_failure()}
   defp outgoing_cursor(%Window{content: {:buffer, buffer}}, buffer) when is_pid(buffer) do
-    {:ok, Buffer.cursor(buffer)}
+    {:ok, Buffer.cursor_checkpoint(buffer)}
   catch
     :exit, _reason -> {:error, :buffer_unavailable}
   end
@@ -319,6 +320,17 @@ defmodule MingaEditor.WindowFocus do
   defp outgoing_cursor(%Window{}, _active_buffer), do: {:error, :cursor_source_mismatch}
 
   @spec restore_target_cursor(Window.t()) :: :ok | {:error, :buffer_unavailable}
+  defp restore_target_cursor(%Window{
+         content: {:buffer, buffer},
+         cursor: cursor,
+         cursor_sequence: sequence
+       })
+       when is_integer(sequence) do
+    Buffer.restore_cursor(buffer, {cursor, sequence})
+  catch
+    :exit, _reason -> {:error, :buffer_unavailable}
+  end
+
   defp restore_target_cursor(%Window{content: {:buffer, buffer}, cursor: cursor})
        when is_pid(buffer) do
     Buffer.move_to(buffer, cursor)

@@ -121,7 +121,8 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       register_lsp_client(buffer, client)
 
       cursor_kinds = [
-        {&MingaEditor.LspActions.goto_definition/1, "textDocument/definition", :definition},
+        {&MingaEditor.LspActions.goto_definition/1, "textDocument/definition",
+         {:definition, :utf16}},
         {&MingaEditor.LspActions.prepare_rename/1, "textDocument/prepareRename", :prepare_rename},
         {&MingaEditor.LspActions.selection_range/1, "textDocument/selectionRange",
          :selection_range},
@@ -685,7 +686,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         track_pending_request(
           state,
           ref,
-          {:response, :definition, client, buffer, Minga.Buffer.version(buffer), nil,
+          {:response, {:definition, :utf16}, client, buffer, Minga.Buffer.version(buffer), nil,
            Minga.Buffer.cursor(buffer)}
         )
 
@@ -706,7 +707,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         track_pending_request(
           state,
           ref,
-          {:response, :definition, client, buffer, Minga.Buffer.version(buffer), nil,
+          {:response, {:definition, :utf16}, client, buffer, Minga.Buffer.version(buffer), nil,
            Minga.Buffer.cursor(buffer)}
         )
 
@@ -756,7 +757,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
           track_pending_request(
             stale_state,
             ref,
-            {:response, :definition, tracked_client, origin, version, tab_id, cursor}
+            {:response, {:definition, :utf16}, tracked_client, origin, version, tab_id, cursor}
           )
 
         {result, effects} =
@@ -781,7 +782,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         track_pending_request(
           state,
           ref,
-          {:response, :definition, client, buffer, Minga.Buffer.version(buffer), nil,
+          {:response, {:definition, :utf16}, client, buffer, Minga.Buffer.version(buffer), nil,
            Minga.Buffer.cursor(buffer)}
         )
 
@@ -807,7 +808,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         track_pending_request(
           state,
           ref,
-          {:response, :definition, client, buffer, Minga.Buffer.version(buffer), nil,
+          {:response, {:definition, :utf16}, client, buffer, Minga.Buffer.version(buffer), nil,
            Minga.Buffer.cursor(buffer)}
         )
 
@@ -2583,6 +2584,10 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       {:"$gen_call", from, :encoding} ->
         GenServer.reply(from, :utf16)
+        fake_lsp_client_loop(parent, valid_wire_version)
+
+      {:"$gen_call", from, :ready_encoding} ->
+        GenServer.reply(from, {:ok, :utf16})
         fake_lsp_client_loop(parent, valid_wire_version)
 
       {:"$gen_call", from,

@@ -22,7 +22,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   alias Minga.LSP.SyncServer
   alias MingaEditor.DisplayMap
   alias MingaEditor.FoldMap
-  alias MingaEditor.FoldMap.VisibleLines
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Layout
   alias MingaEditor.BufferDecorations
@@ -586,7 +585,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       viewport: viewport,
       cursor_line: cursor_line,
       cursor_byte_col: cursor_byte_col,
-      first_line: first_line,
       snapshot: base_snapshot,
       content_w: content_w,
       wrap_on: wrap_on,
@@ -614,22 +612,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         is_active
       )
 
-    # Mixed wrapped panes took the separate, windowed path above.
     {viewport, first_line, visible_line_map, visible_start} =
-      if full_residence? and not wrap_on do
-        resident_row_anchor(
-          fitted_viewport,
-          {layout, fold_map},
-          {cursor_line, is_active and follow_cursor},
-          scroll_margin
-        )
-      else
-        windowed_layout(
-          {viewport, first_line, visible_rows, line_count},
-          {fold_map, decorations, content_w, cursor_line},
-          wrap_on
-        )
-      end
+      direct_vertical_layout(
+        scroll,
+        decorations,
+        {layout, full_residence?},
+        {fitted_viewport, follow_cursor, scroll_margin}
+      )
 
     {fetch_first, fetch_count, visible_row_start_index} =
       resolve_fetch_range(%{
@@ -732,6 +721,43 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
        do: {Viewport.follow_column(viewport, col, width), false}
 
   defp horizontal_follow(_scroll, viewport, _col, _follow, _resident), do: {viewport, false}
+
+  @spec direct_vertical_layout(
+          WindowScroll.t(),
+          Decorations.t(),
+          {RowLayout.t() | nil, boolean()},
+          {Viewport.t(), boolean(), non_neg_integer()}
+        ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil, non_neg_integer()}
+  defp direct_vertical_layout(scroll, decorations, {layout, resident?}, {fitted, follow?, margin}) do
+    line_count = scroll.snapshot.line_count
+    fold_map = scroll.window.fold_map
+    follow? = scroll.is_active and follow?
+
+    cond do
+      resident? and not scroll.wrap_on ->
+        resident_row_anchor(fitted, {layout, fold_map}, {scroll.cursor_line, follow?}, margin)
+
+      not scroll.wrap_on and DisplayMap.required?(fold_map, decorations) ->
+        follow = if follow?, do: {scroll.cursor_line, margin}
+
+        {entries, viewport} =
+          DisplayMap.unwrapped_page(
+            {fold_map, decorations},
+            fitted,
+            {line_count, scroll.content_w},
+            follow
+          )
+
+        [{first, _kind} | _] = entries
+        {viewport, first, entries, 0}
+
+      true ->
+        {viewport, first} =
+          layout_anchor(scroll.viewport, scroll.first_line, scroll.wrap_on, line_count)
+
+        {viewport, first, nil, viewport.top}
+    end
+  end
 
   # The changed ranges after the first one, for a resident window that reads its edits from the frame's own
   # fetch. A wrapped window fetches from its build plan instead (`ensure_resident_source/3`).
@@ -1232,28 +1258,20 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   defp detached_wrapped_viewport(params), do: present_free_scroll_wrapped_viewport(params)
 
-  @spec layout_anchor(
-          Viewport.t(),
-          non_neg_integer(),
-          [DisplayMap.entry()] | nil,
-          boolean(),
-          pos_integer()
-        ) :: {Viewport.t(), non_neg_integer()}
-  defp layout_anchor(viewport, first, nil, true, line_count) when first >= line_count do
+  @spec layout_anchor(Viewport.t(), non_neg_integer(), boolean(), pos_integer()) ::
+          {Viewport.t(), non_neg_integer()}
+  defp layout_anchor(viewport, first, true, line_count) when first >= line_count do
     top = line_count - 1
     {Viewport.put_top(viewport, top), top}
   end
 
-  defp layout_anchor(viewport, first, _display_map, true, _line_count),
+  defp layout_anchor(viewport, first, true, _line_count),
     do: {Viewport.source_rows(viewport), first}
 
-  defp layout_anchor(viewport, _first, nil, false, line_count) do
+  defp layout_anchor(viewport, _first, false, line_count) do
     viewport = Viewport.put_top(viewport, min(viewport.top, max(line_count - 1, 0)))
     {viewport, viewport.top}
   end
-
-  defp layout_anchor(viewport, first, _display_map, false, _line_count),
-    do: {Viewport.put_top(viewport, viewport.top), first}
 
   # The frame's row layout of an unwrapped window. A block decoration has no rows in it, and a wrapped window lays
   # its rows out by measuring them, so neither has one.
@@ -1265,76 +1283,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     if Decorations.has_block_decorations?(decorations),
       do: nil,
       else: RowLayout.new(fold_map, decorations, line_count)
-  end
-
-  # A windowed frame: its rows, its top, and the top's index in the rows it fetches.
-  @spec windowed_layout(
-          {Viewport.t(), non_neg_integer(), pos_integer(), pos_integer()},
-          {FoldMap.t(), Decorations.t(), pos_integer(), non_neg_integer()},
-          boolean()
-        ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil, non_neg_integer()}
-  defp windowed_layout(page, {fold_map, decorations, content_w, cursor_line}, wrap_on) do
-    decorated? = not wrap_on and DisplayMap.required?(FoldMap.new(), decorations)
-    folded? = not wrap_on and not FoldMap.empty?(fold_map)
-
-    # The display map reads each shown line's virtual lines; group them by line once, and only when there are some.
-    # A window that is not `decorated?` has none, so only a decorated one pays the check.
-    decorations =
-      if decorated? and virtual_lines?(decorations),
-        do: Decorations.build_vt_line_cache(decorations),
-        else: decorations
-
-    {viewport, first_line, visible_line_map} =
-      unwrapped_layout(
-        {decorated?, folded?},
-        page,
-        {fold_map, decorations, content_w, cursor_line},
-        wrap_on
-      )
-
-    {viewport, first_line, visible_line_map, viewport.top}
-  end
-
-  @spec virtual_lines?(Decorations.t()) :: boolean()
-  defp virtual_lines?(%Decorations{virtual_texts: virtual_texts}),
-    do: Enum.any?(virtual_texts, &(&1.placement in [:above, :below]))
-
-  # Chooses how a windowed frame lays out its rows and where its top is.
-  #
-  # A window with decorations or closed folds reads a display map; that takes two passes, because a decoration can
-  # push the cursor off screen and move the first line. A resident unwrapped window reads its row layout instead
-  # (`resident_row_anchor/4`).
-  @spec unwrapped_layout(
-          {boolean(), boolean()},
-          {Viewport.t(), non_neg_integer(), pos_integer(), pos_integer()},
-          {FoldMap.t(), Decorations.t(), pos_integer(), non_neg_integer()},
-          boolean()
-        ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil}
-  defp unwrapped_layout(
-         {decorated?, folded?},
-         {viewport, first_line, visible_rows, line_count},
-         {fold_map, decorations, content_w, cursor_line},
-         wrap_on
-       ) do
-    {first_line, visible_line_map} =
-      if decorated? or folded? do
-        compute_display_map_with_cursor_check(
-          fold_map,
-          decorations,
-          first_line,
-          visible_rows,
-          line_count,
-          content_w,
-          cursor_line
-        )
-      else
-        {first_line, nil}
-      end
-
-    {viewport, first_line} =
-      layout_anchor(viewport, first_line, visible_line_map, wrap_on, line_count)
-
-    {viewport, first_line, visible_line_map}
   end
 
   # A resident unwrapped window. Its stored top names a visible line and a row of that line's display group; the
@@ -1754,15 +1702,11 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       length(decorations.block_decorations) + length(decorations.conceal_ranges)
   end
 
-  # Compute buffer range from a visible_line_map (works for both
-  # VisibleLines entries and DisplayMap entries).
-  @spec buffer_range_from_entries([{non_neg_integer(), term()}]) ::
+  @spec buffer_range_from_entries(nonempty_list(DisplayMap.entry())) ::
           {non_neg_integer(), non_neg_integer()}
-  defp buffer_range_from_entries([]), do: {0, 0}
-
-  defp buffer_range_from_entries(entries) do
-    lines = Enum.map(entries, fn {line, _} -> line end)
-    {Enum.min(lines), Enum.max(lines)}
+  defp buffer_range_from_entries([{first, _kind} | rest]) do
+    last = Enum.reduce(rest, first, fn {line, _kind}, _previous -> line end)
+    {first, last}
   end
 
   # Relative and hybrid numbers depend on the cursor line. Mark full
@@ -1878,138 +1822,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       end
     else
       ""
-    end
-  end
-
-  # Two-pass display map computation with cursor visibility check.
-  #
-  # Pass 1: compute the DisplayMap from the coarse first_line.
-  # Pass 2: if the cursor isn't visible in the DisplayMap (decorations
-  # pushed it off-screen), adjust first_line and recompute. Caps at 2
-  # adjustment iterations to avoid infinite loops.
-  @spec compute_display_map_with_cursor_check(
-          FoldMap.t(),
-          Decorations.t(),
-          non_neg_integer(),
-          pos_integer(),
-          non_neg_integer(),
-          pos_integer(),
-          non_neg_integer()
-        ) :: {non_neg_integer(), [term()] | nil}
-  defp compute_display_map_with_cursor_check(
-         fold_map,
-         decorations,
-         first_line,
-         visible_rows,
-         total_lines,
-         content_width,
-         cursor_line
-       ) do
-    dm =
-      DisplayMap.compute(
-        fold_map,
-        decorations,
-        first_line,
-        visible_rows,
-        total_lines,
-        content_width
-      )
-
-    resolve_display_map(
-      dm,
-      fold_map,
-      decorations,
-      first_line,
-      visible_rows,
-      total_lines,
-      content_width,
-      cursor_line
-    )
-  end
-
-  # No decorations: fast path.
-  defp resolve_display_map(
-         nil,
-         fold_map,
-         _decs,
-         first_line,
-         visible_rows,
-         total_lines,
-         _cw,
-         _cursor
-       ) do
-    vlm = VisibleLines.compute(fold_map, first_line, visible_rows, total_lines)
-    {first_line, vlm}
-  end
-
-  # DisplayMap exists: check cursor visibility and adjust if needed.
-  defp resolve_display_map(
-         %DisplayMap{} = dm,
-         fold_map,
-         decorations,
-         first_line,
-         visible_rows,
-         total_lines,
-         content_width,
-         cursor_line
-       ) do
-    case DisplayMap.display_row_for_buf_line(dm, cursor_line) do
-      row when is_integer(row) and row >= 0 and row < visible_rows ->
-        {first_line, DisplayMap.to_visible_line_map(dm)}
-
-      _ ->
-        adjusted = adjust_first_line_for_cursor(first_line, cursor_line, visible_rows)
-
-        resolve_adjusted_display_map(
-          fold_map,
-          decorations,
-          adjusted,
-          visible_rows,
-          total_lines,
-          content_width
-        )
-    end
-  end
-
-  defp resolve_adjusted_display_map(
-         fold_map,
-         decorations,
-         adjusted,
-         visible_rows,
-         total_lines,
-         content_width
-       ) do
-    case DisplayMap.compute(
-           fold_map,
-           decorations,
-           adjusted,
-           visible_rows,
-           total_lines,
-           content_width
-         ) do
-      nil ->
-        vlm = VisibleLines.compute(fold_map, adjusted, visible_rows, total_lines)
-        {adjusted, vlm}
-
-      %DisplayMap{} = dm2 ->
-        {adjusted, DisplayMap.to_visible_line_map(dm2)}
-    end
-  end
-
-  # When the cursor is below the visible area, increase first_line.
-  # When above, decrease it. The adjustment is bounded to avoid overshooting.
-  @spec adjust_first_line_for_cursor(
-          non_neg_integer(),
-          non_neg_integer(),
-          pos_integer()
-        ) :: non_neg_integer()
-  defp adjust_first_line_for_cursor(first_line, cursor_line, visible_rows) do
-    if cursor_line >= first_line + visible_rows do
-      # Cursor is below: move first_line down so cursor is near bottom
-      max(cursor_line - visible_rows + 1, 0)
-    else
-      # Cursor is above: move first_line up so cursor is near top
-      max(cursor_line, 0)
     end
   end
 end

@@ -49,13 +49,13 @@ defmodule MingaEditor.LspActionsTest do
       ]
 
       for {response, expected_status} <- cases do
-        result = LspActions.handle_definition_response(fake_state(), response)
+        result = LspActions.handle_definition_response(fake_state(), response, :utf16)
         assert result.shell_runtime.state.notice.message == expected_status
       end
     end
 
     @tag :tmp_dir
-    test "peek definition opens a focused popup with source preview and open action", %{
+    test "peek definition opens a focused popup showing the target source line", %{
       tmp_dir: tmp_dir
     } do
       path = Path.join(tmp_dir, "peek_target.ex")
@@ -66,11 +66,19 @@ defmodule MingaEditor.LspActionsTest do
       result =
         LspActions.handle_peek_definition_response(
           fake_state(),
-          {:ok, location(uri, 1, 6)}
+          {:ok, location(uri, 1, 6)},
+          :utf16
         )
 
-      assert %HoverPopup{focused: true, open_action: {:goto_location, ^uri, 1, 6}} =
+      assert %HoverPopup{focused: true, content_lines: lines} =
                MingaEditor.Shell.Runtime.state(result.shell_runtime).hover_popup
+
+      assert Enum.any?(lines, fn {segments, kind} ->
+               kind == :code and
+                 Enum.any?(segments, fn {text, _style} ->
+                   String.contains?(text, "def target do")
+                 end)
+             end)
     end
   end
 
