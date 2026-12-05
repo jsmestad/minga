@@ -580,6 +580,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
+		if m.rawMouseDrag && isRawDividerContinuation(msg) {
+			if packet, ok := m.mousePacket(msg); ok {
+				m.send(packet)
+				if _, release := msg.(tea.MouseReleaseMsg); release {
+					m.rawMouseDrag = false
+				}
+			}
+			m.presentedClick.take()
+			break
+		}
 		if m.presentedClick.openSidebarHit && (m.actMenu().Visible == 1 || m.pickerVisible() || m.whichKeyVisible()) {
 			// Do not open or drop a file behind a newly committed modal that has not been painted yet.
 			m.presentedClick.take()

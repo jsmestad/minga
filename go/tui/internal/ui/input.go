@@ -246,10 +246,9 @@ func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		}
 	}
 	row = max(row, 0)
-	if eventType == protocol.MouseDrag || eventType == protocol.MouseRelease {
-		// A held pointer is owned by the BEAM after a divider or other
-		// non-text press. Its coordinates stay in the screen grid even when
-		// the pointer crosses a pane with a local scroll presentation.
+	if m.rawMouseDrag && (eventType == protocol.MouseDrag || eventType == protocol.MouseRelease) {
+		// A captured divider keeps screen-grid coordinates while crossing
+		// another pane's local presentation scroll.
 		return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), eventType, 1), true
 	}
 	row, col = m.normalizePresentationMouse(row, col)
@@ -275,6 +274,16 @@ func (m Model) splitSeparatorAt(screenX, screenY int) bool {
 		}
 	}
 	return false
+}
+func isRawDividerContinuation(msg tea.MouseMsg) bool {
+	switch event := msg.(type) {
+	case tea.MouseMotionMsg:
+		return event.Mouse().Button == tea.MouseLeft
+	case tea.MouseReleaseMsg:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m Model) normalizePresentationMouse(row int, col int) (int, int) {

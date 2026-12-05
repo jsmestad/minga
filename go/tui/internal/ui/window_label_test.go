@@ -2,14 +2,14 @@ package ui
 
 import (
 	"bytes"
-	"strings"
-	"testing"
-
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"encoding/binary"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
+	"strings"
+	"testing"
 )
 
 const rightLabelGeneration = 0x0102030405060708
@@ -229,6 +229,62 @@ func TestDividerDragKeepsScreenCoordinatesAfterHorizontalWheelPan(t *testing.T) 
 		!bytes.Equal(packets[0], wantPress) || !bytes.Equal(packets[1], wantDrag) ||
 		!bytes.Equal(packets[2], wantRelease) {
 		t.Fatalf("divider drag crossed a horizontally panned pane with translated coordinates: %x, want %x", packets, [][]byte{wantPress, wantDrag, wantRelease})
+	}
+}
+
+func TestCapturedDividerReleaseSurvivesCommittedMenu(t *testing.T) {
+	out := make(chan []byte, 16)
+	model := verticalFileLabels(t, out)
+	shown := model.View()
+	drainOutboundPackets(out)
+	row := model.layout.body.Y + 1
+	divider := tea.Mouse{Button: tea.MouseLeft, X: 39, Y: row}
+	updated, _ := updateFromPublishedView(model, shown, tea.MouseClickMsg(divider))
+	model = updated.(Model)
+	if !model.rawMouseDrag {
+		t.Fatal("divider press did not capture the raw pointer")
+	}
+	drainOutboundPackets(out)
+
+	model.chrome[generated.OPGuiActMenu] = protocol.ChromePayload{
+		Opcode:  generated.OPGuiActMenu,
+		ActMenu: reviewActMenuFixture(),
+	}
+	menu := model.View()
+	drainOutboundPackets(out)
+	updated, _ = updateFromPublishedView(model, menu, tea.MouseReleaseMsg(tea.Mouse{
+		Button: tea.MouseLeft, X: 50, Y: row,
+	}))
+	model = updated.(Model)
+	want := protocol.EncodeMouseEvent(1, 50, 0, 0, protocol.MouseRelease, 1)
+	if packets := drainOutboundPackets(out); len(packets) != 1 || !bytes.Equal(packets[0], want) {
+		t.Fatalf("menu swallowed captured divider release: %x, want %x", packets, want)
+	}
+	if model.rawMouseDrag {
+		t.Fatal("captured divider release left frontend ownership active")
+	}
+}
+
+func TestOrdinaryRawDragStillUsesPresentationCoordinates(t *testing.T) {
+	model := verticalFileLabels(t, nil)
+	right := model.windows[2]
+	right.ScrollSet = true
+	right.Scroll = protocol.ScrollPresentation{
+		WindowID: 2, ContentEpoch: 1, LayoutGeneration: 1,
+		CanPanHorizontally: true, HorizontalPanLimit: 8,
+	}
+	model.windows[2] = right
+	scroll := capturePresentationScroll(right, 0)
+	scroll.colOffset = 1
+	model.localPresentation.scrolls[2] = scroll
+	packet, ok := model.mousePacket(tea.MouseMotionMsg(tea.Mouse{
+		Button: tea.MouseLeft, X: 50, Y: model.layout.body.Y + 1,
+	}))
+	if !ok {
+		t.Fatal("ordinary raw drag was not routed")
+	}
+	if got := binary.BigEndian.Uint16(packet[3:5]); got != 51 {
+		t.Fatalf("ordinary raw drag lost presentation normalization: got col %d, want 51", got)
 	}
 }
 
