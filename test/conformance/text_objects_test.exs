@@ -287,13 +287,7 @@ defmodule Minga.Conformance.TextObjectsTest do
       content: "call()",
       cursor: %{line: 0, col: 4},
       keys: "di(",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still lands one column too early for `di(` on an empty pair.",
-        failures: [:cursor],
-        actual: %{line: 0, col: 4, mode: "n", register: "", register_type: "v"}
-      }
+      compare: @compare
     },
     %{
       name: "di paren handles nested pair",
@@ -304,6 +298,60 @@ defmodule Minga.Conformance.TextObjectsTest do
       compare: @compare
     },
     %{
+      name: "di paren at nested opener preserves the surrounding arguments",
+      type: :text_object,
+      content: "outer(a(inner) z) tail",
+      cursor: %{line: 0, col: 7},
+      keys: "di(",
+      compare: @compare
+    },
+    %{
+      name: "ci brace at nested opener replaces only the inner body after a multibyte prefix",
+      type: :text_object,
+      content: "α{left{inner}right} tail",
+      cursor: %{line: 0, col: 7},
+      keys: "ci{X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "da bracket at adjacent empty nested opener preserves its sibling",
+      type: :text_object,
+      content: "[left[][keep]right] tail",
+      cursor: %{line: 0, col: 5},
+      keys: "da[",
+      compare: @compare
+    },
+    %{
+      name: "ci paren on an empty nested opener inserts in the matched pair",
+      type: :text_object,
+      content: "outer(a() z) tail",
+      cursor: %{line: 0, col: 7},
+      register_setup: %{"a" => "kept"},
+      keys: ~S["aci(X<Esc>],
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "di paren on an empty nested opener leaves the surrounding contents intact",
+      type: :text_object,
+      content: "outer(a() z) tail",
+      cursor: %{line: 0, col: 7},
+      register_setup: %{"a" => "kept"},
+      keys: ~S["adi(],
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "di paren with no enclosing pair preserves text and register",
+      type: :text_object,
+      content: "plain tail",
+      cursor: %{line: 0, col: 3},
+      register_setup: %{"a" => "kept"},
+      keys: ~S["adi(],
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
       name: "da paren from delimiter deletes pair",
       type: :text_object,
       content: "call(one)",
@@ -312,14 +360,13 @@ defmodule Minga.Conformance.TextObjectsTest do
       compare: @compare,
       tags: [:known_divergence],
       known_divergence: %{
-        reason: "Minga still leaves the original delimiter text behind for `da(`.",
-        failures: [:content, :cursor, :register],
+        reason: "Minga still lands one column too far right for `da(`.",
+        failures: [:cursor],
         actual: %{
           line: 0,
-          content: "call(one)",
           col: 4,
           mode: "n",
-          register: "",
+          register: "(one)",
           register_type: "v"
         }
       }

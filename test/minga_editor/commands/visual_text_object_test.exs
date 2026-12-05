@@ -65,6 +65,31 @@ defmodule MingaEditor.Commands.VisualTextObjectTest do
     end
   end
 
+  describe "visual delimiter text objects" do
+    test "inner selection on a nested opener preserves the surrounding pair" do
+      buf = start_buffer("(a (b) c)")
+      BufferProcess.move_to(buf, {0, 3})
+      state = build_state(buf, {0, 3})
+
+      selected = Visual.execute(state, {:visual_text_object, :inner, {:paren, "(", ")"}})
+      result = Visual.execute(selected, :delete_visual_selection)
+
+      assert BufferProcess.content(buf) == "(a () c)"
+      assert MingaEditor.State.Registers.get(result.workspace.editing.reg, "") == {"b", :charwise}
+    end
+
+    test "an empty inner pair does not replace the existing visual selection with delimiters" do
+      buf = start_buffer("(a () c)")
+      BufferProcess.move_to(buf, {0, 3})
+      state = build_state(buf, {0, 2})
+
+      selected = Visual.execute(state, {:visual_text_object, :inner, {:paren, "(", ")"}})
+
+      assert selected.workspace.editing.mode_state.visual_anchor == {0, 2}
+      assert BufferProcess.cursor(buf) == {0, 3}
+    end
+  end
+
   describe "visual paragraph and sentence text objects" do
     test "vip selects the current paragraph range as linewise" do
       buf = start_buffer("one\ntwo\n\nthree")

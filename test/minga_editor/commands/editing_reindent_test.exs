@@ -116,6 +116,16 @@ defmodule MingaEditor.Commands.EditingReindentTest do
       assert BufferProcess.content(buffer) == "  parent\n  child"
     end
 
+    test "reindent does not select unrelated text when an inner pair is empty" do
+      buffer = start_buffer("  parent\nchild()")
+      BufferProcess.move_to(buffer, {1, 5})
+      state = command_state(buffer)
+
+      _state = Editing.execute(state, {:reindent_text_object, :inner, {:paren, "(", ")"}})
+
+      assert BufferProcess.content(buffer) == "  parent\nchild()"
+    end
+
     test "reindent_lines preserves exact content when no indentation is needed" do
       buffer = start_buffer("hello\nworld\nfoo")
       state = command_state(buffer)

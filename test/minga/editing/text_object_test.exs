@@ -3,10 +3,16 @@ defmodule Minga.Editing.TextObjectTest do
 
   alias Minga.Buffer.Document
   alias Minga.Editing.TextObject
+  alias Minga.Test.ReadableDocument
 
   # ── Helpers ──────────────────────────────────────────────────────────────────
 
   defp buf(text), do: Document.new(text)
+
+  defp readables(text) do
+    doc = buf(text)
+    [doc, %ReadableDocument{document: doc}]
+  end
 
   # ── inner_word/2 ──────────────────────────────────────────────────────────────
 
@@ -246,13 +252,10 @@ defmodule Minga.Editing.TextObjectTest do
       assert {{0, 1}, {0, 7}} = TextObject.inner_parens(b, {0, 3}, "[", "]")
     end
 
-    test "handles nested parens — selects from outermost enclosing pair" do
-      b = buf("(a (b) c)")
-      # cursor on 'b' inside inner parens
-      # inner_parens should return the inner pair: (b)
-      result = TextObject.inner_parens(b, {0, 4}, "(", ")")
-      # The innermost pair around 'b' is at positions 3..5
-      assert {{0, 4}, {0, 4}} = result
+    test "selects the innermost pair from its opening, content, or closing delimiter" do
+      for b <- readables("(a (b) c)"), col <- 3..5 do
+        assert {{0, 4}, {0, 4}} = TextObject.inner_parens(b, {0, col}, "(", ")")
+      end
     end
 
     test "handles deeply nested parens" do
@@ -264,13 +267,21 @@ defmodule Minga.Editing.TextObjectTest do
     end
 
     test "returns nil when not inside parens" do
-      b = buf("no parens here")
-      assert nil == TextObject.inner_parens(b, {0, 5}, "(", ")")
+      for {text, col} <- [{"no parens here", 5}, {"open ( unmatched", 5}],
+          b <- readables(text) do
+        assert nil == TextObject.inner_parens(b, {0, col}, "(", ")")
+      end
     end
 
-    test "handles empty parens" do
-      assert nil == TextObject.inner_parens(buf("()"), {0, 1}, "(", ")")
-      assert nil == TextObject.inner_parens(buf("ab()"), {0, 3}, "(", ")")
+    test "returns the insertion point inside empty parens from either delimiter" do
+      for {content, opening_col} <- [{"()", 0}, {"ab()", 2}, {"(a () c)", 3}] do
+        closing_col = opening_col + 1
+
+        for b <- readables(content), col <- opening_col..closing_col do
+          assert {{0, ^closing_col}, {0, ^opening_col}} =
+                   TextObject.inner_parens(b, {0, col}, "(", ")")
+        end
+      end
     end
 
     test "includes the newline after an open delimiter at end of line" do
@@ -300,6 +311,16 @@ defmodule Minga.Editing.TextObjectTest do
       assert {{0, 4}, {0, 9}} = TextObject.inner_parens(b, {0, 9}, "(", ")")
     end
 
+    test "recognizes an opener at the cursor only when it is not escaped" do
+      for b <- readables("\\(x\\)") do
+        assert nil == TextObject.inner_parens(b, {0, 1}, "(", ")")
+      end
+
+      for b <- readables("\\\\(x)") do
+        assert {{0, 3}, {0, 3}} = TextObject.inner_parens(b, {0, 2}, "(", ")")
+      end
+    end
+
     test "tracks byte columns through multi-byte graphemes" do
       b = buf("fn(é (x) 😄)")
       assert {{0, 3}, {0, 10}} = TextObject.inner_parens(b, {0, 10}, "(", ")")
@@ -324,16 +345,23 @@ defmodule Minga.Editing.TextObjectTest do
     end
 
     test "returns nil when not inside delimiters" do
-      b = buf("no brackets here")
-      assert nil == TextObject.a_parens(b, {0, 0}, "[", "]")
+      for {text, col} <- [{"no brackets here", 0}, {"open [ unmatched", 5}],
+          b <- readables(text) do
+        assert nil == TextObject.a_parens(b, {0, col}, "[", "]")
+      end
     end
 
-    test "handles nested parens — a_parens selects the innermost pair" do
-      b = buf("(a (b) c)")
-      # cursor on 'b'
-      result = TextObject.a_parens(b, {0, 4}, "(", ")")
-      # The innermost enclosing pair for 'b' is (b) at positions 3..5
-      assert {{0, 3}, {0, 5}} = result
+    test "includes exactly the innermost pair from either delimiter or its content" do
+      for b <- readables("(a (b) c)"), col <- 3..5 do
+        assert {{0, 3}, {0, 5}} = TextObject.a_parens(b, {0, col}, "(", ")")
+      end
+    end
+
+    test "includes a nested pair opening on a later line with a multibyte prefix" do
+      for b <- readables("(outside\n α(inner)\n end)"), col <- [3, 9] do
+        assert {{1, 3}, {1, 9}} = TextObject.a_parens(b, {1, col}, "(", ")")
+        assert {{1, 4}, {1, 8}} = TextObject.inner_parens(b, {1, col}, "(", ")")
+      end
     end
   end
 
