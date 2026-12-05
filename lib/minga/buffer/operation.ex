@@ -714,6 +714,37 @@ defmodule Minga.Buffer.Operation do
     end
   end
 
+  @doc "Deletes whole rows selected by around-word, treating the final empty row as selected when addressed."
+  @spec delete_around_word_rows(
+          Document.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          VisualLine.wrap_opts()
+        ) ::
+          result()
+  def delete_around_word_rows(doc, first, last, opts) do
+    result =
+      if first > 0 and last == Document.line_count(doc) - 1 and
+           Document.ends_with_newline?(doc) do
+        {:edited, updated, delta} =
+          delete_range(doc, {first - 1, Lines.content_length(doc, first - 1)}, {last, 0})
+
+        {:edited, updated, %{delta | line_splice: {first, last - first + 1, 0}}}
+      else
+        delete_lines(doc, first, last)
+      end
+
+    case result do
+      {:edited, updated, delta} ->
+        line = min(first, Document.line_count(updated) - 1)
+        position = linewise_cursor_position(doc, updated, line, opts)
+        {:edited, Cursor.place(updated, position), delta}
+
+      :unchanged ->
+        :unchanged
+    end
+  end
+
   @doc "Resolves a whole-line file jump and prepares its register, edit, and cursor from one document."
   @spec file_jump_operator(
           Document.t(),
@@ -753,7 +784,7 @@ defmodule Minga.Buffer.Operation do
 
   defp operate_file_lines(doc, first, last, :yank, opts) do
     text = Selection.linewise_register_text(doc, first, last)
-    {text, {:move, file_jump_position(doc, doc, first, opts)}}
+    {text, {:move, linewise_cursor_position(doc, doc, first, opts)}}
   end
 
   defp operate_file_lines(doc, first, last, :delete, opts) do
@@ -763,7 +794,7 @@ defmodule Minga.Buffer.Operation do
       case delete_lines(doc, first, last) do
         {:edited, updated, delta} ->
           {line, _} = Document.cursor(updated)
-          position = file_jump_position(doc, updated, line, opts)
+          position = linewise_cursor_position(doc, updated, line, opts)
           {:edited, Cursor.place(updated, position), delta}
 
         :unchanged ->
@@ -773,9 +804,14 @@ defmodule Minga.Buffer.Operation do
     {text, result}
   end
 
-  @spec file_jump_position(Document.t(), Document.t(), non_neg_integer(), VisualLine.wrap_opts()) ::
+  @spec linewise_cursor_position(
+          Document.t(),
+          Document.t(),
+          non_neg_integer(),
+          VisualLine.wrap_opts()
+        ) ::
           Document.position()
-  defp file_jump_position(original, updated, line, opts) do
+  defp linewise_cursor_position(original, updated, line, opts) do
     {from_line, col} = Document.cursor(original)
     display_col = VisualLine.display_col_at_byte(content_line(original, from_line), col, opts)
     text = content_line(updated, line)

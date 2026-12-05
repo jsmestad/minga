@@ -297,6 +297,10 @@ defmodule MingaEditor.KeyDispatch do
       when name in [:delete_motion, :change_motion, :yank_motion] ->
         admit_committed_operator(new_mode, prepared, mode_state, state)
 
+      {{name, :around, {:word, _count}} = prepared, state}
+      when name in [:delete_text_object, :change_text_object, :yank_text_object] ->
+        admit_committed_operator(new_mode, prepared, mode_state, state)
+
       {prepared, state} ->
         admit_counted_line_end(new_mode, [prepared], mode_state, state)
     end
@@ -309,7 +313,8 @@ defmodule MingaEditor.KeyDispatch do
   # or announce Insert. The pending mode is retained on a rejected commit.
   @spec admit_committed_operator(Mode.mode(), Mode.command(), Mode.state(), EditorState.t()) ::
           {Mode.mode(), [Mode.command()], Mode.state(), EditorState.t(), boolean()}
-  defp admit_committed_operator(new_mode, {name, _motion} = command, mode_state, state) do
+  defp admit_committed_operator(new_mode, command, mode_state, state) do
+    name = elem(command, 0)
     pending_state = Editing.mode_state(state)
 
     execute = fn advised_state ->
@@ -350,6 +355,17 @@ defmodule MingaEditor.KeyDispatch do
 
   defp apply_advised_operator(buf, state, {:yank_motion, motion}),
     do: Commands.Helpers.apply_committed_operator(buf, state, motion, :yank)
+
+  defp apply_advised_operator(buf, state, {name, :around, {:word, count}}) do
+    action =
+      case name do
+        :delete_text_object -> :delete
+        :change_text_object -> :change
+        :yank_text_object -> :yank
+      end
+
+    Commands.Helpers.apply_committed_operator(buf, state, {:around_word, count}, action)
+  end
 
   defp apply_advised_operator(buf, state, {name, search}),
     do: Commands.Editing.apply_char_line_operator(buf, state, search, name)

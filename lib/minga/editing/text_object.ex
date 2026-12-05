@@ -12,8 +12,8 @@ defmodule Minga.Editing.TextObject do
 
   * `inner_word/2` (`iw`) — the word (or whitespace run) under the cursor,
     without surrounding whitespace.
-  * `a_word/2` (`aw`) — the word plus one surrounding whitespace run
-    (trailing preferred; leading used when at end of line).
+  * `a_word/2` (`aw`) — the word plus adjacent whitespace, or, on whitespace,
+    the whitespace run and the following word.
 
   ## Paragraph text objects
 
@@ -61,6 +61,8 @@ defmodule Minga.Editing.TextObject do
   @typep delimiter_scan_result ::
            {:found, position()}
            | {:cont, non_neg_integer(), non_neg_integer(), pos_integer(), non_neg_integer()}
+  @typep word_row :: {non_neg_integer(), tuple(), tuple()}
+  @typep word_end :: {:end, word_row(), non_neg_integer()} | {:miss, position()}
 
   @doc "Projects one exact pending review region onto Vim's inclusive selection coordinates."
   @spec review_change(Document.t(), {non_neg_integer(), non_neg_integer()}, :inner | :around) ::
@@ -123,36 +125,74 @@ defmodule Minga.Editing.TextObject do
   end
 
   @doc """
-  Returns the range of the word under the cursor plus one adjacent whitespace
-  run (trailing preferred; leading used when the word is at the end of line).
+  Returns the range of the word under the cursor plus adjacent whitespace.
 
-  Corresponds to Vim's `aw` motion in operator-pending mode.
+  On a nonblank word, trailing whitespace is preferred to non-indentation
+  leading whitespace. On whitespace, select through the following word
+  instead, even across a line boundary. An empty row counts as a word.
   """
-  @spec a_word(Readable.t(), position()) :: {position(), position()}
-  def a_word(buffer, {line, col}) do
-    text = Readable.line_at(buffer, line) || ""
-    {graphemes, byte_offsets} = Helpers.graphemes_with_byte_offsets(text)
-    len = tuple_size(graphemes)
-
-    if len == 0 do
-      {{line, 0}, {line, 0}}
-    else
-      g_idx = Helpers.byte_offset_to_grapheme_index(byte_offsets, col)
-      clamped = min(g_idx, max(0, len - 1))
-      char_at = elem(graphemes, clamped)
-      classifier = classifier_for(char_at)
-
-      start_g = scan_left_tuple(graphemes, clamped, classifier)
-      end_g = scan_right_tuple(graphemes, clamped, classifier)
-
-      {final_start_g, final_end_g} =
-        around_word_indexes(graphemes, start_g, end_g)
-
-      start_byte = elem(byte_offsets, final_start_g)
-      end_byte = elem(byte_offsets, final_end_g)
-
-      {{line, start_byte}, {line, end_byte}}
+  @spec a_word(Readable.t(), position()) :: range()
+  def a_word(buffer, position) do
+    case around_word_target(buffer, position, 1) do
+      {:found, first, last} -> {first, last}
+      {:miss, _position} -> nil
     end
+  end
+
+  @doc "Resolves an around-word selection or the cursor reached on an unsuccessful search."
+  @spec around_word_target(Readable.t(), position(), pos_integer()) ::
+          {:found, position(), position()} | {:miss, position()}
+  def around_word_target(buffer, {line, col} = position, count) when count > 0 do
+    case word_row_table(buffer, line) do
+      nil ->
+        {:miss, position}
+
+      {^line, graphemes, offsets} = row ->
+        start = around_word_start(graphemes, offsets, col)
+
+        case scan_around_words(buffer, row, start, count) do
+          {:end, last_row, last_index} ->
+            first = around_word_first(row, start, last_row, last_index)
+            {:found, first, around_word_last(buffer, last_row, last_index)}
+
+          {:miss, _position} = miss ->
+            miss
+        end
+    end
+  end
+
+  @doc """
+  Promotes an around-word deletion spanning complete rows to a linewise range.
+
+  Yank and change use the characterwise selection unchanged.
+  """
+  @spec around_word_delete_range(Readable.t(), position(), position()) ::
+          {:charwise, position(), position()} | {:linewise, non_neg_integer(), non_neg_integer()}
+  def around_word_delete_range(buffer, {first_line, first_col} = first, {line, col} = last) do
+    text = around_word_row(buffer, line)
+    # An inclusive separator means the selected word is the next empty row.
+    last_line = if col == byte_size(text), do: line + 1, else: line
+
+    if last_line > first_line and around_word_blank_prefix?(buffer, first_line, first_col) and
+         around_word_blank_suffix?(text, col) do
+      {:linewise, first_line, last_line}
+    else
+      {:charwise, first, last}
+    end
+  end
+
+  @spec around_word_blank_prefix?(Readable.t(), non_neg_integer(), non_neg_integer()) :: boolean()
+  defp around_word_blank_prefix?(_buffer, _line, 0), do: true
+
+  defp around_word_blank_prefix?(buffer, line, col),
+    do: Regex.match?(~r/\A[ \t]*\z/, binary_part(around_word_row(buffer, line), 0, col))
+
+  @spec around_word_blank_suffix?(String.t(), non_neg_integer()) :: boolean()
+  defp around_word_blank_suffix?(text, col) when col == byte_size(text), do: true
+
+  defp around_word_blank_suffix?(text, col) do
+    stop = Unicode.next_grapheme_byte_offset(text, col)
+    Regex.match?(~r/\A[ \t]*\z/, binary_part(text, stop, byte_size(text) - stop))
   end
 
   # ── Paragraph text objects ────────────────────────────────────────────────────
@@ -824,32 +864,157 @@ defmodule Minga.Editing.TextObject do
 
   # ── Private — word helpers ────────────────────────────────────────────────────
 
-  @spec around_word_indexes(tuple(), non_neg_integer(), non_neg_integer()) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp around_word_indexes(graphemes, start_g, end_g) do
-    len = tuple_size(graphemes)
-    after_end = end_g + 1
+  @spec word_row_table(Readable.t(), non_neg_integer()) :: word_row() | nil
+  defp word_row_table(buffer, line) do
+    case around_word_row(buffer, line) do
+      nil ->
+        nil
 
-    if after_end < len and whitespace?(elem(graphemes, after_end)) do
-      trail_end = scan_right_tuple(graphemes, after_end, &whitespace?/1)
-      {start_g, trail_end}
-    else
-      around_word_indexes_before_start(graphemes, start_g, end_g)
+      text ->
+        {graphemes, offsets} = Helpers.graphemes_with_byte_offsets(text)
+        {line, graphemes, offsets}
     end
   end
 
-  @spec around_word_indexes_before_start(tuple(), non_neg_integer(), non_neg_integer()) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp around_word_indexes_before_start(graphemes, start_g, end_g) when start_g > 0 do
-    if whitespace?(elem(graphemes, start_g - 1)) do
-      lead_start = scan_left_tuple(graphemes, start_g - 1, &whitespace?/1)
-      {lead_start, end_g}
-    else
-      {start_g, end_g}
+  @spec around_word_start(tuple(), tuple(), non_neg_integer()) :: non_neg_integer()
+  defp around_word_start(graphemes, _offsets, _col) when tuple_size(graphemes) == 0, do: 0
+
+  defp around_word_start(graphemes, offsets, col) do
+    index = min(Helpers.byte_offset_to_grapheme_index(offsets, col), tuple_size(graphemes) - 1)
+    scan_left_tuple(graphemes, index, classifier_for(elem(graphemes, index)))
+  end
+
+  @spec scan_around_words(Readable.t(), word_row(), non_neg_integer(), pos_integer()) ::
+          word_end()
+  defp scan_around_words(buffer, row, start, count) do
+    case scan_around_word(buffer, row, start) do
+      {:end, last_row, last} when count > 1 ->
+        scan_next_around_word(buffer, last_row, last, count - 1)
+
+      result ->
+        result
     end
   end
 
-  defp around_word_indexes_before_start(_graphemes, start_g, end_g), do: {start_g, end_g}
+  @spec scan_next_around_word(Readable.t(), word_row(), non_neg_integer(), pos_integer()) ::
+          word_end()
+  defp scan_next_around_word(buffer, {line, graphemes, _offsets} = row, last, count) do
+    if last + 1 < tuple_size(graphemes) do
+      scan_around_words(buffer, row, last + 1, count)
+    else
+      case word_row_table(buffer, line + 1) do
+        nil -> {:miss, word_row_end(row)}
+        next_row -> scan_around_words(buffer, next_row, 0, count)
+      end
+    end
+  end
+
+  @spec scan_around_word(Readable.t(), word_row(), non_neg_integer()) :: word_end()
+  defp scan_around_word(buffer, {_line, graphemes, _offsets} = row, start) do
+    if tuple_size(graphemes) == 0 do
+      around_word_after_row(buffer, row)
+    else
+      char = elem(graphemes, start)
+      last = scan_right_tuple(graphemes, start, classifier_for(char))
+
+      if whitespace?(char) do
+        scan_after_blanks(buffer, row, last + 1)
+      else
+        {:end, row, around_word_trailing_end(graphemes, last)}
+      end
+    end
+  end
+
+  @spec scan_after_blanks(Readable.t(), word_row(), non_neg_integer()) :: word_end()
+  defp scan_after_blanks(buffer, {_line, graphemes, _offsets} = row, index)
+       when index == tuple_size(graphemes),
+       do: around_word_after_row(buffer, row)
+
+  defp scan_after_blanks(_buffer, {_line, graphemes, _offsets} = row, index) do
+    {:end, row, scan_right_tuple(graphemes, index, classifier_for(elem(graphemes, index)))}
+  end
+
+  @spec around_word_after_row(Readable.t(), word_row()) :: word_end()
+  defp around_word_after_row(buffer, {line, _graphemes, _offsets} = previous) do
+    case word_row_table(buffer, line + 1) do
+      nil ->
+        {:miss, word_row_end(previous)}
+
+      {_line, graphemes, _offsets} = row when tuple_size(graphemes) == 0 ->
+        {:end, row, 0}
+
+      {_line, graphemes, _offsets} = row ->
+        index =
+          if whitespace?(elem(graphemes, 0)),
+            do: scan_right_tuple(graphemes, 0, &whitespace?/1) + 1,
+            else: 0
+
+        scan_after_blanks(buffer, row, index)
+    end
+  end
+
+  @spec word_row_end(word_row()) :: position()
+  defp word_row_end({line, _graphemes, offsets}) when tuple_size(offsets) == 0, do: {line, 0}
+
+  defp word_row_end({line, _graphemes, offsets}),
+    do: {line, elem(offsets, tuple_size(offsets) - 1)}
+
+  @spec around_word_first(word_row(), non_neg_integer(), word_row(), non_neg_integer()) ::
+          position()
+  defp around_word_first({line, graphemes, _offsets}, _start, _last_row, _last)
+       when tuple_size(graphemes) == 0,
+       do: {line, 0}
+
+  defp around_word_first({line, graphemes, offsets}, start, {_last_line, last_gs, _}, last) do
+    index =
+      if not whitespace?(elem(graphemes, start)) and tuple_size(last_gs) > 0 and
+           not whitespace?(elem(last_gs, last)),
+         do: around_word_leading_start(graphemes, start),
+         else: start
+
+    {line, elem(offsets, index)}
+  end
+
+  @spec around_word_last(Readable.t(), word_row(), non_neg_integer()) :: position()
+  defp around_word_last(buffer, {line, graphemes, _offsets}, _index)
+       when tuple_size(graphemes) == 0,
+       do: {line - 1, byte_size(around_word_row(buffer, line - 1))}
+
+  defp around_word_last(_buffer, {line, _graphemes, offsets}, index),
+    do: {line, elem(offsets, index)}
+
+  @spec around_word_row(Readable.t(), non_neg_integer()) :: String.t() | nil
+  defp around_word_row(buffer, line) do
+    text = Readable.line_at(buffer, line)
+
+    if is_binary(text) and byte_size(text) > 0 and
+         line + 1 < Readable.line_count(buffer) and :binary.last(text) == ?\r do
+      binary_part(text, 0, byte_size(text) - 1)
+    else
+      text
+    end
+  end
+
+  @spec around_word_trailing_end(tuple(), non_neg_integer()) :: non_neg_integer()
+  defp around_word_trailing_end(graphemes, last) do
+    after_end = last + 1
+
+    if after_end < tuple_size(graphemes) and whitespace?(elem(graphemes, after_end)),
+      do: scan_right_tuple(graphemes, after_end, &whitespace?/1),
+      else: last
+  end
+
+  @spec around_word_leading_start(tuple(), non_neg_integer()) :: non_neg_integer()
+  defp around_word_leading_start(graphemes, start) when start > 0 do
+    if whitespace?(elem(graphemes, start - 1)) do
+      lead_start = scan_left_tuple(graphemes, start - 1, &whitespace?/1)
+      if lead_start == 0, do: start, else: lead_start
+    else
+      start
+    end
+  end
+
+  defp around_word_leading_start(_graphemes, start), do: start
 
   @spec classifier_for(String.t()) :: (String.t() -> boolean())
   defp classifier_for(char) do

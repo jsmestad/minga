@@ -308,7 +308,16 @@ defmodule Minga.Mode.OperatorPending do
 
   # Emits a text-object command and transitions to the appropriate mode.
   @spec execute_text_object(OPState.t(), OPState.text_object_modifier(), term()) :: Mode.result()
-  defp execute_text_object(%OPState{operator: operator} = state, modifier, object_spec) do
+  defp execute_text_object(%OPState{operator: operator} = state, :around, :word)
+       when operator in [:delete, :change, :yank] do
+    finish_text_object(state, :around, {:word, OPState.total_count(state)})
+  end
+
+  defp execute_text_object(state, modifier, object_spec),
+    do: finish_text_object(state, modifier, object_spec)
+
+  @spec finish_text_object(OPState.t(), OPState.text_object_modifier(), term()) :: Mode.result()
+  defp finish_text_object(%OPState{operator: operator} = state, modifier, object_spec) do
     cmd = text_object_command(operator, modifier, object_spec)
     target_mode = if operator == :change, do: :insert, else: :normal
     {:execute_then_transition, [cmd], target_mode, OPState.to_base_state(state)}

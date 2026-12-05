@@ -4,6 +4,88 @@ defmodule Minga.Conformance.TextObjectsTest do
 
   @compare [:content, :cursor, :mode, :register, :register_type]
 
+  @around_word_cases [
+    {"inside separating blanks", "one   two three", 0, 4},
+    {"inside indentation", "  one two", 0, 1},
+    {"after indentation", "  one", 0, 2},
+    {"at final word", "one  two", 0, 6},
+    {"at word with trailing blanks", "one  two  ", 0, 6},
+    {"at word before a line break", "one  two\nnext", 0, 6},
+    {"before punctuation", "one ... next", 0, 3},
+    {"inside punctuation", "word... next", 0, 5},
+    {"on tabs", "one\t\ttwo three", 0, 4},
+    {"before Unicode word", "café   déjà vu", 0, 6},
+    {"before a decomposed word", "one  e\u0301lan tail", 0, 4},
+    {"before CJK characters", "one  日本語 next", 0, 4},
+    {"before emoji", "one  🍵🍣 next", 0, 4},
+    {"across a line break", "one   \n  two x", 0, 4},
+    {"across whitespace-only rows", "one  \n   \ntwo", 0, 3},
+    {"before an empty row", "one  \n\ntwo", 0, 3},
+    {"on an empty row before a partial line", "one\n\ntwo more", 1, 0},
+    {"on an empty row before a whole line", "one\n\ntwo", 1, 0},
+    {"on empty row before a row with trailing blanks", "one\n\ntwo  ", 1, 0},
+    {"on empty first row", "\nfoo", 0, 0},
+    {"on consecutive empty rows", "one\n\n\ntwo", 1, 0},
+    {"on whitespace-only row", "one\n   \ntwo", 1, 1},
+    {"on whitespace row before a surviving line", "one\n  \nword\n z", 1, 1},
+    {"before final empty row", "one\n\n", 1, 0}
+  ]
+
+  # A rejected change ends the command in Normal. Do not send an extra
+  # normal-mode X after rejection; Neovim's batched feedkeys discards it.
+  @around_word_misses [
+    {"on final empty row", "one\n", 1, 0},
+    {"on trailing blanks at EOF", "one   ", 0, 4},
+    {"on blank-only EOF", "one\n   ", 1, 1},
+    {"before blank-only EOF", "one\n\n   ", 1, 0},
+    {"in an empty buffer", "", 0, 0}
+  ]
+
+  @counted_around_word_cases [
+    {"from separating blanks", "one two three four", 0, 3},
+    {"ending at EOF", "one two three", 0, 3},
+    {"across adjacent punctuation", "one two... next", 0, 3},
+    {"crossing to a word with trailing blanks", "one two\nthree four", 0, 3},
+    {"crossing two empty rows", "one two\n\n\nthree", 0, 3},
+    {"extending an empty-row target", "one  \n\nthree", 0, 3},
+    {"from the first word", "one two three four", 0, 1},
+    {"from indentation before complete rows", "  one\n  two\nlast", 0, 3},
+    {"from indentation before a partial row", "  one\n  two tail", 0, 3},
+    {"from indentation before empty rows", "  one\n\n\nlast", 0, 3},
+    {"retaining leading blanks if the final word has trailing blanks", "one two three  ", 0, 5},
+    {"consuming leading blanks if the final word ends the row", "one two three", 0, 5}
+  ]
+
+  @counted_around_word_misses [
+    {"missing the second word", "one two", 0, 3},
+    {"missing the second word after trailing blanks", "one two  ", 0, 3},
+    {"missing the second word after a final empty row", "one  \n\n", 0, 3},
+    {"missing the second word on the last line", "one\n\ntwo", 1, 0}
+  ]
+
+  @around_word_scenarios (for {samples, commands} <- [
+                                {@around_word_cases, ["daw", "cawX<Esc>", "yaw"]},
+                                {@around_word_misses, ["daw", "caw", "yaw"]},
+                                {@counted_around_word_cases,
+                                 ["2daw", "d2aw", "c2awX<Esc>", "y2aw"]},
+                                {@counted_around_word_misses, ["2daw", "d2aw", "c2aw", "y2aw"]},
+                                {[
+                                   {"multiplying both counts", "one two three four five six", 0,
+                                    3}
+                                 ], ["2d2aw", "2c2awX<Esc>", "2y2aw"]}
+                              ],
+                              {label, content, line, col} <- samples,
+                              keys <- commands do
+                            %{
+                              name: "#{keys} #{label}",
+                              type: :text_object,
+                              content: content,
+                              cursor: %{line: line, col: col},
+                              keys: keys,
+                              compare: @compare
+                            }
+                          end)
+
   @scenarios [
     %{
       name: "diw deletes inner word",
@@ -27,20 +109,7 @@ defmodule Minga.Conformance.TextObjectsTest do
       content: "one two",
       cursor: %{line: 0, col: 3},
       keys: "daw",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes the wrong span when `daw` starts on whitespace.",
-        failures: [:content, :cursor, :register],
-        actual: %{
-          line: 0,
-          content: "onetwo",
-          col: 3,
-          mode: "n",
-          register: " ",
-          register_type: "v"
-        }
-      }
+      compare: @compare
     },
     %{
       name: "di double quote deletes inside quotes",
@@ -147,7 +216,13 @@ defmodule Minga.Conformance.TextObjectsTest do
       known_divergence: %{
         reason: "Minga still lands one column too far right for `da(`.",
         failures: [:cursor],
-        actual: %{line: 0, col: 4, mode: "n", register: "(one, two)", register_type: "v"}
+        actual: %{
+          line: 0,
+          col: 4,
+          mode: "n",
+          register: "(one, two)",
+          register_type: "v"
+        }
       }
     },
     %{
@@ -169,7 +244,13 @@ defmodule Minga.Conformance.TextObjectsTest do
       known_divergence: %{
         reason: "Minga still lands one column too far right for `da{`.",
         failures: [:cursor],
-        actual: %{line: 0, col: 3, mode: "n", register: "{one: two}", register_type: "v"}
+        actual: %{
+          line: 0,
+          col: 3,
+          mode: "n",
+          register: "{one: two}",
+          register_type: "v"
+        }
       }
     },
     %{
@@ -191,7 +272,13 @@ defmodule Minga.Conformance.TextObjectsTest do
       known_divergence: %{
         reason: "Minga still lands one column too far right for `da[`.",
         failures: [:cursor],
-        actual: %{line: 0, col: 4, mode: "n", register: "[one, two]", register_type: "v"}
+        actual: %{
+          line: 0,
+          col: 4,
+          mode: "n",
+          register: "[one, two]",
+          register_type: "v"
+        }
       }
     },
     %{
@@ -238,6 +325,8 @@ defmodule Minga.Conformance.TextObjectsTest do
       }
     }
   ]
+
+  @scenarios @scenarios ++ @around_word_scenarios
 
   @spec scenarios() :: [Minga.Test.NeovimOracle.scenario()]
   def scenarios, do: @scenarios
