@@ -935,6 +935,46 @@ defmodule MingaEditor do
 
   @impl true
   @spec handle_info(term(), state()) :: {:noreply, state()}
+  # A native clipboard read may outlive the input event that requested it.
+  # Keep later durable input in order, including the geometry it refers to,
+  # without holding frame acknowledgements or other service messages.
+  def handle_info(
+        {:minga_input, event},
+        %{interaction: %{clipboard_paste: %Input.ClipboardPaste{}}} = state
+      )
+      when elem(event, 0) in [
+             :key_press,
+             :paste_event,
+             :gui_action,
+             :mouse_event,
+             :editor_text_event,
+             :text_presentation_state,
+             :scroll_batch,
+             :horizontal_pan,
+             :input_barrier,
+             :resize,
+             :ready,
+             :capabilities_updated,
+             :application_quit_request,
+             :application_quit_decision
+           ] do
+    {:noreply, Input.ClipboardPaste.defer(state, event)}
+  end
+
+  def handle_info(
+        {:minga_input, {:gui_action, {:execute_command, "paste_system_clipboard"}}},
+        state
+      ) do
+    {:noreply, Input.ClipboardPaste.begin(state)}
+  end
+
+  def handle_info({:clipboard_paste_timeout, request}, state) do
+    case Input.ClipboardPaste.timeout(state, request) do
+      {:resolved, next, events} -> {:noreply, drain_clipboard_input(next, events)}
+      :unrelated -> {:noreply, state}
+    end
+  end
+
   def handle_info({:minga_input, {:ready, width, height}}, %MingaEditor.State{} = state) do
     StartupTimer.mark(:frontend_ready_received)
 
@@ -1052,7 +1092,7 @@ defmodule MingaEditor do
     handle_info({:minga_input, {:key_press, codepoint, modifiers, 0}}, state)
   end
 
-  # ── Paste event (bracketed paste from TUI, Cmd+V from GUI) ──
+  # ── Payload-bearing paste event (terminal bracketed paste and IME) ──
   def handle_info({:minga_input, {:paste_event, text}}, state) do
     {:noreply, Input.Router.dispatch_paste(state, text)}
   end
@@ -1812,7 +1852,8 @@ defmodule MingaEditor do
   # Replies and monitors for the Editor's outstanding local requests.
   @spec local_request_response(state(), term()) :: {:handled, state()} | :unrelated
   defp local_request_response(state, message) do
-    with :unrelated <- InFileReview.response(state, message),
+    with :unrelated <- clipboard_paste_response(state, message),
+         :unrelated <- InFileReview.response(state, message),
          :unrelated <- Arrival.response(state, message),
          :unrelated <- TranscriptSync.response(state, message) |> render_handled(),
          :unrelated <- SubagentPeekSession.response(state, message) |> render_handled(),
@@ -1820,6 +1861,26 @@ defmodule MingaEditor do
          :unrelated <- TaskWorkflow.receipt_down(state, message),
          :unrelated <- SessionStart.response(state, message) |> render_handled() do
       SessionFollowUp.response(state, message) |> render_handled()
+    end
+  end
+
+  @spec clipboard_paste_response(state(), term()) :: {:handled, state()} | :unrelated
+  defp clipboard_paste_response(state, message) do
+    case Input.ClipboardPaste.response(state, message) do
+      {:resolved, next, events} -> {:handled, drain_clipboard_input(next, events)}
+      :unrelated -> :unrelated
+    end
+  end
+
+  @spec drain_clipboard_input(state(), :queue.queue(tuple())) :: state()
+  defp drain_clipboard_input(state, events) do
+    case :queue.out(events) do
+      {{:value, event}, rest} ->
+        {:noreply, next} = handle_info({:minga_input, event}, state)
+        drain_clipboard_input(next, rest)
+
+      {:empty, _events} ->
+        state
     end
   end
 

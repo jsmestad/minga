@@ -36,6 +36,7 @@ defmodule Minga.Application do
       │   │   ├── Minga.Git.Tracker
       │   │   ├── Minga.CommandOutput.Registry
       │   │   ├── Minga.Eval.TaskSupervisor
+      │   │   ├── Minga.Clipboard
       │   │   ├── Minga.Command.Registry
       │   │   └── Minga.Diagnostics
       │   ├── Minga.Extension.Registry

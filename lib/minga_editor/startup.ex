@@ -222,6 +222,7 @@ defmodule MingaEditor.Startup do
           keymap_server: keymap_server,
           options_server: options_server,
           project_server: Keyword.get(opts, :project_server, Minga.Project),
+          clipboard_server: Keyword.get(opts, :clipboard_server, Minga.Clipboard),
           file_tree_duplicate_backend:
             Keyword.get(
               opts,

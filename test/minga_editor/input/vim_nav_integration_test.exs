@@ -29,6 +29,7 @@ defmodule MingaEditor.Input.VimNavIntegrationTest do
   setup :verify_on_exit!
 
   setup do
+    Minga.Test.ClipboardFixture.start!()
     test_pid = self()
 
     stub(Minga.Clipboard.Mock, :write, fn text ->
@@ -64,7 +65,7 @@ defmodule MingaEditor.Input.VimNavIntegrationTest do
       workspace:
         %SessionState{keymap_scope: :file_tree}
         |> SessionState.set_file_tree(FileTreeState.open(%FileTreeState{}, tree, buf)),
-      interaction: Interaction.new()
+      interaction: Interaction.new(clipboard_server: Minga.Test.ClipboardFixture.server())
     }
   end
 

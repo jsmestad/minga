@@ -74,6 +74,9 @@ defmodule Minga.Chaos.EditorFuzzerTest do
       end
     end)
 
+    {:ok, clipboard_server} = Minga.Clipboard.start_link(name: nil)
+    Mox.allow(Minga.Clipboard.Mock, self(), clipboard_server)
+
     {:ok, generation} =
       MingaEditor.GenerationSupervisor.start_editor_generation_link(
         name: :"chaos_editor_#{id}",
@@ -83,13 +86,11 @@ defmodule Minga.Chaos.EditorFuzzerTest do
         parser_manager: nil,
         width: width,
         height: height,
+        clipboard_server: clipboard_server,
         editing_model: :vim
       )
 
     {:ok, editor} = MingaEditor.GenerationSupervisor.editor_owner(generation)
-
-    # Allow the editor process to use our Mox stubs
-    Mox.allow(Minga.Clipboard.Mock, self(), editor)
 
     ref = HeadlessPort.prepare_await(port)
     send(editor, {:minga_input, {:ready, width, height}})
@@ -110,6 +111,7 @@ defmodule Minga.Chaos.EditorFuzzerTest do
       buffer: buffer,
       port: port,
       clipboard_table: clipboard_table,
+      clipboard_server: clipboard_server,
       width: width,
       height: height
     }
@@ -389,11 +391,13 @@ defmodule Minga.Chaos.EditorFuzzerTest do
          generation: generation,
          buffer: buffer,
          port: port,
-         clipboard_table: clipboard_table
+         clipboard_table: clipboard_table,
+         clipboard_server: clipboard_server
        }) do
     stop_process(generation)
     stop_process(port)
     stop_process(buffer)
+    stop_process(clipboard_server)
     delete_table(clipboard_table)
   end
 

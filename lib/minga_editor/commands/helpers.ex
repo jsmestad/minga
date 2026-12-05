@@ -61,6 +61,19 @@ defmodule MingaEditor.Commands.Helpers do
     put_register_with_clipboard(state, text, kind, reg_type, clipboard)
   end
 
+  @doc "Writes registers and copies once to the system clipboard for an explicit copy action."
+  @spec put_register_and_sync(state(), String.t(), :yank | :delete, Registers.reg_type()) ::
+          state()
+  def put_register_and_sync(state, text, kind, reg_type) do
+    if Editing.active_register(state) == "+" do
+      put_register_with_clipboard(state, text, kind, reg_type, :none)
+    else
+      state
+      |> put_register_with_clipboard(text, kind, reg_type, :none)
+      |> force_clipboard_sync(text)
+    end
+  end
+
   @spec put_register_with_clipboard(
           state(),
           String.t(),
@@ -76,7 +89,7 @@ defmodule MingaEditor.Commands.Helpers do
         reset_active_register(state)
 
       "+" ->
-        Clipboard.write_async(text)
+        Clipboard.write_async(text, state.interaction.clipboard_server)
 
         state
         |> write_unnamed(text, reg_type)
@@ -143,7 +156,7 @@ defmodule MingaEditor.Commands.Helpers do
     name = Editing.active_register(state)
 
     if name == "+" do
-      text = Clipboard.read()
+      text = Clipboard.read(state.interaction.clipboard_server)
       {text, :charwise, reset_active_register(state)}
     else
       reg = Editing.registers(state)
@@ -156,7 +169,9 @@ defmodule MingaEditor.Commands.Helpers do
           nil -> {nil, :charwise}
         end
 
-      {final_text, final_type} = maybe_read_clipboard(key, text, reg_type, clipboard)
+      {final_text, final_type} =
+        maybe_read_clipboard(key, text, reg_type, clipboard, state.interaction.clipboard_server)
+
       {final_text, final_type, reset_active_register(state)}
     end
   end
@@ -169,22 +184,23 @@ defmodule MingaEditor.Commands.Helpers do
           String.t(),
           String.t() | nil,
           Registers.reg_type(),
-          clipboard_mode()
+          clipboard_mode(),
+          GenServer.server()
         ) :: {String.t() | nil, Registers.reg_type()}
-  defp maybe_read_clipboard("", stored, reg_type, clipboard) do
+  defp maybe_read_clipboard("", stored, reg_type, clipboard, server) do
     if clipboard in [:unnamedplus, :unnamed] do
-      read_clipboard_or_fallback(stored, reg_type)
+      read_clipboard_or_fallback(stored, reg_type, server)
     else
       {stored, reg_type}
     end
   end
 
-  defp maybe_read_clipboard(_key, stored, reg_type, _clipboard), do: {stored, reg_type}
+  defp maybe_read_clipboard(_key, stored, reg_type, _clipboard, _server), do: {stored, reg_type}
 
-  @spec read_clipboard_or_fallback(String.t() | nil, Registers.reg_type()) ::
+  @spec read_clipboard_or_fallback(String.t() | nil, Registers.reg_type(), GenServer.server()) ::
           {String.t() | nil, Registers.reg_type()}
-  defp read_clipboard_or_fallback(stored, reg_type) do
-    case Clipboard.read() do
+  defp read_clipboard_or_fallback(stored, reg_type, server) do
+    case Clipboard.read(server) do
       nil -> {stored, reg_type}
       "" -> {stored, reg_type}
       clipboard_text when clipboard_text != stored -> {clipboard_text, :charwise}
@@ -218,15 +234,7 @@ defmodule MingaEditor.Commands.Helpers do
   """
   @spec maybe_sync_clipboard(state(), String.t(), clipboard_mode()) :: state()
   def maybe_sync_clipboard(state, text, clipboard) when clipboard in [:unnamedplus, :unnamed] do
-    Clipboard.write_async(text)
-
-    # Also send the clipboard write opcode to native GUI frontends.
-    # This writes to NSPasteboard directly, avoiding the pbcopy subprocess.
-    if state.frontend.backend in [:gui, :native_gui] and state.frontend.port_manager do
-      MingaEditor.Frontend.clipboard_write(state.frontend.port_manager, text)
-    end
-
-    state
+    force_clipboard_sync(state, text)
   end
 
   def maybe_sync_clipboard(state, _text, _clipboard), do: state
@@ -238,11 +246,7 @@ defmodule MingaEditor.Commands.Helpers do
   """
   @spec force_clipboard_sync(state(), String.t()) :: state()
   def force_clipboard_sync(state, text) do
-    Clipboard.write_async(text)
-
-    if state.frontend.backend in [:gui, :native_gui] and state.frontend.port_manager do
-      MingaEditor.Frontend.clipboard_write(state.frontend.port_manager, text)
-    end
+    Clipboard.write_async(text, state.interaction.clipboard_server)
 
     state
   end

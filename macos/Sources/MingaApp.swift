@@ -473,7 +473,7 @@ struct MingaMenuCommands: Commands {
             Button("Copy") { routeTextEditingCommand(.copy) { $0.send(.commandCopy) } }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(!textEditingCommandIsAvailable(.copy))
-            Button("Paste") { routeTextEditingCommand(.paste) { pasteFromClipboard(using: $0) } }
+            Button("Paste") { routeTextEditingCommand(.paste) { $0.send(.pasteSystemClipboard) } }
                 .keyboardShortcut("v", modifiers: .command)
                 .disabled(!textEditingCommandIsAvailable(.paste))
         }
@@ -587,12 +587,6 @@ struct MingaMenuCommands: Commands {
     private func textEditingCommandIsAvailable(_ command: NativeTextCommandRouter.Command) -> Bool {
         guard appState.gui.focusOwnerState.decodedOwner?.ownsActMenu != true else { return false }
         return NativeMenuTextRouter.isAvailable(command, encoder: encoder)
-    }
-
-    /// Reads the system pasteboard and sends a paste event to the BEAM.
-    private func pasteFromClipboard(using encoder: OutboundActionEncoding) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        encoder.send(.paste(text))
     }
 }
 

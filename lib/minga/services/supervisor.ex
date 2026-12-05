@@ -27,6 +27,7 @@ defmodule Minga.Services.Supervisor do
       │   ├── Minga.Git.Tracker              Subscribes to buffer events, ETS registry
       │   ├── Minga.CommandOutput.Registry    Registry(:unique)
       │   ├── Minga.Eval.TaskSupervisor      Task.Supervisor for eval/async work
+      │   ├── Minga.Clipboard                Ordered general system clipboard I/O
       │   ├── Minga.Command.Registry         Named command lookup
       │   └── Minga.Diagnostics              ETS-backed diagnostics store
       ├── Minga.Extension.Registry           Extension metadata (Agent)

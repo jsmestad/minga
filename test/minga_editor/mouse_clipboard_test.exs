@@ -20,6 +20,7 @@ defmodule MingaEditor.MouseClipboardTest do
   setup :verify_on_exit!
 
   setup do
+    Minga.Test.ClipboardFixture.start!()
     test_pid = self()
 
     stub(Minga.Clipboard.Mock, :write, fn text ->
@@ -57,6 +58,7 @@ defmodule MingaEditor.MouseClipboardTest do
     editing = VimState.transition(VimState.new(), :visual, visual_state)
 
     %EditorState{
+      interaction: Minga.Test.ClipboardFixture.interaction(),
       frontend: %MingaEditor.State.Frontend{
         port_manager: nil,
         capabilities: %Capabilities{frontend_type: frontend_type}

@@ -18,6 +18,7 @@ defmodule MingaEditor.Commands.CmdCopyCutTest do
   setup :verify_on_exit!
 
   setup do
+    Minga.Test.ClipboardFixture.start!()
     test_pid = self()
 
     stub(Minga.Clipboard.Mock, :write, fn text ->
@@ -37,6 +38,7 @@ defmodule MingaEditor.Commands.CmdCopyCutTest do
   defp build_state(buf) do
     %EditorState{
       frontend: %MingaEditor.State.Frontend{port_manager: nil},
+      interaction: Minga.Test.ClipboardFixture.interaction(),
       workspace: %SessionState{buffers: %MingaEditor.State.Buffers{active: buf, list: [buf]}}
     }
   end

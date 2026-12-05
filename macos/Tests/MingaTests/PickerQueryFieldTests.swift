@@ -157,6 +157,29 @@ struct PickerQueryFieldTests {
         #expect(encoder.actions == [.executeCommand(name: "select_all")])
     }
 
+    @Test("Paste requests the ordered editor clipboard only outside native text fields")
+    @MainActor func menuPasteOwnership() {
+        let encoder = SpyEncoder()
+
+        NativeMenuTextRouter.route(.paste, encoder: encoder, responder: NSView()) { _, _ in
+            Issue.record("The editor surface must not use native text actions")
+            return false
+        } fallback: {
+            $0.send(.pasteSystemClipboard)
+        }
+        #expect(encoder.actions == [.executeCommand(name: "paste_system_clipboard")])
+
+        let field = NSTextView()
+        NativeMenuTextRouter.route(.paste, encoder: encoder, responder: field) { selector, target in
+            #expect(NSStringFromSelector(selector) == "paste:")
+            #expect(target === field)
+            return true
+        } fallback: { _ in
+            Issue.record("A native field owns its own paste")
+        }
+        #expect(encoder.actions == [.executeCommand(name: "paste_system_clipboard")])
+    }
+
     @Test("native field ownership consumes unavailable actions without falling through to the editor")
     @MainActor func menuNativeFieldOwnership() {
         let encoder = SpyEncoder()

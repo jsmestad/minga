@@ -63,9 +63,7 @@ defmodule MingaEditor.Commands.Visual do
           {text <> "\n", :linewise}
       end
 
-    state = Helpers.put_register(state, yanked, :delete, reg_type)
-    if agent_chat_window?(state), do: Minga.Clipboard.write(yanked)
-    state
+    put_register(state, yanked, :delete, reg_type)
   end
 
   def execute(
@@ -90,11 +88,7 @@ defmodule MingaEditor.Commands.Visual do
           {Buffer.content_on_lines(buf, start_line, end_line) <> "\n", :linewise}
       end
 
-    state = Helpers.put_register(state, yanked, :yank, reg_type)
-
-    # Auto-copy to system clipboard when yanking from the agent chat buffer,
-    # since the primary use case is copying text out of the chat.
-    if agent_chat_window?(state), do: Minga.Clipboard.write(yanked)
+    state = put_register(state, yanked, :yank, reg_type)
 
     {flash_start, flash_end} =
       case visual_type do
@@ -231,6 +225,17 @@ defmodule MingaEditor.Commands.Visual do
   defp visual_type_for_text_object(_spec), do: :char
 
   commands(@command_specs)
+
+  # Copies from the agent chat are explicitly system clipboard operations.
+  @spec put_register(state(), String.t(), :yank | :delete, MingaEditor.State.Registers.reg_type()) ::
+          state()
+  defp put_register(state, text, kind, reg_type) do
+    if agent_chat_window?(state) do
+      Helpers.put_register_and_sync(state, text, kind, reg_type)
+    else
+      Helpers.put_register(state, text, kind, reg_type)
+    end
+  end
 
   # Checks if the active window is an agent chat window by inspecting
   # the window's content field (structural check, no GenServer call).

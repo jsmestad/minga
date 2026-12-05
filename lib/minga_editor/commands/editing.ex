@@ -536,16 +536,14 @@ defmodule MingaEditor.Commands.Editing do
       ) do
     cursor = Buffer.cursor(buf)
     {yanked, reg_type} = cmd_visual_yank_text(buf, ms, cursor)
-    state = Helpers.put_register(state, yanked, :yank, reg_type)
-    state = Helpers.force_clipboard_sync(state, yanked)
+    state = Helpers.put_register_and_sync(state, yanked, :yank, reg_type)
     %{state | workspace: MingaEditor.Session.State.transition_mode(state.workspace, :normal)}
   end
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :cmd_copy) when is_pid(buf) do
     {line, _col} = Buffer.cursor(buf)
     yanked = Buffer.content_on_lines(buf, line, line) <> "\n"
-    state = Helpers.put_register(state, yanked, :yank, :linewise)
-    Helpers.force_clipboard_sync(state, yanked)
+    Helpers.put_register_and_sync(state, yanked, :yank, :linewise)
   end
 
   def execute(
@@ -562,8 +560,7 @@ defmodule MingaEditor.Commands.Editing do
     else
       cursor = Buffer.cursor(buf)
       {yanked, reg_type} = cmd_visual_delete_text(buf, ms, cursor)
-      state = Helpers.put_register(state, yanked, :delete, reg_type)
-      state = Helpers.force_clipboard_sync(state, yanked)
+      state = Helpers.put_register_and_sync(state, yanked, :delete, reg_type)
       %{state | workspace: MingaEditor.Session.State.transition_mode(state.workspace, :normal)}
     end
   end
@@ -575,8 +572,7 @@ defmodule MingaEditor.Commands.Editing do
       {line, _col} = Buffer.cursor(buf)
       yanked = Buffer.content_on_lines(buf, line, line) <> "\n"
       Buffer.delete_lines(buf, line, line)
-      state = Helpers.put_register(state, yanked, :delete, :linewise)
-      Helpers.force_clipboard_sync(state, yanked)
+      Helpers.put_register_and_sync(state, yanked, :delete, :linewise)
     end
   end
 
