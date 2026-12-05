@@ -674,6 +674,13 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :reload, @file_io_call_timeout)
   end
 
+  @doc "Reconciles one external disk hint against current buffer state."
+  @spec reconcile_disk_change(GenServer.server(), String.t(), :native | :bulk) ::
+          :ignored | :unchanged | :reloaded | :conflict | {:error, term()}
+  def reconcile_disk_change(server, path, source) when source in [:native, :bulk] do
+    GenServer.call(server, {:external_change, path, source}, @file_io_call_timeout)
+  end
+
   @doc "Saves the buffer content to a specific file path."
   @spec save_as(GenServer.server(), String.t()) :: :ok | {:error, term()}
   def save_as(server, file_path) do
@@ -2551,6 +2558,27 @@ defmodule Minga.Buffer.Process do
     end
   end
 
+  def handle_call({:external_change, path, source}, _from, state) do
+    if not is_binary(state.file_path) or Path.expand(state.file_path) != Path.expand(path) or
+         BufState.mtime(state) == nil do
+      {:reply, :ignored, state}
+    else
+      baseline_metadata = {BufState.mtime(state), BufState.file_size(state)}
+      disk_metadata = Persistence.file_metadata(state, state.file_path)
+
+      cond do
+        disk_metadata == {nil, nil} ->
+          {:reply, :ignored, state}
+
+        source == :bulk and disk_metadata == baseline_metadata ->
+          {:reply, :unchanged, state}
+
+        true ->
+          external_change_reply(state, disk_metadata)
+      end
+    end
+  end
+
   def handle_call({:prepare_save_as, file_path, overwrite}, _from, state) do
     target = Path.expand(file_path)
     {:reply, prepare_save_intent(state, target, overwrite), state}
@@ -3869,8 +3897,45 @@ defmodule Minga.Buffer.Process do
 
   # Takes the file's text as the new saved text.
   # The difference is a history edit, never a reset (ADR-0012, decision 10).
+  defp external_change_reply(state, disk_metadata) do
+    case Persistence.read_content(state, state.file_path) do
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
+
+      {:ok, content} ->
+        external_change_content_reply(state, disk_metadata, content)
+    end
+  end
+
+  defp external_change_content_reply(state, disk_metadata, content) do
+    case Persistence.file_metadata(state, state.file_path) do
+      metadata when metadata != disk_metadata ->
+        {:reply, {:error, :stale}, state}
+
+      _ ->
+        unchanged? =
+          is_binary(BufState.file_hash(state)) and
+            Persistence.content_fingerprint(content) == BufState.file_hash(state)
+
+        cond do
+          unchanged? ->
+            {:reply, :unchanged, BufState.acknowledge_disk_metadata(state, disk_metadata)}
+
+          BufState.dirty?(state) ->
+            {:reply, :conflict, state}
+
+          true ->
+            {:reply, :reloaded, reload_text(state, content, disk_metadata),
+             {:continue, :retry_minga_waits}}
+        end
+    end
+  end
+
   @spec reload_text(state(), binary()) :: state()
-  defp reload_text(state, text) do
+  defp reload_text(state, text), do: reload_text(state, text, nil)
+
+  @spec reload_text(state(), binary(), {integer(), non_neg_integer()} | nil) :: state()
+  defp reload_text(state, text, metadata) do
     {line, col} = Document.cursor(state.document)
     new_buf = Document.new(text)
     line_count = Document.line_count(new_buf)
@@ -3890,7 +3955,7 @@ defmodule Minga.Buffer.Process do
     first_line = text |> String.split("\n", parts: 2) |> List.first("")
     filetype = Language.detect_filetype_from_content(state.file_path, first_line)
 
-    {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
+    {new_mtime, new_size} = metadata || Persistence.file_metadata(state, state.file_path)
 
     new_state = %{
       BufState.accept_saved_content(state, {new_mtime, new_size}, text)

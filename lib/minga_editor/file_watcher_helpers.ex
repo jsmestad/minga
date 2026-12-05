@@ -9,7 +9,6 @@ defmodule MingaEditor.FileWatcherHelpers do
   """
 
   alias Minga.Buffer
-  alias Minga.Buffer.State, as: BufState
   alias Minga.FileWatcher
   alias MingaEditor.BufferFileIdentity
   alias MingaEditor.EffectScheduler
@@ -19,6 +18,7 @@ defmodule MingaEditor.FileWatcherHelpers do
   alias MingaEditor.State.ModalOverlay.Conflict, as: ConflictPayload
 
   @type state :: EditorState.t()
+  @type change_source :: :native | :bulk
 
   @doc """
   Handles a file change notification from the file watcher.
@@ -27,21 +27,46 @@ defmodule MingaEditor.FileWatcherHelpers do
   dirty and whether the file actually changed on disk.
   """
   @spec handle_file_change(state(), String.t()) :: state()
-  def handle_file_change(state, path) do
+  def handle_file_change(state, path), do: handle_file_change(state, path, :native)
+
+  @spec handle_file_change(state(), String.t(), change_source()) :: state()
+  def handle_file_change(state, path, source) when source in [:native, :bulk] do
     case find_buffer_for_path(state, path) do
       nil ->
         state
 
       buf ->
-        case safe_buffer_state(buf) do
-          {:ok, buf_state} ->
-            {disk_mtime, disk_size} = file_stat(path)
-            handle_change(state, buf, path, buf_state, disk_mtime, disk_size)
+        case Buffer.reconcile_disk_change(buf, path, source) do
+          :reloaded ->
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              state,
+              "#{Path.basename(path)} reloaded (changed on disk)"
+            )
 
-          :unavailable ->
+          :conflict ->
+            state
+            |> MingaEditor.Shell.Traditional.ModalWorkflow.open(
+              {:conflict, ConflictPayload.new(buf, path)}
+            )
+            |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              "#{Path.basename(path)} changed on disk. [r]eload / [k]eep"
+            )
+
+          :ignored ->
+            state
+
+          :unchanged ->
+            state
+
+          {:error, reason} ->
+            Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
             state
         end
     end
+  catch
+    :exit, reason ->
+      Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
+      state
   end
 
   @doc "Restores the watcher subscriber and complete intent from the current editor snapshot."
@@ -147,95 +172,6 @@ defmodule MingaEditor.FileWatcherHelpers do
       state
   end
 
-  @spec handle_change(
-          state(),
-          pid(),
-          String.t(),
-          BufState.t(),
-          integer() | nil,
-          non_neg_integer() | nil
-        ) ::
-          state()
-  defp handle_change(state, _buf, _path, _buf_state, nil, _size), do: state
-
-  defp handle_change(state, buf, path, buf_state, disk_mtime, disk_size) do
-    handle_known_change(
-      state,
-      buf,
-      path,
-      disk_mtime,
-      disk_size,
-      BufState.mtime(buf_state),
-      BufState.file_size(buf_state),
-      BufState.dirty?(buf_state)
-    )
-  end
-
-  @spec handle_known_change(
-          state(),
-          pid(),
-          String.t(),
-          integer(),
-          non_neg_integer() | nil,
-          integer() | nil,
-          non_neg_integer() | nil,
-          boolean()
-        ) :: state()
-  defp handle_known_change(state, _buf, _path, _disk_mtime, _disk_size, nil, _saved_size, _dirty),
-    do: state
-
-  defp handle_known_change(state, _buf, _path, mtime, size, mtime, size, _dirty), do: state
-
-  defp handle_known_change(
-         state,
-         buf,
-         path,
-         _disk_mtime,
-         _disk_size,
-         _saved_mtime,
-         _saved_size,
-         false
-       ) do
-    Buffer.reload(buf)
-    name = Path.basename(path)
-
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
-      "#{name} reloaded (changed on disk)"
-    )
-  end
-
-  defp handle_known_change(
-         state,
-         buf,
-         path,
-         _disk_mtime,
-         _disk_size,
-         _saved_mtime,
-         _saved_size,
-         true
-       ) do
-    name = Path.basename(path)
-
-    state =
-      MingaEditor.Shell.Traditional.ModalWorkflow.open(
-        state,
-        {:conflict, ConflictPayload.new(buf, path)}
-      )
-
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
-      "#{name} changed on disk. [r]eload / [k]eep"
-    )
-  end
-
-  @spec safe_buffer_state(pid()) :: {:ok, BufState.t()} | :unavailable
-  defp safe_buffer_state(buf) do
-    {:ok, :sys.get_state(buf)}
-  catch
-    :exit, _ -> :unavailable
-  end
-
   @spec find_buffer_for_path(state(), String.t()) :: pid() | nil
   defp find_buffer_for_path(%{workspace: %{buffers: %{list: buffers}}}, path) do
     expanded = Path.expand(path)
@@ -247,13 +183,5 @@ defmodule MingaEditor.FileWatcherHelpers do
         :exit, _ -> false
       end
     end)
-  end
-
-  @spec file_stat(String.t()) :: {integer() | nil, non_neg_integer() | nil}
-  defp file_stat(path) do
-    case File.stat(path, time: :posix) do
-      {:ok, %{mtime: mtime, size: size}} -> {mtime, size}
-      {:error, _} -> {nil, nil}
-    end
   end
 end

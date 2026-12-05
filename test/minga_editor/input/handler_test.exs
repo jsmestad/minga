@@ -41,10 +41,12 @@ defmodule MingaEditor.Input.HandlerTest do
       assert {:passthrough, _} = ConflictPrompt.handle_key(state, ?j, 0)
     end
 
-    test "handles 'r' key during conflict by reloading" do
-      state = base_state()
+    test "handles 'r' key during conflict by reloading", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "reload.txt")
+      File.write!(path, "hello\nworld")
+      state = base_state(buffer_opts: [file_path: path])
       buf = state.workspace.buffers.active
-      state = ModalWorkflow.open(state, {:conflict, ConflictPayload.new(buf, "/tmp/test.txt")})
+      state = ModalWorkflow.open(state, {:conflict, ConflictPayload.new(buf, path)})
 
       assert {:handled, new_state} = ConflictPrompt.handle_key(state, ?r, 0)
       refute ModalOverlay.match(new_state.shell_runtime.state.modal, :conflict)

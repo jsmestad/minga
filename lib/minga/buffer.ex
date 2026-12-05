@@ -731,6 +731,10 @@ defmodule Minga.Buffer do
   @doc "Acknowledge the current disk metadata after keeping local edits during a file-change conflict."
   @spec acknowledge_disk_change(t()) :: :ok
   defdelegate acknowledge_disk_change(server), to: BufferProcess
+  @doc "Reconciles one external disk hint against current buffer state."
+  @spec reconcile_disk_change(t(), String.t(), :native | :bulk) ::
+          :ignored | :unchanged | :reloaded | :conflict | {:error, term()}
+  defdelegate reconcile_disk_change(server, path, source), to: BufferProcess
 
   @doc "Find and replace the first occurrence of `old_text` with `new_text`, attributed to `source`."
   @spec find_and_replace(
