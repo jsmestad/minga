@@ -24,11 +24,11 @@ defmodule MingaEditor.Journeys.ConversationComparisonTest do
     local = text("local")
     remote = text("remote")
     assert :ok = Buffer.insert_text(ctx.buffer, local)
-    captured = Buffer.content(ctx.buffer)
+    captured = Buffer.text_snapshot(ctx.buffer)
     from = editor_state(ctx)
     author = Buffer.author_at(ctx.buffer, {1, 0})
     cursor = Buffer.cursor(ctx.buffer)
-    proposal = %{buffer: ctx.buffer, path: path, local_content: captured, content: remote}
+    proposal = %{buffer: ctx.buffer, snapshot: captured, content: remote}
 
     row =
       from
@@ -42,7 +42,7 @@ defmodule MingaEditor.Journeys.ConversationComparisonTest do
     assert Buffer.read_only?(comparison)
     assert Buffer.content(comparison) =~ "-local line 90"
     assert Buffer.content(comparison) =~ "+remote line 90"
-    assert Buffer.content(ctx.buffer) == captured
+    assert Buffer.content(ctx.buffer) == captured.content
     assert Buffer.dirty?(ctx.buffer)
     assert Buffer.author_at(ctx.buffer, {1, 0}) == author
     assert File.read!(path) == "unchanged disk"

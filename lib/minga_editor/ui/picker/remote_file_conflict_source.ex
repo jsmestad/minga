@@ -4,11 +4,11 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
   @behaviour MingaEditor.UI.Picker.Source
 
   alias Minga.Buffer
+  alias Minga.Buffer.TextSnapshot
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
-
-  @type action :: :reload | :keep | :show_diff
 
   @impl true
   @spec title() :: String.t()
@@ -18,27 +18,25 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
   @spec candidates(Context.t()) :: [Item.t()]
   def candidates(%Context{
         picker_ui: %{
-          context: %{buffer: buffer, path: path, local_content: local, content: content}
+          context: %{
+            buffer: buffer,
+            snapshot: %TextSnapshot{file_path: path, content: local} = snapshot,
+            content: content
+          }
         }
       })
       when is_pid(buffer) and is_binary(path) and is_binary(local) and is_binary(content) do
     [
-      item(
-        :reload,
-        buffer,
-        path,
-        content,
-        "Reload, discard my changes",
-        "Replace the buffer with the agent's version"
-      ),
-      item(
-        :keep,
-        buffer,
-        path,
-        content,
-        "Keep editing",
-        "Keep local edits; save will check for conflicts"
-      ),
+      %Item{
+        id: {:remote_conflict_reload, buffer, TextSnapshot.identity(snapshot), content},
+        label: "Reload, discard my changes",
+        description: "Replace the buffer with the agent's version"
+      },
+      %Item{
+        id: {:remote_conflict_keep, path},
+        label: "Keep editing",
+        description: "Keep local edits; save will check for conflicts"
+      },
       %Item{
         id: {:remote_conflict_diff, buffer, path, local, content},
         label: "Show diff",
@@ -51,13 +49,23 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
 
   @impl true
   @spec on_select(Item.t(), EditorState.t()) :: EditorState.t()
-  def on_select(%Item{id: {:remote_conflict, :reload, buffer, path, content}}, state) do
-    Buffer.accept_saved_content(buffer, content)
+  def on_select(
+        %Item{id: {:remote_conflict_reload, buffer, {path, _, _} = identity, content}},
+        state
+      ) do
+    case Buffer.reload_if_offered(buffer, identity, content) do
+      :ok ->
+        NoticeWorkflow.publish(state, "Reloaded #{Path.basename(path)} from remote")
 
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
-      "Reloaded #{Path.basename(path)} from remote"
-    )
+      {:error, :stale} ->
+        NoticeWorkflow.publish(
+          state,
+          "The file changed again. Save again to review the current conflict."
+        )
+
+      {:error, reason} ->
+        NoticeWorkflow.publish(state, "Remote reload failed: #{inspect(reason)}")
+    end
   catch
     :exit, reason ->
       MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
@@ -66,7 +74,7 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
       )
   end
 
-  def on_select(%Item{id: {:remote_conflict, :keep, _buffer, path, _content}}, state) do
+  def on_select(%Item{id: {:remote_conflict_keep, path}}, state) do
     MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
       state,
       "Keeping local edits for #{Path.basename(path)}; save will check for conflicts"
@@ -93,14 +101,5 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
         state,
         "The remote file is no longer available"
       )
-  end
-
-  @spec item(action(), pid(), String.t(), String.t(), String.t(), String.t()) :: Item.t()
-  defp item(action, buffer, path, content, label, description) do
-    %Item{
-      id: {:remote_conflict, action, buffer, path, content},
-      label: label,
-      description: description
-    }
   end
 end

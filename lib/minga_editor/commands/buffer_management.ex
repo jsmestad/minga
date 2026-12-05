@@ -3238,9 +3238,9 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   @spec handle_remote_file_changed_on_save(state(), GenServer.server(), node()) :: state()
   defp handle_remote_file_changed_on_save(state, buf, remote_node) do
-    path = Buffer.file_path(buf)
+    snapshot = Buffer.text_snapshot(buf)
 
-    case read_remote_conflict_content(remote_node, path) do
+    case read_remote_conflict_content(remote_node, snapshot.file_path) do
       {:ok, content} ->
         state
         |> NoticeWorkflow.publish(
@@ -3248,8 +3248,7 @@ defmodule MingaEditor.Commands.BufferManagement do
         )
         |> PickerUI.open(MingaEditor.UI.Picker.RemoteFileConflictSource, %{
           buffer: buf,
-          path: path,
-          local_content: Buffer.content(buf),
+          snapshot: snapshot,
           content: content
         })
 
