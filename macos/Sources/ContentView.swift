@@ -583,6 +583,7 @@ public struct ContentView<EditorSurface: View>: View {
     @ViewBuilder let makeEditorSurface: () -> EditorSurface
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
 
     @State private var rightPaneHeight: CGFloat = 600
     @State private var workspaceWidth: CGFloat = 800
@@ -943,7 +944,10 @@ public struct ContentView<EditorSurface: View>: View {
         let peek = input.subagentPeekState
         let pane = peek.metadata.pane
         let pitch = geometry.cellHeight
-        return GeometryReader { _ in
+        return GeometryReader { viewport in
+            let outsets = geometry.conversationHeaderOutsets(
+                for: rect, viewportWidth: viewport.size.width, displayScale: displayScale
+            )
             ZStack(alignment: .topLeading) {
                 AgentChatView(
                     state: input.agentChatState,
@@ -957,6 +961,31 @@ public struct ContentView<EditorSurface: View>: View {
                     height: CGFloat(rect.height) * pitch
                 )
                 .clipped()
+                // Extend only the header paint, after clipping the cell-sized conversation.
+                .overlayPreferenceValue(AgentChatHeaderBoundsKey.self) { bounds in
+                    if let bounds, outsets.left > 0 || outsets.right > 0 {
+                        GeometryReader { proxy in
+                            let header = proxy[bounds]
+                            ZStack(alignment: .topLeading) {
+                                if outsets.left > 0 {
+                                    AgentChatHeaderView.Surface()
+                                        .frame(width: outsets.left, height: header.height)
+                                        .offset(x: header.minX, y: header.minY)
+                                }
+                                if outsets.right > 0 {
+                                    AgentChatHeaderView.Surface()
+                                        .frame(width: outsets.right, height: header.height)
+                                        .offset(x: outsets.left + header.maxX, y: header.minY)
+                                }
+                            }
+                            .frame(width: proxy.size.width + outsets.left + outsets.right, height: proxy.size.height, alignment: .topLeading)
+                            .clipped()
+                            .offset(x: -outsets.left)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
                 .offset(
                     x: CGFloat(rect.col) * geometry.cellWidth,
                     y: CGFloat(rect.row) * pitch

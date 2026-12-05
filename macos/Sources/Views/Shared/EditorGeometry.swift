@@ -8,6 +8,7 @@
 /// The app builds these plain values and injects them, so `ContentView` renders
 /// in Xcode's canvas.
 
+import MingaProtocol
 import SwiftUI
 
 /// Editor surface geometry the chrome needs to position overlays.
@@ -28,6 +29,8 @@ public struct EditorGeometry: Equatable, Sendable {
     public var gutterRightGap: CGFloat
     public var actMenuGridCellSize: CGSize?
     public var presentedCaret: CGRect?
+    /// The committed dividers, or nil before there is an editor snapshot.
+    public var verticalSeparators: [Wire.VerticalSeparator]?
 
     public init(
         cellWidth: CGFloat,
@@ -37,7 +40,8 @@ public struct EditorGeometry: Equatable, Sendable {
         gutterLeftMargin: CGFloat,
         gutterRightGap: CGFloat,
         actMenuGridCellSize: CGSize? = nil,
-        presentedCaret: CGRect? = nil
+        presentedCaret: CGRect? = nil,
+        verticalSeparators: [Wire.VerticalSeparator]? = nil
     ) {
         self.cellWidth = cellWidth
         self.cellHeight = cellHeight
@@ -47,6 +51,27 @@ public struct EditorGeometry: Equatable, Sendable {
         self.gutterRightGap = gutterRightGap
         self.actMenuGridCellSize = actMenuGridCellSize
         self.presentedCaret = presentedCaret
+        self.verticalSeparators = verticalSeparators
+    }
+
+    /// Paint space outside a conversation's cell rect, without moving its content.
+    func conversationHeaderOutsets(
+        for rect: GUICellRect, viewportWidth: CGFloat, displayScale: CGFloat
+    ) -> (left: CGFloat, right: CGFloat) {
+        guard let verticalSeparators else { return (0, 0) }
+        let endColumn = Int(rect.col) + Int(rect.width)
+        var left: CGFloat = 0
+        var right = max(0, viewportWidth - CGFloat(endColumn) * cellWidth)
+        for divider in verticalSeparators where divider.startRow <= rect.row && rect.row <= divider.endRow {
+            if Int(divider.col) + 1 == Int(rect.col) {
+                // The split reserves a cell, but Metal paints only its first device pixel.
+                left = max(0, cellWidth - 1 / displayScale)
+            } else if Int(divider.col) == endColumn {
+                // An interior pane stops where the next divider starts.
+                right = 0
+            }
+        }
+        return (left, right)
     }
 
     /// Canvas-preview geometry with plausible metrics for a Metal-free preview.

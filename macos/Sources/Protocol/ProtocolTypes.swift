@@ -1353,7 +1353,7 @@ public enum Wire {
     // MARK: - Split separators
 
     /// A vertical split separator line.
-    public struct VerticalSeparator: Sendable {
+    public struct VerticalSeparator: Equatable, Sendable {
         public let col: UInt16
         public let startRow: UInt16
         public let endRow: UInt16
