@@ -2,12 +2,13 @@ defmodule Minga.Git.MergeConflict do
   @moduledoc """
   Pure parsing and replacement helpers for Git merge conflict markers.
 
-  The parser recognizes standard two-way conflicts and diff3 conflicts with a `|||||||` base section. It returns complete regions only, so callers never render an action row for a malformed or partially typed conflict block.
+  The parser recognizes two-way and diff3 conflicts with markers at least seven characters wide. All delimiters in a region must match the width of its opening marker. It returns complete regions only, so callers never render an action row for a malformed or partially typed conflict block.
   """
 
   alias Minga.Buffer.Conflict
   alias Minga.Git.MergeConflict.Region
   alias Minga.Git.MergeConflict.Entry
+  alias Minga.Git.MergeConflict.Marker
 
   @type choice :: Conflict.choice()
 
@@ -15,9 +16,9 @@ defmodule Minga.Git.MergeConflict do
   @typep side :: {marker_position(), [String.t()]}
   @typep phase ::
            :outside
-           | {:current, marker_position()}
-           | {:base, side(), marker_position()}
-           | {:incoming, side(), side() | nil, non_neg_integer()}
+           | {:current, pos_integer(), marker_position()}
+           | {:base, pos_integer(), side(), marker_position()}
+           | {:incoming, pos_integer(), side(), side() | nil, non_neg_integer()}
 
   @doc "Parses merge conflict regions from full buffer content."
   @spec parse(String.t()) :: [Region.t()]
@@ -138,39 +139,32 @@ defmodule Minga.Git.MergeConflict do
   @spec scan([String.t()], non_neg_integer(), phase(), [String.t()], [Region.t()]) :: [Region.t()]
   defp scan([], _line, _phase, _side, regions), do: regions
 
-  defp scan(["<<<<<<<" <> label | rest], line, :outside, [], regions) do
-    scan(rest, line + 1, {:current, {line, label}}, [], regions)
-  end
-
-  defp scan([_ | rest], line, :outside, [], regions),
-    do: scan(rest, line + 1, :outside, [], regions)
-
-  defp scan(["|||||||" <> label | rest], line, {:current, start}, current, regions) do
-    scan(rest, line + 1, {:base, {start, current}, {line, label}}, [], regions)
-  end
-
-  defp scan(["=======" <> _ | rest], line, {:current, start}, current, regions) do
-    scan(rest, line + 1, {:incoming, {start, current}, nil, line}, [], regions)
-  end
-
-  defp scan(["=======" <> _ | rest], line, {:base, current, marker}, base, regions) do
-    scan(rest, line + 1, {:incoming, current, {marker, base}, line}, [], regions)
-  end
-
-  defp scan(
-         [">>>>>>>" <> label | rest],
-         line,
-         {:incoming, current, base, separator},
-         incoming,
-         regions
-       ) do
-    region = complete_region(current, base, separator, {{line, label}, incoming})
-    scan(rest, line + 1, :outside, [], [region | regions])
-  end
-
-  # A prefix that does not end the active section is ordinary body text.
   defp scan([text | rest], line, phase, side, regions) do
-    scan(rest, line + 1, phase, [text | side], regions)
+    # A marker of a different width, or one that does not end the active
+    # section, is ordinary body text.
+    case {phase, Marker.classify(text)} do
+      {:outside, {:start, width, label}} ->
+        scan(rest, line + 1, {:current, width, {line, label}}, [], regions)
+
+      {:outside, _} ->
+        scan(rest, line + 1, :outside, [], regions)
+
+      {{:current, width, start}, {:base, width, label}} ->
+        scan(rest, line + 1, {:base, width, {start, side}, {line, label}}, [], regions)
+
+      {{:current, width, start}, {:separator, width, _}} ->
+        scan(rest, line + 1, {:incoming, width, {start, side}, nil, line}, [], regions)
+
+      {{:base, width, current, base_marker}, {:separator, width, _}} ->
+        scan(rest, line + 1, {:incoming, width, current, {base_marker, side}, line}, [], regions)
+
+      {{:incoming, width, current, base, separator}, {:end, width, label}} ->
+        region = complete_region(current, base, separator, {{line, label}, side})
+        scan(rest, line + 1, :outside, [], [region | regions])
+
+      _ ->
+        scan(rest, line + 1, phase, [text | side], regions)
+    end
   end
 
   @spec complete_region(side(), side() | nil, non_neg_integer(), side()) :: Region.t()

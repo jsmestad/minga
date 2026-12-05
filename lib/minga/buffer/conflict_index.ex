@@ -9,9 +9,9 @@ defmodule Minga.Buffer.ConflictIndex do
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.Lines
   alias Minga.Git.MergeConflict.Entry
+  alias Minga.Git.MergeConflict.Marker
 
-  @type marker_kind :: :start | :base | :separator | :end
-  @type marker :: {line :: non_neg_integer(), marker_kind()}
+  @type marker :: {line :: non_neg_integer(), {Marker.kind(), pos_integer()}}
 
   @enforce_keys [:markers, :entries]
   defstruct markers: [], entries: []
@@ -87,10 +87,18 @@ defmodule Minga.Buffer.ConflictIndex do
   @spec do_parse_entries(Document.t(), [marker()], [Entry.t()]) :: [Entry.t()]
   defp do_parse_entries(_document, [], acc), do: acc
 
-  defp do_parse_entries(document, [{start_line, :start} | rest], acc) do
-    case find_separator(rest, nil) do
+  defp do_parse_entries(document, [{start_line, {:start, width}} | rest], acc) do
+    case find_separator(rest, width, nil) do
       {:ok, base_line, separator_line, after_separator} ->
-        finish_entry(document, start_line, base_line, separator_line, after_separator, rest, acc)
+        finish_entry(
+          document,
+          {start_line, width},
+          base_line,
+          separator_line,
+          after_separator,
+          rest,
+          acc
+        )
 
       :error ->
         acc
@@ -100,37 +108,48 @@ defmodule Minga.Buffer.ConflictIndex do
   defp do_parse_entries(document, [_marker | rest], acc),
     do: do_parse_entries(document, rest, acc)
 
-  @spec find_separator([marker()], non_neg_integer() | nil) ::
+  @spec find_separator([marker()], pos_integer(), non_neg_integer() | nil) ::
           {:ok, non_neg_integer() | nil, non_neg_integer(), [marker()]} | :error
-  defp find_separator([], _base_line), do: :error
+  defp find_separator([], _width, _base_line), do: :error
 
-  defp find_separator([{line, :separator} | rest], base_line),
+  defp find_separator([{line, {:separator, width}} | rest], width, base_line),
     do: {:ok, base_line, line, rest}
 
-  defp find_separator([{line, :base} | rest], nil), do: find_separator(rest, line)
-  defp find_separator([_marker | rest], base_line), do: find_separator(rest, base_line)
+  defp find_separator([{line, {:base, width}} | rest], width, nil),
+    do: find_separator(rest, width, line)
+
+  defp find_separator([_marker | rest], width, base_line),
+    do: find_separator(rest, width, base_line)
 
   @spec finish_entry(
           Document.t(),
-          non_neg_integer(),
+          {non_neg_integer(), pos_integer()},
           non_neg_integer() | nil,
           non_neg_integer(),
           [marker()],
           [marker()],
           [Entry.t()]
         ) :: [Entry.t()]
-  defp finish_entry(document, start_line, base_line, separator_line, after_separator, rest, acc) do
-    case Enum.find(after_separator, fn {_line, kind} -> kind == :end end) do
-      {end_line, :end} ->
+  defp finish_entry(
+         document,
+         {start_line, width},
+         base_line,
+         separator_line,
+         after_separator,
+         rest,
+         acc
+       ) do
+    case Enum.find(after_separator, fn {_line, marker} -> marker == {:end, width} end) do
+      {end_line, {:end, ^width}} ->
         entry =
           Entry.new(
             start_line,
             base_line,
             separator_line,
             end_line,
-            marker_label(document, start_line, "<<<<<<<"),
-            optional_marker_label(document, base_line, "|||||||"),
-            marker_label(document, end_line, ">>>>>>>")
+            marker_label(document, start_line, width),
+            optional_marker_label(document, base_line, width),
+            marker_label(document, end_line, width)
           )
 
         remaining = Enum.drop_while(rest, fn {line, _kind} -> line <= end_line end)
@@ -151,7 +170,7 @@ defmodule Minga.Buffer.ConflictIndex do
     window_size = window_before + min(size - gap, @marker_prefix_bytes)
     first_bytes = Document.slice_byte_range(document, 0, min(size, @marker_prefix_bytes))
 
-    marker_kind(first_bytes) != nil or
+    marker_prefix?(first_bytes) or
       line_start_marker?(Document.slice_byte_range(document, 0, gap)) or
       line_start_marker?(Document.slice_byte_range(document, gap, size - gap)) or
       line_start_marker?(Document.slice_byte_range(document, gap - window_before, window_size))
@@ -161,18 +180,16 @@ defmodule Minga.Buffer.ConflictIndex do
   defp line_start_marker?(segment),
     do: Enum.any?(@line_start_marker_patterns, &(:binary.match(segment, &1) != :nomatch))
 
-  @spec marker_label(Document.t(), non_neg_integer(), String.t()) :: String.t()
-  defp marker_label(document, line, prefix) do
-    document
-    |> Lines.fetch(line)
-    |> String.replace_prefix(prefix, "")
-    |> String.trim()
+  @spec marker_label(Document.t(), non_neg_integer(), pos_integer()) :: String.t()
+  defp marker_label(document, line, width) do
+    <<_marker::binary-size(^width), label::binary>> = Lines.fetch(document, line)
+    String.trim(label)
   end
 
-  @spec optional_marker_label(Document.t(), non_neg_integer() | nil, String.t()) ::
+  @spec optional_marker_label(Document.t(), non_neg_integer() | nil, pos_integer()) ::
           String.t() | nil
-  defp optional_marker_label(_document, nil, _prefix), do: nil
-  defp optional_marker_label(document, line, prefix), do: marker_label(document, line, prefix)
+  defp optional_marker_label(_document, nil, _width), do: nil
+  defp optional_marker_label(document, line, width), do: marker_label(document, line, width)
 
   @spec marker_lines(Document.t(), non_neg_integer(), non_neg_integer()) :: [marker()]
   defp marker_lines(document, first, last) do
@@ -186,18 +203,20 @@ defmodule Minga.Buffer.ConflictIndex do
       count = min(size - start, @marker_prefix_bytes)
       prefix = Document.slice_byte_range(document, start, count)
 
-      case marker_kind(prefix) do
+      marker = if marker_prefix?(prefix), do: Marker.classify(Lines.fetch(document, line))
+
+      case marker do
+        {kind, width, _label} -> [{line, {kind, width}} | markers]
         nil -> markers
-        kind -> [{line, kind} | markers]
       end
     end)
     |> Enum.reverse()
   end
 
-  @spec marker_kind(String.t()) :: marker_kind() | nil
-  for {kind, prefix} <- @marker_prefixes do
-    defp marker_kind(unquote(prefix) <> _rest), do: unquote(kind)
+  @spec marker_prefix?(String.t()) :: boolean()
+  for {_kind, prefix} <- @marker_prefixes do
+    defp marker_prefix?(unquote(prefix)), do: true
   end
 
-  defp marker_kind(_line), do: nil
+  defp marker_prefix?(_line), do: false
 end

@@ -92,6 +92,7 @@ defmodule Minga.Credo.DependencyDirectionCheck do
     "Minga.RenderModel",
     "Minga.Diagnostics.Diagnostic",
     "Minga.Git.MergeConflict.Entry",
+    "Minga.Git.MergeConflict.Marker",
     "Minga.Git.ReviewIdentity",
     "Minga.Language.Highlight.InjectionRange",
     "Minga.Language.Highlight.LineSpans",
