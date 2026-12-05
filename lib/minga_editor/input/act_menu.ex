@@ -25,21 +25,25 @@ defmodule MingaEditor.Input.ActMenu do
   @spec presented_key(State.t(), pos_integer(), non_neg_integer(), non_neg_integer(), boolean()) ::
           State.t()
   def presented_key(state, offer, cp, mods, visible?) do
-    with %ActMenu{} = menu <- ActMenuWorkflow.current(state),
-         true <- ActMenu.owns_bound_key?(menu, offer) do
-      route_key(state, menu, cp, mods, visible?)
-    else
-      _ -> state
+    case bound_menu(state, offer) do
+      nil -> state
+      menu -> route_key(state, menu, cp, mods, visible?)
     end
   end
 
   @spec presented_text(State.t(), pos_integer(), String.t()) :: State.t()
   def presented_text(state, offer, text) do
-    with %ActMenu{} = menu <- ActMenuWorkflow.current(state),
-         true <- ActMenu.owns_bound_key?(menu, offer) do
-      ActMenuWorkflow.replace(state, ActMenu.filter(menu, text))
-    else
-      _ -> state
+    case bound_menu(state, offer) do
+      nil -> state
+      menu -> ActMenuWorkflow.replace(state, ActMenu.filter(menu, text))
+    end
+  end
+
+  @spec bound_menu(State.t(), pos_integer()) :: ActMenu.t() | nil
+  defp bound_menu(state, offer) do
+    case ActMenuWorkflow.current(state) do
+      nil -> nil
+      menu -> if ActMenu.owns_bound_key?(menu, offer), do: menu
     end
   end
 

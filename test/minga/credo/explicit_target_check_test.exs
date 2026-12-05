@@ -231,6 +231,9 @@ defmodule Minga.Credo.ExplicitTargetCheckTest do
     for {opcode, payload, triggers} <- [
           {:gui_action_act_menu_action, "<<offer::64, id::16>>", []},
           {:gui_action_act_menu_action, "<<offer::64, index::16>>", ["index"]},
+          {:gui_action_act_menu_action, "<<offer::64, id::16, visible>>", []},
+          {:gui_action_act_menu_action, "<<offer::64, index::16, visible>>", ["index"]},
+          {:gui_action_act_menu_action, "<<offer::32, id::16, visible>>", ["id"]},
           {:gui_action_hover_open_action, "<<offer::64, id::16>>", []},
           {:gui_action_hover_open_action, "<<offer::64, index::16>>", ["index"]},
           {:gui_action_hover_open_action, "<<offer::32, id::16>>", ["id"]},
