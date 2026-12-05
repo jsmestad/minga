@@ -286,7 +286,7 @@ defmodule MingaEditor.KeyDispatch do
 
       {{name, motion} = prepared, state}
       when name in [:delete_motion, :change_motion, :yank_motion] and
-             motion in [:document_start, :document_end] ->
+             motion in [:document_start, :document_end, :line_start, :first_non_blank] ->
         admit_committed_operator(new_mode, prepared, mode_state, state)
 
       {{name, {:goto_line, _}} = prepared, state}

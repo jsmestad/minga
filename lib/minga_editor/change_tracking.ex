@@ -123,6 +123,16 @@ defmodule MingaEditor.ChangeTracking do
   defp update_recorder(rec, :operator_pending, :normal, [], _key),
     do: ChangeRecorder.cancel_recording(rec)
 
+  # A successful yank is not an edit; keep the prior dot-repeat recording.
+  defp update_recorder(rec, :operator_pending, :normal, [command | _], _key)
+       when elem(command, 0) in [
+              :yank_motion,
+              :yank_motion_counted,
+              :yank_lines_counted,
+              :yank_text_object
+            ],
+       do: ChangeRecorder.cancel_recording(rec)
+
   defp update_recorder(rec, :operator_pending, :normal, _commands, key) do
     rec
     |> ChangeRecorder.start_recording_if_not()

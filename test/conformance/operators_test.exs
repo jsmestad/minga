@@ -331,13 +331,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two",
       cursor: %{line: 0, col: 4},
       keys: "d0",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes to column 0 with the wrong span.",
-        failures: [:content, :register],
-        actual: %{content: "wo", register: "one t"}
-      }
+      compare: @compare
     },
     %{
       name: "d caret deletes to first nonblank",
@@ -345,15 +339,52 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "  one two",
       cursor: %{line: 0, col: 6},
       keys: "d^",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes to first nonblank with the wrong span.",
-        failures: [:content, :register],
-        actual: %{content: "  wo", register: "one t"}
-      }
+      compare: @compare
     }
   ]
+
+  @scenarios @scenarios ++
+               (for {keys, content, col} <- [
+                      {"c0X<Esc>", "one two", 4},
+                      {"y0", "one two", 4},
+                      {"c^X<Esc>", "  one two", 6},
+                      {"y^", "  one two", 6},
+                      {"d^", " \t one two", 1},
+                      {"c^X<Esc>", " \t one two", 1},
+                      {"y^", " \t one two", 1},
+                      {"yyd0", "one two", 0},
+                      {"yyc0X<Esc>", "one two", 0},
+                      {"yyy0", "one two", 0},
+                      {"yy^d^", "  one two", 0},
+                      {"yy^c^X<Esc>", "  one two", 0},
+                      {"yy^y^", "  one two", 0},
+                      {"d0", "\nnext", 0},
+                      {"c^X<Esc>", "\nnext", 0},
+                      {"y^", "\nnext", 0},
+                      {"d^", " \t  \nnext", 0},
+                      {"y^", " \t  \nnext", 1},
+                      {"c^X<Esc>", " \t  \nnext", 3},
+                      {"2d0", "one two\nnext", 4},
+                      {"2d3^", "  one two\nnext", 6},
+                      {"c3^X<Esc>", "  one two\nnext", 6},
+                      {"2y0", "one two\nnext", 4},
+                      {"d0", "é界 λ", 6},
+                      {"c^X<Esc>", " \té界 λ", 8},
+                      {"y0", "é界 λ", 6},
+                      {"d0j$.", "one two\nfour five", 4},
+                      {"d^j$.", "  one two\n  four five", 6},
+                      {"c0X<Esc>j$.", "one two\nfour five", 4},
+                      {"x0d0w.", "one two", 0}
+                    ] do
+                  %{
+                    name: "#{keys} on #{inspect(content)} at byte #{col}",
+                    type: :operator,
+                    content: content,
+                    cursor: %{line: 0, col: col},
+                    keys: keys,
+                    compare: @compare
+                  }
+                end)
 
   @spec scenarios() :: [Minga.Test.NeovimOracle.scenario()]
   def scenarios, do: @scenarios

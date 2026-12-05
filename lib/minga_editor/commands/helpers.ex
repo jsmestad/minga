@@ -534,7 +534,7 @@ defmodule MingaEditor.Commands.Helpers do
   end
 
   def apply_operator_motion(buf, state, motion, action)
-      when motion in [:document_start, :document_end] do
+      when motion in [:document_start, :document_end, :line_start, :first_non_blank] do
     committed_operator_state(buf, state, motion, action)
   end
 
@@ -623,10 +623,21 @@ defmodule MingaEditor.Commands.Helpers do
     do: apply_counted_linewise(buf, state, first, 0, last, action)
 
   @doc "Applies an operator atomically and publishes register text only from its committed range."
-  @spec apply_committed_operator(pid(), state(), char_search() | file_jump(), operator_action()) ::
+  @spec apply_committed_operator(
+          pid(),
+          state(),
+          char_search() | file_jump() | Line.origin_motion(),
+          operator_action()
+        ) ::
           {:ok, state()} | {:error, state()}
   def apply_committed_operator(buf, state, {:char_search, dir, char, count, kind}, action) do
     result = Buffer.apply_char_operator(buf, dir, char, count, kind, action)
+    publish_operator_result(buf, state, result, action, :charwise)
+  end
+
+  def apply_committed_operator(buf, state, motion, action)
+      when motion in [:line_start, :first_non_blank] do
+    result = Buffer.apply_line_origin_operator(buf, motion, action)
     publish_operator_result(buf, state, result, action, :charwise)
   end
 
@@ -667,7 +678,12 @@ defmodule MingaEditor.Commands.Helpers do
     end
   end
 
-  @spec committed_operator_state(pid(), state(), char_search() | file_jump(), operator_action()) ::
+  @spec committed_operator_state(
+          pid(),
+          state(),
+          char_search() | file_jump() | Line.origin_motion(),
+          operator_action()
+        ) ::
           state()
   defp committed_operator_state(buf, state, motion, action) do
     case apply_committed_operator(buf, state, motion, action) do

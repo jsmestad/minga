@@ -70,6 +70,7 @@ defmodule Minga.Buffer.Process do
   alias Minga.Core.PositionEncoding
   alias Minga.Core.Unicode
   alias Minga.Editing.Motion.Char
+  alias Minga.Editing.Motion.Line
   alias Minga.Editing.TextObject
   alias Minga.Events
   alias Minga.Git.MergeConflict
@@ -1637,6 +1638,17 @@ defmodule Minga.Buffer.Process do
         ) :: char_operator_result()
   def apply_char_operator(server, direction, char, count, kind, action) do
     GenServer.call(server, {:apply_char_operator, direction, char, count, kind, action})
+  end
+
+  @doc "Resolves and applies an exclusive line-origin operator in the buffer owner."
+  @spec apply_line_origin_operator(
+          GenServer.server(),
+          Line.origin_motion(),
+          :delete | :change | :yank
+        ) ::
+          char_operator_result()
+  def apply_line_origin_operator(server, motion, action) do
+    GenServer.call(server, {:apply_line_origin_operator, motion, action})
   end
 
   @doc "Resolves and operates on the addressed file lines using the buffer's current document."
@@ -3618,18 +3630,16 @@ defmodule Minga.Buffer.Process do
         kind
       )
 
-    case range do
-      :no_motion ->
-        {:reply, :no_motion, state}
+    commit_char_operator_range(state, range, action)
+  end
 
-      :empty ->
-        {:reply, {:ok, :empty}, break_operator_coalescing(state)}
+  def handle_call({:apply_line_origin_operator, _, action}, _from, %{read_only: true} = state)
+      when action != :yank,
+      do: {:reply, {:error, :read_only}, state}
 
-      {:charwise, first, last} ->
-        text = Document.content_between_inclusive(state.document, first, last)
-        state = apply_char_operator_range(break_operator_coalescing(state), action, first, last)
-        {:reply, {:ok, text, first, last}, state}
-    end
+  def handle_call({:apply_line_origin_operator, motion, action}, _from, state) do
+    range = Line.origin_operator_range(state.document, Document.cursor(state.document), motion)
+    commit_char_operator_range(state, range, action)
   end
 
   def handle_call({:apply_file_jump_operator, _, action, _}, _from, %{read_only: true} = state)
@@ -7261,6 +7271,20 @@ defmodule Minga.Buffer.Process do
   @spec break_operator_coalescing(state()) :: state()
   defp break_operator_coalescing(state) do
     %{state | undo_history: UndoHistory.break_coalescing(state.undo_history)}
+  end
+
+  @spec commit_char_operator_range(state(), Char.operator_range(), :delete | :change | :yank) ::
+          {:reply, char_operator_result(), state()}
+  defp commit_char_operator_range(state, :no_motion, _action),
+    do: {:reply, :no_motion, state}
+
+  defp commit_char_operator_range(state, :empty, _action),
+    do: {:reply, {:ok, :empty}, break_operator_coalescing(state)}
+
+  defp commit_char_operator_range(state, {:charwise, first, last}, action) do
+    text = Document.content_between_inclusive(state.document, first, last)
+    state = apply_char_operator_range(break_operator_coalescing(state), action, first, last)
+    {:reply, {:ok, text, first, last}, state}
   end
 
   @spec apply_char_operator_range(

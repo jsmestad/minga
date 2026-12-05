@@ -77,6 +77,18 @@ defmodule Minga.Conformance.DotRepeatTest do
     }
   ]
 
+  @scenarios @scenarios ++
+               (for yank <- ["y0", "y^", "yw", "2yw", "yy", "yiw"] do
+                  %{
+                    name: "#{yank} preserves the last edit for dot repeat",
+                    type: :operator,
+                    content: "one two three\nfour five",
+                    cursor: %{line: 0, col: 0},
+                    keys: "iX<Esc>w#{yank}j0.",
+                    compare: @compare
+                  }
+                end)
+
   @spec scenarios() :: [Minga.Test.NeovimOracle.scenario()]
   def scenarios, do: @scenarios
 
