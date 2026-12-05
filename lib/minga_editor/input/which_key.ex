@@ -159,15 +159,6 @@ defmodule MingaEditor.Input.WhichKey do
   @spec dismiss_completion(state()) :: state()
   defp dismiss_completion(state), do: MingaEditor.CompletionHandling.dismiss(state)
 
-  # An operator waiting for its motion is cancelled the way Escape cancels it, through the mode, so a macro being
-  # recorded and dot-repeat see the cancel too.
-  @spec cancel_operator(state()) :: state()
-  defp cancel_operator(state) do
-    if Minga.Editing.mode(state) == :operator_pending,
-      do: MingaEditor.KeyDispatch.handle_key(state, @key_escape, 0),
-      else: state
-  end
-
   # The pill starts the leader in which-key itself, the way the CUA space leader does, and this handler walks it: no
   # key is sent to the mode or the focused surface, so nothing pending (`r` waiting for its target, a count, a
   # composer in Insert) can take one. Anything pending in the mode is dropped first, so it does not wait behind
@@ -180,8 +171,7 @@ defmodule MingaEditor.Input.WhichKey do
     state
     |> WhichKeyWorkflow.dismiss()
     |> dismiss_completion()
-    |> cancel_operator()
-    |> MingaEditor.Editing.update_mode_state(&Minga.Mode.clear_pending/1)
+    |> MingaEditor.KeyDispatch.cancel_pending()
     |> Commands.execute({:leader_start, root, ["SPC"]})
     |> WhichKeyWorkflow.reveal_now()
   end

@@ -15,6 +15,7 @@ defmodule MingaEditor.KeyDispatch do
   alias Minga.Editing, as: CoreEditing
 
   alias Minga.Editing.Model.Vim, as: VimModel
+  alias MingaEditor.ChangeRecorder
   alias MingaEditor.ChangeTracking
   alias MingaEditor.Commands
   alias MingaEditor.Editing
@@ -43,6 +44,40 @@ defmodule MingaEditor.KeyDispatch do
     case InFileReview.defer_key(state, codepoint, modifiers) do
       {:held, state} -> state
       :independent -> dispatch_vim_key(state, codepoint, modifiers)
+    end
+  end
+
+  @doc "Cancels unfinished Vim input before another surface takes over."
+  @spec cancel_pending(EditorState.t()) :: EditorState.t()
+  def cancel_pending(%EditorState{workspace: %{editing: %{mode: :operator_pending}}} = state) do
+    # Go through the mode so macro recording and dot-repeat see the operator cancel.
+    dispatch_vim_key(state, 27, 0)
+  end
+
+  def cancel_pending(
+        %EditorState{workspace: %{editing: %{mode: :normal, mode_state: mode_state}}} = state
+      ) do
+    state = clear_pending_change_keys(state)
+
+    case Mode.clear_pending(mode_state) do
+      ^mode_state ->
+        state
+
+      next ->
+        state
+        |> Editing.update_mode_state(fn _ -> next end)
+        |> MacroReplay.record_cancellation()
+    end
+  end
+
+  def cancel_pending(%EditorState{} = state),
+    do: Editing.update_mode_state(state, &Mode.clear_pending/1)
+
+  @spec clear_pending_change_keys(EditorState.t()) :: EditorState.t()
+  defp clear_pending_change_keys(state) do
+    case Editing.change_recorder(state) do
+      %ChangeRecorder{pending_keys: []} -> state
+      recorder -> Editing.set_change_recorder(state, ChangeRecorder.clear_pending(recorder))
     end
   end
 

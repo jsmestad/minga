@@ -28,19 +28,19 @@ defmodule MingaEditor.MacroRecorderTest do
     end
   end
 
-  describe "record_key/2" do
+  describe "record_step/2" do
     test "appends key to active top-level recording" do
       rec =
         MacroRecorder.new()
         |> MacroRecorder.start_recording("a")
-        |> MacroRecorder.record_key({?j, 0})
-        |> MacroRecorder.record_key({?k, 0})
+        |> MacroRecorder.record_step({?j, 0})
+        |> MacroRecorder.record_step({?k, 0})
 
       assert rec.phase == {:recording, "a", [{?k, 0}, {?j, 0}]}
     end
 
     test "no-op when not recording" do
-      rec = MacroRecorder.new() |> MacroRecorder.record_key({?j, 0})
+      rec = MacroRecorder.new() |> MacroRecorder.record_step({?j, 0})
       assert rec.phase == :idle
     end
 
@@ -48,9 +48,9 @@ defmodule MingaEditor.MacroRecorderTest do
       rec =
         MacroRecorder.new()
         |> MacroRecorder.start_recording("a")
-        |> MacroRecorder.record_key({?j, 0})
+        |> MacroRecorder.record_step({?j, 0})
         |> MacroRecorder.start_replay()
-        |> MacroRecorder.record_key({?x, 0})
+        |> MacroRecorder.record_step({?x, 0})
 
       assert rec.phase == {:replaying, 1, {:recording, "a", [{?j, 0}]}}
     end
@@ -61,8 +61,8 @@ defmodule MingaEditor.MacroRecorderTest do
       rec =
         MacroRecorder.new()
         |> MacroRecorder.start_recording("a")
-        |> MacroRecorder.record_key({?j, 0})
-        |> MacroRecorder.record_key({?x, 0})
+        |> MacroRecorder.record_step({?j, 0})
+        |> MacroRecorder.record_step({?x, 0})
         |> MacroRecorder.stop_recording()
 
       assert rec.phase == :idle
@@ -80,7 +80,7 @@ defmodule MingaEditor.MacroRecorderTest do
         MacroRecorder.new()
         |> MacroRecorder.put_macro("a", [{?o, 0}])
         |> MacroRecorder.start_recording("a")
-        |> MacroRecorder.record_key({?n, 0})
+        |> MacroRecorder.record_step({?n, 0})
         |> MacroRecorder.stop_recording()
 
       assert MacroRecorder.get_macro(rec, "a") == [{?n, 0}]
@@ -159,7 +159,7 @@ defmodule MingaEditor.MacroRecorderTest do
       rec =
         MacroRecorder.new()
         |> MacroRecorder.start_recording("a")
-        |> MacroRecorder.record_key({?x, 0})
+        |> MacroRecorder.record_step({?x, 0})
         |> MacroRecorder.start_replay()
 
       assert rec.phase == {:replaying, 1, {:recording, "a", [{?x, 0}]}}
@@ -191,7 +191,7 @@ defmodule MingaEditor.MacroRecorderTest do
         MacroRecorder.new()
         |> MacroRecorder.start_replay()
         |> MacroRecorder.start_recording("a")
-        |> MacroRecorder.record_key({?x, 0})
+        |> MacroRecorder.record_step({?x, 0})
         |> MacroRecorder.stop_replay()
 
       assert rec.phase == {:recording, "a", []}
