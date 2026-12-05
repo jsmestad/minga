@@ -7,12 +7,14 @@ defmodule MingaEditor.LayoutTest do
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Layout
   alias MingaEditor.LayoutPreset
+  alias MingaEditor.Shell.Traditional.Chrome.Helpers, as: ChromeHelpers
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Windows
   alias MingaEditor.Viewport
   alias MingaEditor.VimState
   alias MingaEditor.Window
+  alias MingaEditor.WindowTree
   alias Minga.Project.FileTree
 
   # Every live frontend is semantic (`Layout.GUI`); the legacy cell-grid
@@ -28,6 +30,23 @@ defmodule MingaEditor.LayoutTest do
     start_supervised!({Sidebar, name: table, notify: false})
     Process.put(:sidebar_registry, table)
     :ok
+  end
+
+  test "a nested vertical divider ends at its panes, not on or beyond a parent's horizontal divider" do
+    sides = {:split, :vertical, {:leaf, 1}, {:leaf, 2}, 0}
+    top = {:split, :horizontal, {:split, :horizontal, sides, {:leaf, 3}, 10}, {:leaf, 4}, 11}
+    tree = {:split, :horizontal, top, {:leaf, 5}, 0}
+    area = {0, 0, 80, 24}
+
+    assert [{39, 0, 6}] = ChromeHelpers.collect_vertical_separators(tree, area)
+
+    for row <- 0..6 do
+      assert {:ok, divider} = WindowTree.separator_at(tree, area, row, 39)
+      assert {:ok, resized, _} = WindowTree.resize_at(tree, area, divider, row, 45)
+      assert [{45, 0, 6}] = ChromeHelpers.collect_vertical_separators(resized, area)
+    end
+
+    assert :error = WindowTree.separator_at(tree, area, 8, 39)
   end
 
   # ── Helpers ──────────────────────────────────────────────────────────────────

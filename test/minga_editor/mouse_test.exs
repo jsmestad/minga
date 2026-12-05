@@ -487,6 +487,27 @@ defmodule MingaEditor.MouseTest do
   end
 
   describe "split separators" do
+    test "a displayed divider inside the top pane can be dragged and reset without moving its parent" do
+      {state, _buffer} = start_mouse_state("nested", width: 80, height: 32)
+      state = state |> Movement.execute(:split_horizontal) |> Movement.execute(:split_horizontal)
+      [a, b, c] = WindowTree.leaves(state.workspace.windows.tree)
+
+      tree =
+        {:split, :horizontal, {:split, :horizontal, {:leaf, a}, {:leaf, b}, 0}, {:leaf, c}, 12}
+
+      state = state |> set_window_tree(tree) |> Layout.fit_windows()
+      [parent, {row, col, width}] = Layout.get(state).horizontal_separators
+
+      state = mouse(state, row, col, :left, :press)
+      assert MouseState.resizing?(state.workspace.mouse)
+      state = mouse(state, row + 2, col, :left, :drag)
+      state = mouse(state, row + 2, col, :left, :release)
+      assert Layout.get(state).horizontal_separators == [parent, {row + 2, col, width}]
+
+      state = mouse(state, row + 2, col, :left, :press, 0, 2)
+      assert Layout.get(state).horizontal_separators == [parent, {row, col, width}]
+    end
+
     test "dragging a capped divider leaves an aligned divider in another pane untouched" do
       {state, _buffer} = start_mouse_state("hello world", width: 160, height: 24)
 

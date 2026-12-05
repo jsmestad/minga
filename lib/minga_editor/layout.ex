@@ -205,44 +205,18 @@ defmodule MingaEditor.Layout do
     {[{id, rect}], []}
   end
 
-  defp layout_with_separators(
-         {:split, :vertical, left, right, size},
-         {row, col, width, height}
-       ) do
-    usable = width - 1
-    left_width = WindowTree.clamp_size(size, usable)
-    right_width = max(usable - left_width, 1)
-    separator_col = col + left_width
+  defp layout_with_separators({:split, dir, first, second, size}, {_, col, width, _} = rect) do
+    {position, first_rect, second_rect} = WindowTree.split_geometry(dir, rect, size)
+    {first_layouts, first_seps} = layout_with_separators(first, first_rect)
+    {second_layouts, second_seps} = layout_with_separators(second, second_rect)
 
-    {left_layouts, left_seps} =
-      layout_with_separators(left, {row, col, left_width, height})
+    separators =
+      case dir do
+        :horizontal -> [{position, col, width} | first_seps] ++ second_seps
+        :vertical -> first_seps ++ second_seps
+      end
 
-    {right_layouts, right_seps} =
-      layout_with_separators(right, {row, separator_col + 1, right_width, height})
-
-    {left_layouts ++ right_layouts, left_seps ++ right_seps}
-  end
-
-  defp layout_with_separators(
-         {:split, :horizontal, top, bottom, size},
-         {row, col, width, height}
-       ) do
-    top_height = WindowTree.clamp_size(size, height)
-    # Steal 1 row from the top child for the separator. Floor at 0 (not 1) so
-    # degenerate tiny terminals don't get a negative or inflated top height.
-    adjusted_top_height = max(top_height - 1, 0)
-    sep_row = row + adjusted_top_height
-    bottom_height = max(height - top_height, 1)
-
-    {top_layouts, top_seps} =
-      layout_with_separators(top, {row, col, width, adjusted_top_height})
-
-    {bottom_layouts, bottom_seps} =
-      layout_with_separators(bottom, {row + top_height, col, width, bottom_height})
-
-    separator = {sep_row, col, width}
-
-    {top_layouts ++ bottom_layouts, [separator | top_seps] ++ bottom_seps}
+    {first_layouts ++ second_layouts, separators}
   end
 
   @doc false
