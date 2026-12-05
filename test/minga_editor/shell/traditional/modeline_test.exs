@@ -256,6 +256,28 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
       assert segment(data, :minga).label =~ "2 changes to review"
       assert segment(%{data | review: {:done, 0, :review}}, :minga).text == "Minga done"
       assert :filetype in ids(%{data | review: {:done, 2, :source}, filetype: :elixir})
+
+      native =
+        Map.merge(data, %{
+          file_name: "chrome_state.ex",
+          filetype: :elixir,
+          change_position: {1, 2}
+        })
+
+      assert ids(native) == [
+               :mode,
+               :needs_you,
+               :filename,
+               :change,
+               :git,
+               :minga,
+               :filetype,
+               :position
+             ]
+
+      assert segment(native, :filename).text == "chrome_state.ex"
+      assert segment(native, :change).text == "change 1/2"
+      assert segment(native, :change).target == nil
     end
 
     test "the user's status command text follows the state, or stands alone without one" do

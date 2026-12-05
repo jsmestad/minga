@@ -783,7 +783,9 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   end
 
   @spec filetype_segment(context()) :: [Segment.t()]
-  defp filetype_segment(%{data: %{review: {_, _, :review}}}), do: []
+  defp filetype_segment(%{data: %{review: {_, _, :review}, file_name: name}})
+       when name in ["", "*minga-review*"],
+       do: []
 
   defp filetype_segment(ctx) do
     label = filetype_label(ctx.data.filetype)

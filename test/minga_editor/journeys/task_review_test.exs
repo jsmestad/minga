@@ -639,6 +639,60 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     end
   end
 
+  for frontend <- [:native_gui, :tui] do
+    test "#{frontend} Review projects the correct title and modeline without changing focus", %{
+      tmp_dir: dir
+    } do
+      ctx =
+        start_review_editor(dir,
+          project_root: dir,
+          capabilities: %Capabilities{frontend_type: unquote(frontend), semantic_ui: true}
+        )
+
+      change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+      change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
+      send_keys_sync(ctx, "<SPC>ar")
+      review_buffer = await_review(ctx, :open)
+      state = editor_state(ctx)
+      {_, {^review_buffer, review_window, _}} = TaskReviewWorkflow.focused(state)
+      assert active_window_buffer(ctx) == review_buffer
+
+      assert %{file_identity: nil} =
+               Enum.find(review_models(state), &(&1.window_id == review_window))
+
+      status = StatusBarData.from_state(state).common
+
+      if unquote(frontend) == :native_gui do
+        title = MingaEditor.Title.format_gui(state)
+        assert title == "review.ex review"
+
+        assert state
+               |> MingaEditor.RenderPipeline.Input.from_editor_state()
+               |> MingaEditor.Title.format_gui() == title
+
+        assert status.status.file.name == "review.ex"
+        assert status.status.file.filetype == :elixir
+        assert status.change_position == {1, 2}
+        assert status.change_target == nil
+      else
+        assert status.status.file.name == "*minga-review*"
+        assert status.change_position == nil
+      end
+
+      connect_review(ctx)
+      disconnected = editor_state(ctx)
+      status = StatusBarData.from_state(disconnected).common
+
+      if unquote(frontend) == :native_gui do
+        assert MingaEditor.Title.format_gui(disconnected) == "Minga"
+        assert status.status.file.name == ""
+        assert status.change_position == nil
+      else
+        assert status.status.file.name == "*minga-review*"
+      end
+    end
+  end
+
   test "Close still dismisses the mounted review after its connection changes", %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")

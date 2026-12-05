@@ -454,7 +454,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       text_presentation_id: text_presentation.presentation_id,
       content_kind: content_kind,
       accessibility_label: accessibility_label(snapshot),
-      file_identity: file_identity(state, buffer, scroll),
+      file_identity: file_identity(state, buffer, scroll, win_id),
       review_source:
         TaskReviewWorkflow.source_header(state.workspace.review_source, win_id, buffer, snapshot),
       review_frame:
@@ -711,8 +711,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     )
   end
 
-  @spec file_identity(state(), pid(), WindowScroll.t()) :: RenderWindow.file_identity() | nil
-  defp file_identity(state, buffer, scroll) do
+  @spec file_identity(state(), pid(), WindowScroll.t(), non_neg_integer()) ::
+          RenderWindow.file_identity() | nil
+  # Review has its own semantic heading, not a focused file identity.
+  defp file_identity(%{workspace: %{task_review: %{window_id: id}}}, _buffer, _scroll, id),
+    do: nil
+
+  defp file_identity(state, buffer, scroll, _id) do
     case state.workspace.file_identities[buffer] do
       %{basename: basename, directory: directory, qualifier: qualifier} ->
         %{
