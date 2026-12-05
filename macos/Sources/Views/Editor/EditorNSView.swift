@@ -95,7 +95,10 @@ final class EditorNSView: MTKView {
         }
     }
     private var heldTasksKeys: Set<UInt16> = []
-    private var tasksKeyOriginForEvent: TasksKeyOrigin?
+    private struct TasksKeyEvent {
+        let origin: TasksKeyOrigin?
+    }
+    private var tasksKeyEvent: TasksKeyEvent?
 
     var presentedActMenuGeometry: PresentedEditorGeometry? { editorPresentation?.geometry }
 
@@ -1857,7 +1860,7 @@ final class EditorNSView: MTKView {
         endFoldTransition()
         resetCursorBlink()
         let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
-        let presentedOrigin = tasksPresentationOrigin
+        let presentedOrigin = tasksPresentationOrigin(receivedAt: event.timestamp)
         if event.isARepeat {
             if heldTasksKeys.contains(event.keyCode), presentedOrigin == nil { return }
         } else if presentedOrigin != nil {
@@ -1865,8 +1868,8 @@ final class EditorNSView: MTKView {
         } else {
             heldTasksKeys.remove(event.keyCode)
         }
-        tasksKeyOriginForEvent = event.isARepeat ? presentedOrigin?.withoutAuthority : presentedOrigin
-        defer { tasksKeyOriginForEvent = nil }
+        tasksKeyEvent = TasksKeyEvent(origin: event.isARepeat ? presentedOrigin?.withoutAuthority : presentedOrigin)
+        defer { tasksKeyEvent = nil }
 
         if imeComposition.hasMarkedText && !imeCommitTargetIsCurrent {
             cancelIMEComposition()
@@ -3820,14 +3823,19 @@ final class EditorNSView: MTKView {
         }
     }
 
-    private var tasksKeyOrigin: TasksKeyOrigin? { tasksKeyOriginForEvent ?? tasksPresentationOrigin }
+    private var tasksKeyOrigin: TasksKeyOrigin? {
+        // An event with no captured offer must not acquire one while dispatching.
+        if let tasksKeyEvent { return tasksKeyEvent.origin }
+        return tasksPresentationOrigin()
+    }
 
-    private var tasksPresentationOrigin: TasksKeyOrigin? {
+    private func tasksPresentationOrigin(receivedAt: TimeInterval? = nil) -> TasksKeyOrigin? {
         let owner = focusPolicy.focusOwnerState.decodedOwner
         let menu = dispatcher.guiState.actMenuState
         let committedMenu = owner?.ownsActMenu == true && menu.menu?.boundKeys == true ? menu.menu?.offerID : nil
-        if let offer = matchingOffer(committedMenu, painted: menu.keyboardPresentation.paintedKeyOffer(in: window)) {
-            let visible = offer != 0 && menu.requestPresentation.paintedKeyOffer(in: window) == offer
+        let paintedMenu = menu.keyboardPresentation.paintedKeyOffer(in: window, receivedAt: receivedAt)
+        if let offer = matchingOffer(committedMenu, painted: paintedMenu) {
+            let visible = offer != 0 && menu.requestPresentation.paintedKeyOffer(in: window, receivedAt: receivedAt) == offer
             return .menu(offer, targetVisible: visible)
         }
         let drawer = dispatcher.guiState.tasksDrawerState

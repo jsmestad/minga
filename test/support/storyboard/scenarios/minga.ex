@@ -453,11 +453,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       Entry.built("minga.review.keep_all.confirm",
         start: review_start(true),
         reach: "Y",
-        recognize: fn model ->
-          is_binary(model.minibuffer_prompt) and
-            model.minibuffer_prompt == @keep_prompt and
-            review_text_has?(model, "Unreviewed")
-        end,
+        recognize: &keep_all_prompt?/1,
         checks: [
           Check.new("Keep all can be confirmed or canceled", fn model ->
             assert model.minibuffer_prompt == @keep_prompt
@@ -834,8 +830,27 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       Enum.any?(Model.modeline_segments(model), &(&1.id == :change))
   end
 
+  @spec keep_all_prompt?(Model.t()) :: boolean()
+  defp keep_all_prompt?(
+         %Model{ui: %{minibuffer: %{mode: :review_confirm}}, minibuffer_prompt: prompt} = model
+       )
+       when is_binary(prompt) do
+    Regex.match?(~r/\AKeep all \d+ changes? in \d+ files?\? Leave the text as is\.\z/, prompt) and
+      review_text_has?(model, "Unreviewed")
+  end
+
+  defp keep_all_prompt?(%Model{}), do: false
+
   @spec reject_task_prompt?(Model.t()) :: boolean()
-  defp reject_task_prompt?(%Model{minibuffer_prompt: @review_prompt}), do: true
+  defp reject_task_prompt?(%Model{
+         ui: %{minibuffer: %{mode: :review_confirm}},
+         minibuffer_prompt: prompt
+       })
+       when is_binary(prompt) do
+    prompt == @review_prompt or
+      Regex.match?(~r/\ASave \d+ files?, then reject \d+ changes? in \d+ files?\?\z/, prompt)
+  end
+
   defp reject_task_prompt?(%Model{}), do: false
 
   @doc "True when the tasks drawer's list is open with a selected row in `state`."

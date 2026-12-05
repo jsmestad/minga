@@ -8,6 +8,7 @@ defmodule MingaEditor.Input.ActMenuTest do
   alias MingaEditor.CompletionHandling
   alias MingaEditor.Input.ActMenu, as: ActMenuInput
   alias MingaEditor.Input.Router
+  alias MingaEditor.PromptUI
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.{ActMenu, ActMenuWorkflow, ModalWorkflow, NoticeWorkflow}
@@ -21,7 +22,7 @@ defmodule MingaEditor.Input.ActMenuTest do
   test "a counted confirmation in the Act menu cannot accept an unbound or clipped Yes" do
     state =
       TestHelpers.base_state(content: "before")
-      |> MingaEditor.PromptUI.open(MingaEditor.UI.Prompt.RejectTask,
+      |> PromptUI.open(MingaEditor.UI.Prompt.RejectTask,
         kind: :review_confirm,
         label: "Reject exactly one observed change?"
       )
@@ -31,6 +32,34 @@ defmodule MingaEditor.Input.ActMenuTest do
     assert %Minga.RenderModel.UI.ActMenu{id: offer, bound_keys?: true} = ActMenu.model(menu)
     assert {:handled, ^open} = ActMenuInput.handle_key(open, ?y, 0)
     assert ActMenuInput.presented_key(open, offer, ?y, 0, false) == open
+  end
+
+  test "queued Return cannot confirm a counted Review Yes selected since the last draw" do
+    state =
+      TestHelpers.base_state(content: "before")
+      |> PromptUI.open(MingaEditor.UI.Prompt.RejectTask,
+        kind: :review_confirm,
+        label: "Reject exactly one observed change?"
+      )
+
+    assert {:handled, open} = ActMenuWorkflow.open_for_typing(state)
+    painted = ActMenuWorkflow.current(open)
+    assert {:prompt, "No"} = ActMenu.selected(painted)
+    assert %{id: painted_offer} = ActMenu.model(painted)
+
+    # Navigation reached BEAM, but the frontend has not painted the new selection.
+    live = ActMenuInput.presented_key(open, painted_offer, 57_353, 0, true)
+    current = ActMenuWorkflow.current(live)
+    assert {:prompt, "Yes"} = ActMenu.selected(current)
+    assert %{id: ^painted_offer} = ActMenu.model(current)
+
+    refused = ActMenuInput.presented_key(live, painted_offer, 13, 0, true)
+    assert PromptUI.open?(refused)
+    assert ActMenuWorkflow.current(refused) == current
+
+    explicit = ActMenuInput.presented_key(refused, painted_offer, ?y, 0, true)
+    refute PromptUI.open?(explicit)
+    assert ActMenuWorkflow.current(explicit) == nil
   end
 
   test "one contiguous twist names all 48 authored lines, not its two internal units" do

@@ -60,8 +60,6 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
            pos_integer()}
   @typep decision_job ::
            {Buffer.t(), BufferProcess.review_target()}
-           | {:measured, Buffer.t(), BufferProcess.review_target(),
-              Minga.Buffer.ReviewHunks.counts()}
            | {:at, Buffer.t(), Minga.Buffer.UndoHistory.review_location()}
   @typep action ::
            :open
@@ -582,14 +580,8 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec decide(State.t(), TaskReview.decision()) :: State.t()
   def decide(state, decision) do
     with {review, pane} <- focused_current(state),
-         {{buffer, _}, _, _, target, detail} <- TaskReview.selected(review) do
-      job =
-        case {decision, detail} do
-          {:reject, {_, {_, added, removed}, _}} -> {:measured, buffer, target, {added, removed}}
-          _other -> {buffer, target}
-        end
-
-      schedule_action(state, review, pane, {:decide, pane, decision, [job]})
+         {{buffer, _}, _, _, target, _} <- TaskReview.selected(review) do
+      schedule_action(state, review, pane, {:decide, pane, decision, [{buffer, target}]})
     else
       nil -> state
     end
@@ -907,21 +899,13 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   def run(%__MODULE__{action: {:diff, _, entry}}), do: preview_entry(entry)
 
   def run(%__MODULE__{action: {:decide, _, decision, jobs}} = effect) do
-    {review, failures} =
-      Enum.reduce(jobs, {effect.review, []}, fn job, {review, failures} ->
-        case decide_job(job, decision) do
-          {_buffer, :ok} ->
-            {review, failures}
+    failures =
+      for job <- jobs,
+          {buffer, refusal} = decide_job(job, decision),
+          refusal != :ok,
+          do: {buffer, refusal}
 
-          {buffer, {:measured, receipt, counts}} ->
-            {TaskReview.record_reject(review, buffer, receipt, counts), failures}
-
-          failure ->
-            {review, [failure | failures]}
-        end
-      end)
-
-    {:ok, {:decided, inventory(%{effect | review: review}), Enum.reverse(failures)}}
+    {:ok, {:decided, inventory(effect), failures}}
   end
 
   @spec preview_entry(TaskReview.entry()) :: {:ok, result()} | {:error, term()}
@@ -936,17 +920,6 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   @spec decide_job(decision_job(), TaskReview.decision()) :: {Buffer.t(), term()}
-  defp decide_job({:measured, buffer, target, counts}, :reject) do
-    result =
-      case decide_buffer(buffer, target, :reject) do
-        {:ok, [receipt]} -> {:measured, receipt, counts}
-        {:ok, _receipts} -> :ok
-        failure -> failure
-      end
-
-    {buffer, result}
-  end
-
   defp decide_job({:at, buffer, unit}, decision) do
     result =
       case Buffer.prepare_review(buffer, {:review_unit, unit}) do
@@ -1004,20 +977,19 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     files = Enum.reduce(Map.keys(path_buffers) ++ buffers, MapSet.new(), &MapSet.put(&2, &1))
 
     observed =
-      Enum.reduce(files, {[], unavailable, %{}}, fn buffer, acc ->
+      Enum.reduce(files, {[], unavailable}, fn buffer, acc ->
         observe_file(acc, buffer, path_buffers[buffer], review)
       end)
 
-    {offers, unavailable, receipts} = listed_offers(effect, files, observed)
-    TaskReview.refresh(review, offers, unavailable, receipts)
+    {offers, unavailable} = listed_offers(effect, files, observed)
+    TaskReview.refresh(review, offers, unavailable)
   end
 
   # Files the project's review index lists that neither the task's timeline nor an open buffer brought in, such as
   # files Minga changed before a restart that nobody has opened since. Opening one restores its marks from the
   # session store. A file with nothing of this task's in it is closed again, since the index covers every task.
   # The session's start runs the index when the session store is on (`MingaEditor.Session.Recovery`).
-  @typep inventory ::
-           {[TaskReview.file_offer()], [Path.t()], %{pid() => TaskReview.receipt_counts()}}
+  @typep inventory :: {[TaskReview.file_offer()], [Path.t()]}
 
   @spec listed_offers(t(), MapSet.t(Buffer.t()), inventory()) :: inventory()
   defp listed_offers(%__MODULE__{project_root: root} = effect, seen, observed)
@@ -1038,13 +1010,14 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     case find_file_buffer(path, effect.file_options) do
       {:ok, buffer} ->
         case observe_buffer(buffer, nil, effect.review) do
-          {:ok, {_, _, {[], nil, {0, 0, _}}}, _} ->
+          {:ok, {_, _, {[], nil, {0, 0, _}}}} ->
             close_listed(buffer, started?)
             observed
 
-          {:ok, offer, receipts} ->
+          {:ok, offer} ->
             send(effect.editor, {:task_review_source_opened, effect.tab, buffer})
-            record_offer(observed, buffer, offer, receipts)
+            {offers, unavailable} = observed
+            {[offer | offers], unavailable}
 
           _unavailable ->
             close_listed(buffer, started?)
@@ -1140,13 +1113,8 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
     if elem(result, 0) != :diff and generation != effect.generation do
       case {result, effect.action} do
-        {{:decided, review, failures}, {:decide, pane, _, _}} ->
-          followup(
-            decision_feedback(state, failures),
-            outcome,
-            %{effect | review: review},
-            {:refresh, pane}
-          )
+        {{:decided, _, failures}, {:decide, pane, _, _}} ->
+          followup(decision_feedback(state, failures), outcome, effect, {:refresh, pane})
 
         _ ->
           followup(state, outcome, effect, effect.action)
@@ -1256,42 +1224,28 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     do: {:task_review, review.task, tab(state), connection_target(state)}
 
   @spec observe_file(inventory(), Buffer.t(), Path.t() | nil, TaskReview.t()) :: inventory()
-  defp observe_file({offers, unavailable, receipts} = observed, buffer, path, review) do
+  defp observe_file({offers, unavailable} = observed, buffer, path, review) do
     case observe_buffer(buffer, path, review) do
-      {:ok, offer, retained} -> record_offer(observed, buffer, offer, retained)
-      {:unavailable, path} -> {offers, [path | unavailable], receipts}
+      {:ok, offer} -> {[offer | offers], unavailable}
+      {:unavailable, path} -> {offers, [path | unavailable]}
       :skip -> observed
     end
   end
 
-  @spec record_offer(
-          inventory(),
-          Buffer.t(),
-          TaskReview.file_offer(),
-          TaskReview.receipt_counts()
-        ) ::
-          inventory()
-  defp record_offer({offers, unavailable, receipts}, buffer, offer, retained) do
-    receipts = if map_size(retained) == 0, do: receipts, else: Map.put(receipts, buffer, retained)
-    {[offer | offers], unavailable, receipts}
-  end
-
   @spec observe_buffer(Buffer.t(), Path.t() | nil, TaskReview.t()) ::
-          {:ok, TaskReview.file_offer(), TaskReview.receipt_counts()}
+          {:ok, TaskReview.file_offer()}
           | {:unavailable, Path.t()}
           | :skip
   defp observe_buffer(buffer, path, review) do
     file = Buffer.file_path(buffer) || path
 
     if is_binary(file) do
-      receipts = Map.get(review.reject_receipts, buffer, %{})
-
-      case BufferProcess.task_review_entries(buffer, review.task, receipts) do
-        {{[], nil, {0, 0, _}}, _} when is_binary(path) ->
+      case Buffer.task_review_entries(buffer, review.task) do
+        {[], nil, {0, 0, _}} when is_binary(path) ->
           {:unavailable, path}
 
-        {offer, retained} ->
-          {:ok, {buffer, file, offer}, retained}
+        offer ->
+          {:ok, {buffer, file, offer}}
       end
     else
       :skip
@@ -1409,7 +1363,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
          {:ok, %Window{content: {:buffer, ^buffer}}} <-
            Windows.fetch(state.workspace.windows, window) do
       pane = {buffer, window, anchor, target, origin}
-      display(state, pane, retain_selection(review, pane, current, mounted))
+      display(state, pane, retain_selection(review, pane, current, mounted), :reopen)
     else
       _ -> mount_new(state, anchor, review, target, origin)
     end
@@ -1511,8 +1465,8 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     end
   end
 
-  @spec display(State.t(), pane(), TaskReview.t(), boolean()) :: State.t()
-  defp display(state, {buffer, window, parent, _, _} = pane, review, focus? \\ true) do
+  @spec display(State.t(), pane(), TaskReview.t(), boolean() | :reopen) :: State.t()
+  defp display(state, {buffer, window, parent, _, _} = pane, review, focus \\ true) do
     state = fit_review_split(state, parent, window, review)
     view = ReviewPresentation.build(review)
     position = {view.cursor_row, 0}
@@ -1551,9 +1505,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
     state = %{state | workspace: workspace}
     state = if source != prior_source, do: Layout.invalidate(state), else: state
-    state = if focus?, do: WindowFocus.focus(state, window), else: state
+    state = if focus == false, do: state, else: WindowFocus.focus(state, window)
 
-    if selected != prior or source != prior_source,
+    if focus == :reopen or selected != prior or source != prior_source,
       do: reveal_mounted_source(state, source, selected),
       else: state
   end

@@ -664,6 +664,9 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     # Both tasks have undecided edits in the same file, and both source panes show it.
     change(source, "FIRST\nsecond\nthird", "foreign edit", "other-task")
+    change(source, "FIRST\nSECOND\nthird", "own rejected edit", id)
+    assert {:ok, rejected, {:minga, ^id}, 1} = Buffer.prepare_review(source, :latest)
+    assert {:ok, [_]} = Buffer.decide_review(source, rejected, :reject_preserving_cursor)
     change(source, "FIRST\nsecond\nTHIRD", "own edit", id)
     assert :ok = Buffer.save(source)
 
@@ -712,6 +715,8 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     assert review_state.task == id
     assert Buffer.content(review) =~ "L3:1 replaced"
+    assert Buffer.content(review) =~ "Rejected · 1 change"
+    assert Buffer.content(review) =~ "1 file · +2 −2"
     refute Buffer.content(review) =~ "FIRST"
 
     jumped = send_keys_sync(restored, "<CR>")
@@ -793,6 +798,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     sibling_path = Buffer.file_path(sibling)
     change(ctx.buffer, "first\nsecond\nTHIRD", "launcher change", task.task)
     saved_launcher = File.read!(launcher_path)
+    assert {:ok, 0} = Buffer.set_option(ctx.buffer, :auto_save_delay_ms, 0)
     assert :ok = Buffer.move_to(ctx.buffer, {0, 0})
     assert :ok = Buffer.insert_text(ctx.buffer, "my edits\n")
     suffix = "\n" <> Enum.map_join(1..75, "\n", &"line #{&1}") <> "\nlast"
@@ -867,6 +873,36 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert File.read!(launcher_path) == saved_launcher
   end
 
+  test "explicitly reopening the selected hunk reveals it after the source scrolls away", %{
+    tmp_dir: dir
+  } do
+    ctx = start_review_editor(dir, input_only: false)
+    source = active_window_id(ctx)
+    buffer = ctx.buffer
+    tail = "\n" <> String.duplicate("body\n", 75) <> "last"
+    assert :ok = Buffer.move_to(buffer, {2, 5})
+    assert :ok = Buffer.insert_text(buffer, tail)
+    assert :ok = Buffer.save(buffer)
+    path = Buffer.file_path(buffer)
+    change(buffer, @original <> String.replace_suffix(tail, "last", "LAST"), "tail")
+
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    review_window = active_window_id(ctx)
+    send_keys_sync(ctx, "<CR>gg")
+    assert active_window_id(ctx) == source
+    wait_until(ctx, &(&1.workspace.windows.map[source].viewport.top == 0))
+    assert Buffer.cursor(buffer) == {0, 0}
+
+    send_keys_sync(ctx, "<SPC>ar")
+    assert ^review = await_review(ctx, :open)
+    reopened = editor_state(ctx)
+    assert reopened.workspace.windows.active == review_window
+    assert reopened.workspace.windows.map[source].viewport.top > 0
+    assert Buffer.cursor(buffer) == {0, 0}
+    assert %{^source => %{path: ^path, ordinal: 1, total: 1}} = review_headers(reopened, [source])
+  end
+
   test "a user edit relocates the selected offer without reopening or moving keyboard focus", %{
     tmp_dir: dir
   } do
@@ -900,16 +936,13 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(review) =~ "1 file · +1 −1"
     assert File.read!(path) == "my line\nfirst\nsecond\nthird"
 
-    {decided, _} = TaskReviewWorkflow.focused(editor_state(ctx))
-    %{^buffer => receipts} = decided.reject_receipts
-    [{receipt, {1, 1}}] = Map.to_list(receipts)
-    assert :ok = Buffer.restore_review(buffer, receipt)
-    wait_until(ctx, fn _ -> Buffer.content(review) =~ "Unreviewed · 1 change" end)
-
-    assert {[{_, exact, _, _}], _, _} = Buffer.task_review_entries(buffer, @task)
-    assert {:ok, [_]} = Buffer.decide_review(buffer, exact, :reject)
-    wait_until(ctx, fn _ -> Buffer.content(review) =~ "Rejected 1" end)
-    refute Buffer.content(review) =~ "+1 −1"
+    send_keys_sync(ctx, "q")
+    assert active_window_buffer(ctx) == buffer
+    send_keys_sync(ctx, "<SPC>ar")
+    reopened = await_review(ctx, :open)
+    assert reopened != review
+    assert Buffer.content(reopened) =~ "Rejected 1"
+    assert Buffer.content(reopened) =~ "1 file · +1 −1"
   end
 
   test "Enter reveals nested decoration folds in both views without changing sibling window state",
@@ -1023,7 +1056,9 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert {[], nil, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, b.task)
     assert :ok = Buffer.move_to(ctx.buffer, {0, 2})
     # Use the displayed state before its asynchronous inventory refresh returns.
-    assert %{^source => nil} = review_headers(opened, [source])
+    selection = TaskReviewWorkflow.source_selection(opened.workspace)
+    snapshot = Buffer.render_snapshot(ctx.buffer, 0, 1)
+    assert TaskReviewWorkflow.source_header(selection, source, ctx.buffer, snapshot) == nil
     refused = TaskReviewWorkflow.jump(opened)
     assert refused.workspace.windows.tree == before.tree
     assert refused.workspace.windows.active == before.active

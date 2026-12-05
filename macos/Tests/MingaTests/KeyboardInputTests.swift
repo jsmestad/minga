@@ -96,13 +96,14 @@ struct KeyboardInputTests {
         charactersIgnoringModifiers: String = "",
         isRepeat: Bool = false,
         windowNumber: Int = 0,
-        location: NSPoint = .zero
+        location: NSPoint = .zero,
+        timestamp: TimeInterval = 0
     ) -> NSEvent? {
         NSEvent.keyEvent(
             with: type,
             location: location,
             modifierFlags: modifiers,
-            timestamp: 0,
+            timestamp: timestamp,
             windowNumber: windowNumber,
             context: nil,
             characters: characters,
@@ -174,6 +175,60 @@ struct KeyboardInputTests {
 
         probe.removeFromSuperview()
         #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+    }
+
+    @Test("queued Act-menu keys cannot acquire a replacement menu or its newly drawn question")
+    @MainActor func actMenuKeysRespectBothDrawTimestamps() throws {
+        let spy = SpyEncoder()
+        let gui = GUIState()
+        let view = try #require(makeRequiredView(spy: spy, guiState: gui))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        let menuProbe = NSView(frame: NSRect(x: 8, y: 8, width: 12, height: 12))
+        let questionProbe = NSView(frame: NSRect(x: 8, y: 24, width: 120, height: 24))
+        view.addSubview(menuProbe)
+        view.addSubview(questionProbe)
+        let menu = gui.actMenuState
+
+        func present(_ offer: UInt64) {
+            menu.update(.init(offerID: offer, role: .minga, anchorRow: .max, anchorColumn: .max,
+                              selectedID: 0, title: "Reject all?", query: "", lead: [], rows: [], boundKeys: true))
+            let root = menu.keyboardPresentation
+            root.keyboardPresentationDidDraw(offer, in: window, probe: menuProbe, epoch: root.keyboardPresentationEpoch)
+        }
+
+        func drawQuestion(_ offer: UInt64) {
+            let request = menu.requestPresentation
+            request.keyboardPresentationDidDraw(offer, in: window, probe: questionProbe, epoch: request.keyboardPresentationEpoch)
+        }
+
+        func receiveY() throws -> NSEvent {
+            try #require(keyEvent(keyCode: 16, characters: "y", charactersIgnoringModifiers: "y",
+                                  timestamp: ProcessInfo.processInfo.systemUptime))
+        }
+
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: Wire.FocusOwner.actMenuSurface, windowID: 1, generation: 1))
+        view.inputMethodEventHandlerForTesting = { [weak view] event in
+            view?.insertText(event.characters ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+        present(81)
+        drawQuestion(81)
+        let queuedOnOldMenu = try receiveY()
+        present(82)
+        let queuedBeforeQuestion = try receiveY()
+        drawQuestion(82)
+        let start = spy.actions.count
+
+        view.keyDown(with: queuedOnOldMenu)
+        #expect(spy.actions.count == start)
+        view.keyDown(with: queuedBeforeQuestion)
+        view.keyDown(with: try receiveY())
+        #expect(Array(spy.actions.dropFirst(start)) == [
+            .actMenuKey(offerID: 82, codepoint: 121, modifiers: 0, targetVisible: false),
+            .actMenuKey(offerID: 82, codepoint: 121, modifiers: 0, targetVisible: true)
+        ])
     }
 
     @Test("Tasks keys require the painted offer and never renew it on repeat")

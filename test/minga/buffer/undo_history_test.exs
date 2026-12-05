@@ -1613,7 +1613,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert {:ok, recovered} =
                UndoHistory.restore_snapshot(UndoHistory.new(world.doc), snapshot, bytes)
 
-      assert {1, 0, {1, 1}} = UndoHistory.task_review_decisions(recovered, "task-1")
+      assert {1, 0, {{1, 1}, {0, 0, 0}}} = UndoHistory.task_review_decisions(recovered, "task-1")
 
       {:review_history_v1, digest, size, saved} = :erlang.binary_to_term(snapshot, [:safe])
       [id] = Map.keys(saved.kept_receipts["task-1"])
@@ -1629,7 +1629,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
         assert {:ok, counted} =
                  UndoHistory.restore_snapshot(UndoHistory.new(world.doc), encoded, bytes)
 
-        assert {1, 0, ^totals} = UndoHistory.task_review_decisions(counted, "task-1")
+        assert {1, 0, {^totals, {0, 0, 0}}} = UndoHistory.task_review_decisions(counted, "task-1")
       end
 
       assert :empty = UndoHistory.undo(recovered, world.version, world.doc)
@@ -1685,8 +1685,8 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert {:ok, reopened} =
                UndoHistory.restore_snapshot(UndoHistory.new(saved.doc), on_disk, text(saved))
 
-      assert {2, 0, {2, 2}} = UndoHistory.task_review_decisions(live, "task-1")
-      assert {1, 0, {1, 1}} = UndoHistory.task_review_decisions(reopened, "task-1")
+      assert {2, 0, {{2, 2}, {0, 0, 0}}} = UndoHistory.task_review_decisions(live, "task-1")
+      assert {1, 0, {{1, 1}, {0, 0, 0}}} = UndoHistory.task_review_decisions(reopened, "task-1")
 
       assert [{"A-b", [{^baseline, ^sources}]}] =
                Ledger.jobs(UndoHistory.kept_review(reopened), baseline)
@@ -1811,6 +1811,36 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert {:blocked, {:overlaps, :you}} = reject_review(history, target, world.doc)
     end
 
+    test "legacy parked rejects remain restorable without guessing their line counts" do
+      world = world("one\n", shadow: false) |> edit(@step_one, 0, 3, "TWO\nNEW")
+      task = {:minga, "task-1"}
+      assert {:ok, target} = UndoHistory.prepare_review(world.history, {:task, task})
+
+      assert {:ok, restore, history, [{:rejected, id} = receipt]} =
+               reject_review(world.history, target, world.doc)
+
+      bytes = Document.content(restore.document)
+      fresh = UndoHistory.new(restore.document)
+      snapshot = UndoHistory.snapshot(history, bytes)
+      {:review_history_v1, digest, size, data} = :erlang.binary_to_term(snapshot, [:safe])
+      old_data = Map.delete(data, "rejected_counts")
+      legacy = :erlang.term_to_binary({:review_history_v1, digest, size, old_data})
+
+      assert {:ok, counted} = UndoHistory.restore_snapshot(fresh, snapshot, bytes)
+      assert {0, 1, {{0, 0}, {1, 2, 1}}} = UndoHistory.task_review_decisions(counted, "task-1")
+      assert {:ok, unknown} = UndoHistory.restore_snapshot(fresh, legacy, bytes)
+      assert {0, 1, {{0, 0}, {0, 0, 0}}} = UndoHistory.task_review_decisions(unknown, "task-1")
+      assert {:ok, restored, _} = UndoHistory.restore_review(unknown, receipt, restore.document)
+      assert Document.content(restored.document) == text(world)
+
+      corrupt =
+        :erlang.term_to_binary(
+          {:review_history_v1, digest, size, Map.put(data, "rejected_counts", %{id => {-1, 0}})}
+        )
+
+      assert {:error, :invalid_history} = UndoHistory.restore_snapshot(fresh, corrupt, bytes)
+    end
+
     test "the checkpoint refuses a split in one parked resumed step" do
       world =
         world("cat dog\n", shadow: false)
@@ -1866,6 +1896,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       snapshot = UndoHistory.snapshot(history, bytes)
       {:review_history_v1, digest, size, data} = :erlang.binary_to_term(snapshot, [:safe])
       %{^first => {^task, [a], _}, ^second => {^task, [b], _}} = data.rejected
+      data = Map.delete(data, "rejected_counts")
       groups = [a, b]
 
       proof =

@@ -179,21 +179,10 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
 
   @spec summary_totals(TaskReview.t()) :: [part()]
   defp summary_totals(review) do
-    {known_rejects, added, removed} =
-      Enum.reduce(review.reject_receipts, {0, 0, 0}, fn {_buffer, receipts}, totals ->
-        Enum.reduce(receipts, totals, fn {_receipt, {added, removed}}, {n, a, r} ->
-          {n + 1, a + added, r + removed}
-        end)
-      end)
+    {expected, known, added, removed} =
+      Enum.reduce(review.decisions, {length(review.pending), 0, 0, 0}, &add_decision_count/2)
 
-    {kept, rejected} = decisions(review.decisions)
-    expected = kept + rejected + length(review.pending)
-
-    totals =
-      Enum.reduce(review.decisions, {known_rejects, added, removed}, fn
-        {_, kept, _, {added, removed}}, {n, a, r} -> {n + kept, a + added, r + removed}
-        _, acc -> acc
-      end)
+    totals = {known, added, removed}
 
     case Enum.reduce(review.pending, totals, &add_pending_count/2) do
       {0, _, _} ->
@@ -204,6 +193,20 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
 
       {_, added, removed} ->
         line_totals({added, removed}, " · Known ")
+    end
+  end
+
+  @typep summary_tally ::
+           {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}
+
+  @spec add_decision_count(TaskReview.file_decision(), summary_tally()) :: summary_tally()
+  defp add_decision_count(
+         {_, kept, rejected, {kept_lines, {known, added, removed}}},
+         {e, n, a, r}
+       ) do
+    case kept_lines do
+      {ka, kr} -> {e + kept + rejected, n + known + kept, a + added + ka, r + removed + kr}
+      nil -> {e + kept + rejected, n + known, a + added, r + removed}
     end
   end
 
@@ -490,7 +493,7 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
 
   defp decision_rows(review, {kept, rejected}) do
     kept_rows =
-      for {path, n, _, lines} <- review.decisions, n > 0 do
+      for {path, n, _, {lines, _}} <- review.decisions, n > 0 do
         {path, [{Integer.to_string(n), :meta} | line_totals(lines, " · ")]}
       end
 

@@ -76,7 +76,10 @@ defmodule Minga.Buffer.ReviewHunks do
          Document.line_count(document) - if(Document.ends_with_newline?(document), do: 1, else: 0),
          0}
 
-      current == "" and Document.content_byte_size(document) == 0 ->
+      before == "" ->
+        {1, newline_terminated_line_count(current), 0}
+
+      current == "" ->
         {1, 0, newline_terminated_line_count(before)}
 
       true ->

@@ -129,7 +129,6 @@ defmodule Minga.Buffer.Process do
            [{Document.position(), Document.position()}], task_review_detail()}
   @type task_review_offer ::
           {[task_review_entry()], review_target() | nil, UndoHistory.review_decisions()}
-  @type reject_counts :: %{UndoHistory.rejected_unit() => Minga.Buffer.ReviewHunks.counts()}
   @type review_object_action :: :select | :range | :yank | :delete | :change
   @type review_object_kind :: :charwise | :linewise
   @type review_object_result ::
@@ -1867,13 +1866,6 @@ defmodule Minga.Buffer.Process do
   @spec task_review_entries(GenServer.server(), Author.id()) :: task_review_offer()
   def task_review_entries(server, task_id) when is_binary(task_id) do
     GenServer.call(server, {:task_review_entries, task_id})
-  end
-
-  @doc "Observes review entries and retains previously measured counts only for live reject receipts."
-  @spec task_review_entries(GenServer.server(), Author.id(), reject_counts()) ::
-          {task_review_offer(), reject_counts()}
-  def task_review_entries(server, task_id, receipts) when is_binary(task_id) do
-    GenServer.call(server, {:task_review_entries, task_id, receipts})
   end
 
   @doc "Returns the edit source of the most recent undo entry, or `nil` if the undo stack is empty."
@@ -3687,10 +3679,7 @@ defmodule Minga.Buffer.Process do
     {:reply, changes, state}
   end
 
-  def handle_call({:task_review_entries, task_id}, from, state),
-    do: handle_call({:task_review_entries, task_id, nil}, from, state)
-
-  def handle_call({:task_review_entries, task_id, receipts}, _from, state) do
+  def handle_call({:task_review_entries, task_id}, _from, state) do
     decisions = UndoHistory.task_review_decisions(state.undo_history, task_id)
     {entries, all} = UndoHistory.task_review_entries(state.undo_history, task_id, state.document)
 
@@ -3706,14 +3695,7 @@ defmodule Minga.Buffer.Process do
         {unit, {self(), target}, positions, {created?, hunks, excerpt}}
       end
 
-    offer = {entries, if(all, do: {self(), all}), decisions}
-
-    if receipts do
-      retained = UndoHistory.retained_reject_receipts(state.undo_history, task_id, receipts)
-      {:reply, {offer, retained}, state}
-    else
-      {:reply, offer, state}
-    end
+    {:reply, {entries, if(all, do: {self(), all}), decisions}, state}
   end
 
   def handle_call(:break_undo_coalescing, _from, state) do

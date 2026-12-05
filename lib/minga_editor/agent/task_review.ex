@@ -16,9 +16,7 @@ defmodule MingaEditor.Agent.TaskReview do
   @type diff_line :: {:added | :removed | :hunk | :note, String.t()}
   @type status :: {Tokens.state_id() | nil, non_neg_integer()} | nil
   @type file_decision ::
-          {Path.t(), non_neg_integer(), non_neg_integer(),
-           Minga.Buffer.ReviewHunks.counts() | nil}
-  @type receipt_counts :: Minga.Buffer.Process.reject_counts()
+          {Path.t(), non_neg_integer(), non_neg_integer(), UndoHistory.review_decision_lines()}
   @type t :: %__MODULE__{
           task: String.t(),
           title: String.t(),
@@ -26,7 +24,6 @@ defmodule MingaEditor.Agent.TaskReview do
           status: status(),
           pending: [entry()],
           decisions: [file_decision()],
-          reject_receipts: %{pid() => receipt_counts()},
           unavailable: [String.t()],
           all: [{pid(), BufferProcess.review_target()}],
           selected: key() | nil,
@@ -45,7 +42,6 @@ defmodule MingaEditor.Agent.TaskReview do
     pending: [],
     decisions: [],
     unavailable: [],
-    reject_receipts: %{},
     all: [],
     celebrate?: false
   ]
@@ -58,8 +54,8 @@ defmodule MingaEditor.Agent.TaskReview do
     do: %{review | title: title, root: root, status: status}
 
   @doc "Updates from one set of file observations. A missing history blocks completion, even when there are no offers."
-  @spec refresh(t(), [file_offer()], [String.t()], %{pid() => receipt_counts()}) :: t()
-  def refresh(%__MODULE__{} = review, files, unavailable, reject_receipts \\ %{}) do
+  @spec refresh(t(), [file_offer()], [String.t()]) :: t()
+  def refresh(%__MODULE__{} = review, files, unavailable) do
     files = Enum.sort_by(files, &elem(&1, 1))
 
     pending =
@@ -71,9 +67,9 @@ defmodule MingaEditor.Agent.TaskReview do
     all = for {buffer, _, {_, target, _}} <- files, target != nil, do: {buffer, target}
 
     decisions =
-      for {_, path, {_, _, {kept, rejected, kept_lines}}} <- files,
+      for {_, path, {_, _, {kept, rejected, lines}}} <- files,
           kept + rejected > 0,
-          do: {path, kept, rejected, kept_lines}
+          do: {path, kept, rejected, lines}
 
     celebrate? =
       pending == [] and unavailable == [] and decisions != [] and
@@ -83,28 +79,12 @@ defmodule MingaEditor.Agent.TaskReview do
       review
       | pending: pending,
         decisions: decisions,
-        reject_receipts: reject_receipts,
         all: all,
         unavailable: Enum.sort(unavailable),
         selected: retained_selection(review.selected, pending),
         inline_diff: nil,
         celebrate?: celebrate?
     }
-  end
-
-  @doc "Remembers measured counts only for a confirmed, exact reject receipt."
-  @spec record_reject(t(), pid(), UndoHistory.rejected_unit(), Minga.Buffer.ReviewHunks.counts()) ::
-          t()
-  def record_reject(%__MODULE__{} = review, buffer, receipt, counts) do
-    receipts =
-      Map.update(
-        review.reject_receipts,
-        buffer,
-        %{receipt => counts},
-        &Map.put(&1, receipt, counts)
-      )
-
-    %{review | reject_receipts: receipts}
   end
 
   @doc "Preserves a preview through refresh only while its displayed offer is unchanged."

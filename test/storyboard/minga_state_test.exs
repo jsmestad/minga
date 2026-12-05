@@ -60,6 +60,26 @@ defmodule Minga.Storyboard.MingaStateTest do
     Session.stop(click)
   end
 
+  test "counted Keep all and Save then reject reach their distinct confirmation scenarios" do
+    for {from, key, expected, prompt} <- [
+          {"minga.review.buffer", "Y", "minga.review.keep_all.confirm",
+           "Keep all 4 changes in 3 files? Leave the text as is."},
+          {"minga.whichkey", "u", "minga.reject_all.confirm",
+           "Save 1 file, then reject 3 changes in 2 files?"}
+        ] do
+      session = Registry.drive(from)
+
+      try do
+        model = session |> Session.press(key) |> Session.model()
+        assert model.minibuffer_prompt == prompt
+        assert model.ui.minibuffer.mode == :review_confirm
+        assert Registry.classify(model) == expected
+      after
+        Session.stop(session)
+      end
+    end
+  end
+
   test "the blocked tool shortcut selects a step and Escape closes the folder question" do
     session = Registry.drive("minga.conversation.folder_recovery")
     picker = Session.press(session, "SPC a S f")

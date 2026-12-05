@@ -19,6 +19,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Test.Storyboard.Keys
   alias Minga.Test.Storyboard.Model
   alias Minga.Test.StubServer
+  alias Minga.Test.TempDir
   alias MingaEditor.Agent.{Activity, UIState}
   alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.Tasks
@@ -133,6 +134,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
 
+  A session that creates a reviewed file always gets a private project, even when the renderer supplies a fixed root.
+
   `:paste_draft?` is for text-grid checks only: paste the fixture composer's draft instead of sending one key per character.
   """
   @spec start(keyword()) :: t()
@@ -140,7 +143,7 @@ defmodule Minga.Test.Storyboard.Session do
     content = Keyword.get(opts, :content)
     file_name = Keyword.get(opts, :file_name, @default_file)
     cursor = Keyword.get_lazy(opts, :cursor, fn -> start_cursor(opts) end)
-    root = make_project(Keyword.get(opts, :root), file_name, content)
+    root = make_project(opts[:root], file_name, content, opts[:review_created] != nil)
     file = Path.join(root, file_name)
     Enum.each(Keyword.get(opts, :empty_dirs, []), &File.mkdir_p!(Path.join(root, &1)))
     inventory = Keyword.get(opts, :file_picker_inventory)
@@ -2147,26 +2150,18 @@ defmodule Minga.Test.Storyboard.Session do
     {[events_registry: events, options_server: options], [options_id, events]}
   end
 
-  # Without a root, every session gets a fresh private project. A fixed root (the renderer's) is shared by every run
-  # on the machine, including concurrent runs in other worktrees, so it is never deleted: its files are written
-  # atomically with the same content every time, and a run never removes a project another run is using.
-  @spec make_project(Path.t() | nil, Path.t(), String.t() | nil) :: Path.t()
+  # A review creation writes a new file to disk, so it must not use the fixed render root a later theme or another
+  # capture will open.
+  @spec make_project(Path.t() | nil, Path.t(), String.t() | nil, boolean()) :: Path.t()
   # Under `tmp/MingaEditor.*`, the project registry treats the root as a test fixture and never remembers it, so a
   # session that opens its project (the home's recent-project row) cannot add it to another session's project list.
-  defp make_project(nil, file_name, content) do
-    root =
-      Path.join([
-        System.tmp_dir!(),
-        "tmp",
-        "MingaEditor.Storyboard",
-        "project-#{System.unique_integer([:positive])}"
-      ])
-
-    ExUnit.Callbacks.on_exit(fn -> File.rm_rf(root) end)
-    write_project(root, file_name, content, :private)
+  defp make_project(root, file_name, content, private?) when is_nil(root) or private? do
+    name = if root, do: Path.basename(root), else: "project"
+    private_root = Path.join([TempDir.create!(), "tmp", "MingaEditor.Storyboard", name])
+    write_project(private_root, file_name, content, :private)
   end
 
-  defp make_project(root, file_name, content) do
+  defp make_project(root, file_name, content, false) do
     write_project(root, file_name, content, :shared)
   end
 

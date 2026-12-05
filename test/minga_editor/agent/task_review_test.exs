@@ -38,7 +38,7 @@ defmodule MingaEditor.Agent.TaskReviewTest do
     assert text =~ "Kept 1 · Rejected 1"
     assert text =~ "✓ a.ex  kept"
     assert text =~ "– z.ex  rejected"
-    assert text =~ "2 files · Known +1 −1"
+    assert text =~ "2 files · +2 −2"
     assert Enum.at(String.split(text, "\n"), row) == "  Passt."
     assert [_] = :binary.matches(text, "Passt.")
     refute text =~ "Unreviewed"

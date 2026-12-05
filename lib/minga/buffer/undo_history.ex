@@ -147,11 +147,18 @@ defmodule Minga.Buffer.UndoHistory do
   @typep task_review_unit :: {task(), review_unit()}
   @type review_error :: UndoPatch.apply_error() | :stale_review | :inconsistent_review
   @typep rejection_id :: {<<_::128>>, Entry.tick(), Provenance.group_id()}
-  @type review_decisions :: {non_neg_integer(), non_neg_integer(), ReviewHunks.counts() | nil}
+  @type review_decision_lines ::
+          {kept :: ReviewHunks.counts() | nil,
+           rejected ::
+             {known_units :: non_neg_integer(), added :: non_neg_integer(),
+              removed :: non_neg_integer()}}
+  @type review_decisions :: {non_neg_integer(), non_neg_integer(), review_decision_lines()}
   @type review_summary :: {boolean(), ReviewHunks.summary() | nil}
   @typep kept_receipt :: true | ReviewHunks.counts()
   @typep kept_receipts :: %{Author.id() => %{Provenance.group_id() => kept_receipt()}}
-  @typep parked_unit :: {task(), review_unit(), Provenance.restore_proof()}
+  @typep parked_snapshot :: {task(), review_unit(), Provenance.restore_proof()}
+  @typep parked_unit ::
+           {task(), review_unit(), Provenance.restore_proof(), ReviewHunks.counts() | nil}
   @typep rejected_units :: %{rejection_id() => parked_unit()}
   @type saved_checkpoint :: {<<_::256>>, binary()}
   @type saved_observation :: :unproven | {ReviewIdentity.t(), binary()}
@@ -355,15 +362,17 @@ defmodule Minga.Buffer.UndoHistory do
   defp encode_snapshot(history, digest, size) do
     users = Enum.map(history.undo_entries ++ history.redo_entries, & &1.group)
     provenance = Provenance.discard_all(history.provenance, users)
+    {rejected, rejected_counts} = encode_parked_units(history.rejected)
 
     :erlang.term_to_binary({
       :review_history_v1,
       digest,
       size,
       %{
+        "rejected_counts" => rejected_counts,
         pending: saved_task_groups(history.pending_groups),
         untasked: :queue.to_list(history.untasked),
-        rejected: history.rejected,
+        rejected: rejected,
         merges: encode_review_index(history.merges),
         absorbed_steps: encode_review_index(history.absorbed_steps),
         task_started: history.task_started,
@@ -379,6 +388,16 @@ defmodule Minga.Buffer.UndoHistory do
         provenance: Provenance.snapshot(provenance)
       }
     })
+  end
+
+  # Preserve the original parked-unit encoding. The binary key is readable even by older safe ETF decoders.
+  @spec encode_parked_units(rejected_units()) ::
+          {%{rejection_id() => parked_snapshot()}, %{rejection_id() => ReviewHunks.counts()}}
+  defp encode_parked_units(rejected) do
+    Enum.reduce(rejected, {%{}, %{}}, fn {id, {task, groups, proof, lines}}, {units, counts} ->
+      counts = if lines == nil, do: counts, else: Map.put(counts, id, lines)
+      {Map.put(units, id, {task, groups, proof}), counts}
+    end)
   end
 
   @spec saved_task_groups(pending_groups()) :: [Provenance.group_id()]
@@ -461,6 +480,8 @@ defmodule Minga.Buffer.UndoHistory do
               is_map(absorbed) and is_map(starts) and is_map(ticks) and is_integer(revision) and
               revision > 0 and is_integer(next_untasked) and next_untasked > 0 do
     with {:ok, provenance} <- Provenance.restore_snapshot(saved_provenance, size),
+         {:ok, rejected} <-
+           restore_parked_units(rejected, Map.get(snapshot, "rejected_counts", %{})),
          {:ok, members, steps} <-
            restore_membership(provenance, pending, untasked, rejected, revision, next_untasked),
          :ok <- validate_task_history(steps, untasked, ticks, starts, revision),
@@ -506,6 +527,21 @@ defmodule Minga.Buffer.UndoHistory do
   end
 
   defp restore_review_snapshot(_history, _saved, _size), do: {:error, :invalid_history}
+
+  @spec restore_parked_units(map(), term()) ::
+          {:ok, rejected_units()} | {:error, :invalid_history}
+  defp restore_parked_units(units, counts) when is_map(counts) do
+    if Enum.all?(counts, fn {id, value} -> is_map_key(units, id) and valid_line_counts?(value) end) do
+      {:ok,
+       Map.new(units, fn {id, {task, groups, proof}} ->
+         {id, {task, groups, proof, Map.get(counts, id)}}
+       end)}
+    else
+      {:error, :invalid_history}
+    end
+  end
+
+  defp restore_parked_units(_units, _counts), do: {:error, :invalid_history}
 
   @spec restore_saved_origins(term(), term(), review_membership(), Provenance.t()) ::
           {:ok, saved_origins()} | {:error, :invalid_history}
@@ -616,7 +652,7 @@ defmodule Minga.Buffer.UndoHistory do
         ) :: {:ok, review_membership()} | {:error, :invalid_history}
   defp index_parked_members(prov, rejected, members, revision, next_untasked) do
     Enum.reduce_while(rejected, {:ok, members}, fn
-      {{<<_::128>>, tick, id} = receipt, {task, [id | _] = ids, {coverage, <<_::256>>}}},
+      {{<<_::128>>, tick, id} = receipt, {task, [id | _] = ids, {coverage, <<_::256>>}, _lines}},
       {:ok, acc}
       when is_integer(tick) and tick > 0 and tick < revision and is_list(ids) and
              is_integer(coverage) and coverage >= 0 ->
@@ -639,7 +675,8 @@ defmodule Minga.Buffer.UndoHistory do
           :ok | {:error, :invalid_history}
   defp validate_parked_steps(rejected, provenance, {_merges, absorbed} = links) do
     result =
-      Enum.reduce_while(rejected, {:ok, %{}}, fn {receipt, {_task, ids, _proof}}, {:ok, acc} ->
+      Enum.reduce_while(rejected, {:ok, %{}}, fn {receipt, {_task, ids, _proof, _lines}},
+                                                 {:ok, acc} ->
         with {:ok, acc} <- index_parked_nonce(acc, receipt),
              :ok <- validate_parked_unit(ids, provenance, links),
              {:ok, acc} <- index_parked_steps(provenance, absorbed, ids, receipt, acc) do
@@ -1764,22 +1801,19 @@ defmodule Minga.Buffer.UndoHistory do
     task = {:minga, task_id}
     receipts = Map.get(history.kept_receipts, task_id, %{})
 
-    rejected =
-      Enum.count(history.rejected, fn
-        {_id, {^task, _unit, _coverage}} -> true
-        _other -> false
+    {rejected, known, added, removed} =
+      Enum.reduce(history.rejected, {0, 0, 0, 0}, fn
+        {_id, {^task, _unit, _coverage, {added, removed}}}, {n, k, a, r} ->
+          {n + 1, k + 1, a + added, r + removed}
+
+        {_id, {^task, _unit, _coverage, nil}}, {n, k, a, r} ->
+          {n + 1, k, a, r}
+
+        _other, acc ->
+          acc
       end)
 
-    {map_size(receipts), rejected, kept_lines(receipts)}
-  end
-
-  @doc "Retains supplied observations only for the exact rejection receipts still in this history."
-  @spec retained_reject_receipts(t(), Author.id(), %{rejected_unit() => ReviewHunks.counts()}) ::
-          %{rejected_unit() => ReviewHunks.counts()}
-  def retained_reject_receipts(%__MODULE__{rejected: rejected}, task_id, receipts) do
-    Map.filter(receipts, fn {{:rejected, id}, _counts} ->
-      match?({{:minga, ^task_id}, _, _}, Map.get(rejected, id))
-    end)
+    {map_size(receipts), rejected, {kept_lines(receipts), {known, added, removed}}}
   end
 
   @spec kept_lines(%{Provenance.group_id() => kept_receipt()}) :: ReviewHunks.counts() | nil
@@ -1809,11 +1843,16 @@ defmodule Minga.Buffer.UndoHistory do
   @spec valid_kept_receipt?(term()) :: boolean()
   defp valid_kept_receipt?({id, true}) when is_integer(id) and id > 0, do: true
 
-  defp valid_kept_receipt?({id, {a, r}})
-       when is_integer(id) and id > 0 and is_integer(a) and a >= 0 and is_integer(r) and r >= 0,
-       do: true
+  defp valid_kept_receipt?({id, value}) when is_integer(id) and id > 0,
+    do: valid_line_counts?(value)
 
   defp valid_kept_receipt?(_value), do: false
+
+  @spec valid_line_counts?(term()) :: boolean()
+  defp valid_line_counts?({a, r}) when is_integer(a) and a >= 0 and is_integer(r) and r >= 0,
+    do: true
+
+  defp valid_line_counts?(_value), do: false
 
   @doc "Returns the indivisible pending review units for a task, newest first."
   @spec review_units(t(), task()) :: [review_unit()]
@@ -2491,7 +2530,7 @@ defmodule Minga.Buffer.UndoHistory do
 
     {parked, rejected} =
       Enum.reduce(history.rejected, {[], history.rejected}, fn
-        {receipt, {task, groups, _coverage}}, {parked, remaining} ->
+        {receipt, {task, groups, _coverage, _lines}}, {parked, remaining} ->
           if MapSet.member?(tasks, task) and hit?.(groups),
             do: {[{task, groups} | parked], Map.delete(remaining, receipt)},
             else: {parked, remaining}
@@ -2518,10 +2557,14 @@ defmodule Minga.Buffer.UndoHistory do
   @spec kept_receipt(t(), review_unit(), Document.t() | nil) :: kept_receipt()
   defp kept_receipt(_history, _groups, nil), do: true
 
-  defp kept_receipt(history, groups, document) do
+  defp kept_receipt(history, groups, document),
+    do: review_line_counts(history, groups, document) || true
+
+  @spec review_line_counts(t(), review_unit(), Document.t()) :: ReviewHunks.counts() | nil
+  defp review_line_counts(history, groups, document) do
     case review_hunks(history, groups, document) do
       {_, {_, added, removed}} -> {added, removed}
-      {_, nil} -> true
+      {_, nil} -> nil
     end
   end
 
@@ -2570,7 +2613,7 @@ defmodule Minga.Buffer.UndoHistory do
       {version, tick, remaining} = settle_review_reject(remaining, units)
 
       {rejected, receipt} =
-        park_review_units(history.rejected, provenance, reverted, {nonce, revision}, units)
+        park_review_units(history, {nonce, revision}, units, document, {provenance, reverted})
 
       remaining = %{
         remaining
@@ -2598,7 +2641,7 @@ defmodule Minga.Buffer.UndoHistory do
           | blocked()
           | {:error, review_error() | :review_capacity}
   def restore_review(%__MODULE__{} = history, {:rejected, id}, %Document{} = document) do
-    with {:ok, {task, groups, expected}} <- fetch_rejected(history, id),
+    with {:ok, {task, groups, expected, _lines}} <- fetch_rejected(history, id),
          :ok <- review_allowed(history, groups, :restore),
          :ok <- retained_review_coverage(history.provenance, groups, document, expected),
          :ok <- restored_queue_capacity(history, task, groups),
@@ -2629,18 +2672,23 @@ defmodule Minga.Buffer.UndoHistory do
   end
 
   @spec park_review_units(
-          rejected_units(),
-          Provenance.t(),
-          Document.t(),
+          t(),
           {<<_::128>>, Entry.tick()},
-          nonempty_list(task_review_unit())
+          nonempty_list(task_review_unit()),
+          Document.t(),
+          {Provenance.t(), Document.t()}
         ) :: {rejected_units(), nonempty_list(rejected_unit())}
-  defp park_review_units(rejected, provenance, document, {nonce, revision}, units) do
+  defp park_review_units(history, {nonce, revision}, units, before, {provenance, reverted}) do
     {receipts, parked} =
-      Enum.map_reduce(units, rejected, fn {task, [group | _] = groups}, parked ->
+      Enum.map_reduce(units, history.rejected, fn {task, [group | _] = groups}, parked ->
         id = {nonce, revision, group}
-        proof = Provenance.review_restore_proof(provenance, groups, document)
-        {{:rejected, id}, Map.put(parked, id, {task, groups, proof})}
+        proof = Provenance.review_restore_proof(provenance, groups, reverted)
+
+        lines =
+          if match?({:minga, task_id} when is_binary(task_id), task),
+            do: review_line_counts(history, groups, before)
+
+        {{:rejected, id}, Map.put(parked, id, {task, groups, proof, lines})}
       end)
 
     {parked, receipts}

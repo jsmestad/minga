@@ -66,6 +66,24 @@ defmodule Minga.Storyboard.RenderTest do
     end
   end
 
+  test "the same review render target shows the new file on every replay" do
+    target = Enum.find(Render.targets(), &(&1.frontend == :tui and &1.size == "120x40"))
+
+    [first, replayed] =
+      for _ <- 1..2 do
+        session = Render.drive("minga.review.buffer", target)
+
+        try do
+          assert Session.model(session).review_text =~ "usage_limit.ex  new · 1"
+          Session.screen_text(session)
+        after
+          Session.stop(session)
+        end
+      end
+
+    assert replayed == first
+  end
+
   test "closing a conversation restores the full terminal grid" do
     target = Enum.find(Render.targets(), &(&1.frontend == :tui and &1.size == "80x24"))
     target = Map.put(target, :theme, :astrodark)
@@ -210,7 +228,7 @@ defmodule Minga.Storyboard.RenderTest do
         end
 
       target = Enum.find(Render.strip_targets(), &(&1.frontend == :macos))
-      assert prompt_rows == get_in(target.chrome_grid, ["minibuffer:2+task_review", "rows"])
+      assert prompt_rows == get_in(target.chrome_grid, ["review_confirm+task_review", "rows"])
       assert prompt_rows < review_rows
     end
   end

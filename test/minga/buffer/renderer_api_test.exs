@@ -240,7 +240,7 @@ defmodule Minga.Buffer.RendererAPITest do
     assert {:error, :stale_review} = Buffer.decide_review(buffer, all, :keep)
     assert {[{^unit, fresh, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.decide_review(buffer, fresh, :keep)
-    assert {[], nil, {1, 0, {2, 2}}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {1, 0, {{2, 2}, {0, 0, 0}}}} = Buffer.task_review_entries(buffer, "task")
 
     assert {[{_, _, [{{1, 0}, {1, 6}}], {false, {1, 1, 1}, _}}], _, {0, 0, _}} =
              Buffer.task_review_entries(buffer, "other")
@@ -254,7 +254,7 @@ defmodule Minga.Buffer.RendererAPITest do
     assert :ok = Buffer.apply_edit(buffer, 2, 0, 2, 2, "END", EditSource.minga("task", "second"))
     assert {[_, _], all, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.decide_review(buffer, all, :keep)
-    assert {[], nil, {2, 0, {2, 2}}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {2, 0, {{2, 2}, {0, 0, 0}}}} = Buffer.task_review_entries(buffer, "task")
     assert Buffer.content(buffer) == "ABC\nmiddle\nEND"
   end
 
@@ -273,7 +273,7 @@ defmodule Minga.Buffer.RendererAPITest do
              Buffer.preview_review(buffer, target)
 
     assert :ok = Buffer.decide_review(buffer, target, :keep)
-    assert {[], nil, {1, 0, {1, 1}}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {1, 0, {{1, 1}, {0, 0, 0}}}} = Buffer.task_review_entries(buffer, "task")
     assert Buffer.content(buffer) == "FIRST your middle LAST"
   end
 
