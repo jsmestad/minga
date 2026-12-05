@@ -3977,7 +3977,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   defp published_top(%WindowScroll{} = scroll), do: scroll.viewport.top
 
-  defp presentation_offset(%WindowScroll{visible_line_map: %DisplayMap{}}), do: 0
+  # A display-map payload starts at the viewport itself, not at the start of its first group.
+  # Keep the group offset in the editor viewport for the next scroll and hit test, but don't ask
+  # frontends to skip rows the display map already removed.
+  defp presentation_offset(%WindowScroll{visible_line_map: visible_line_map})
+       when visible_line_map != nil,
+       do: 0
+
   defp presentation_offset(scroll), do: scroll.viewport.visual_row_offset
 
   @spec total_visual_rows(WindowScroll.t(), term()) :: non_neg_integer()

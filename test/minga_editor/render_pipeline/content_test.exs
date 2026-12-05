@@ -8,6 +8,8 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
   alias MingaEditor.Session.State, as: SessionState
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Core.Face
+  alias Minga.Frontend.Adapter.GUI.WindowEncoder
+  alias Minga.Test.GUIWindowDecoder
   alias Minga.Core.WrapMap
   alias Minga.RenderModel.Cursor
   alias MingaEditor.Agent.UIState
@@ -231,6 +233,10 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
       rendered_window = output.windows.map[id]
       assert {model.geometry.viewport.top, rendered_window.viewport.top} == {0, 0}
       assert rendered_window.viewport.visual_row_offset == 1
+
+      # The native renderer must start at the first row of this already-sliced payload.
+      decoded = model |> WindowEncoder.encode_window_content() |> GUIWindowDecoder.decode()
+      assert %{anchor_top: 0, anchor_visual_row_offset: 0} = decoded.scroll_presentation
 
       state = observe_window(state, rendered_window, buffer)
       %{content: {row, col, _width, _height}} = layout.window_layouts[id]
