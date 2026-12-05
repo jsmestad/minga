@@ -8,7 +8,7 @@ defmodule Minga.Mode.OperatorPendingState do
 
   @enforce_keys [:operator]
   defstruct operator: nil,
-            op_count: 1,
+            op_count: nil,
             count: nil,
             pending_g: false,
             pending_find: nil,
@@ -24,7 +24,7 @@ defmodule Minga.Mode.OperatorPendingState do
 
   @type t :: %__MODULE__{
           operator: operator(),
-          op_count: pos_integer(),
+          op_count: pos_integer() | nil,
           count: non_neg_integer() | nil,
           pending_g: boolean(),
           pending_find: Minga.Mode.State.find_direction() | nil,
@@ -34,8 +34,8 @@ defmodule Minga.Mode.OperatorPendingState do
         }
 
   @doc "Creates a new operator-pending state."
-  @spec new(operator(), pos_integer()) :: t()
-  def new(operator, op_count \\ 1) do
+  @spec new(operator(), pos_integer() | nil) :: t()
+  def new(operator, op_count \\ nil) do
     %__MODULE__{operator: operator, op_count: op_count}
   end
 
@@ -43,12 +43,17 @@ defmodule Minga.Mode.OperatorPendingState do
   Total repeat count: `op_count` (from before the operator key) × motion count.
 
   For example, `3dw` has `op_count=3` and `count=nil` (motion count defaults to 1),
-  so `total_count/1` returns 3. `d2w` has `op_count=1` and `count=2`, returning 2.
+  so `total_count/1` returns 3. `d2w` has `op_count=nil` and `count=2`, returning 2.
   """
   @spec total_count(t()) :: pos_integer()
   def total_count(%__MODULE__{op_count: op_count, count: count}) do
-    op_count * (count || 1)
+    (op_count || 1) * (count || 1)
   end
+
+  @doc "Returns an explicit multiplied count, or nil if neither count was typed."
+  @spec explicit_count(t()) :: pos_integer() | nil
+  def explicit_count(%__MODULE__{op_count: nil, count: nil}), do: nil
+  def explicit_count(%__MODULE__{} = state), do: total_count(state)
 
   @doc """
   Converts operator-pending state back to the base `Mode.State`,

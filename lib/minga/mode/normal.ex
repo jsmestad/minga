@@ -617,17 +617,17 @@ defmodule Minga.Mode.Normal do
 
   def handle_key({?d, 0}, %ModeState{count: count} = _state) do
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :delete, op_count: count || 1}}
+     %Minga.Mode.OperatorPendingState{operator: :delete, op_count: count}}
   end
 
   def handle_key({?c, 0}, %ModeState{count: count} = _state) do
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :change, op_count: count || 1}}
+     %Minga.Mode.OperatorPendingState{operator: :change, op_count: count}}
   end
 
   def handle_key({?y, 0}, %ModeState{count: count} = _state) do
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :yank, op_count: count || 1}}
+     %Minga.Mode.OperatorPendingState{operator: :yank, op_count: count}}
   end
 
   # ── Paste ─────────────────────────────────────────────────────────────────
@@ -750,19 +750,19 @@ defmodule Minga.Mode.Normal do
   # > — enter operator-pending for indent
   def handle_key({?>, 0}, %ModeState{count: count} = _state) do
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :indent, op_count: count || 1}}
+     %Minga.Mode.OperatorPendingState{operator: :indent, op_count: count}}
   end
 
   # < — enter operator-pending for dedent
   def handle_key({?<, 0}, %ModeState{count: count} = _state) do
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :dedent, op_count: count || 1}}
+     %Minga.Mode.OperatorPendingState{operator: :dedent, op_count: count}}
   end
 
   # = — enter operator-pending for reindent
   def handle_key({?=, 0}, %ModeState{count: count} = _state) do
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :reindent, op_count: count || 1}}
+     %Minga.Mode.OperatorPendingState{operator: :reindent, op_count: count}}
   end
 
   # + — next line first non-blank
@@ -921,10 +921,8 @@ defmodule Minga.Mode.Normal do
   # :execute results. A few need special handling (mode transitions).
   @spec dispatch_prefix_command(atom() | tuple(), ModeState.t()) :: Mode.result()
   defp dispatch_prefix_command(:enter_comment_operator, state) do
-    count = state.count || 1
-
     {:transition, :operator_pending,
-     %Minga.Mode.OperatorPendingState{operator: :comment, op_count: count}}
+     %Minga.Mode.OperatorPendingState{operator: :comment, op_count: state.count}}
   end
 
   defp dispatch_prefix_command(:move_to_document_start, %ModeState{count: count} = state)

@@ -15,9 +15,15 @@ defmodule Minga.Buffer.Operation do
   alias Minga.Buffer.Span
   alias Minga.Buffer.UndoPatch
   alias Minga.Core.Unicode
+  alias Minga.Editing.Motion.VisualLine
 
   @typedoc "Result of a pure edit operation."
   @type result :: :unchanged | {:edited, Document.t(), EditDelta.t()}
+
+  @type file_jump_motion :: :document_start | :document_end | {:goto_line, pos_integer()}
+  @type file_jump_result ::
+          {String.t(), {non_neg_integer(), non_neg_integer()},
+           result() | {:move, Document.position()}}
 
   @typedoc "Result of replacing an explicitly byte-sized range."
   @type byte_range_result :: result() | {:error, :invalid_range}
@@ -699,12 +705,86 @@ defmodule Minga.Buffer.Operation do
         first_deleted = min(min(start_line, end_line), last)
         last_deleted = min(max(start_line, end_line), last)
         removed = last_deleted - first_deleted + 1
-        inserted = removed + elem(delta.new_end_position, 0) - elem(delta.old_end_position, 0)
+        net_removed = Document.line_count(doc) - Document.line_count(new_doc)
+        inserted = removed - net_removed
         {:edited, new_doc, %{delta | line_splice: {first_deleted, removed, inserted}}}
 
       :unchanged ->
         :unchanged
     end
+  end
+
+  @doc "Resolves a whole-line file jump and prepares its register, edit, and cursor from one document."
+  @spec file_jump_operator(
+          Document.t(),
+          file_jump_motion(),
+          :delete | :change | :yank,
+          VisualLine.wrap_opts()
+        ) :: file_jump_result()
+  def file_jump_operator(%Document{} = doc, motion, action, opts) do
+    # A final separator introduces the EOF caret, not another file line.
+    final = Document.line_count(doc) - 1
+    last_line = if Document.ends_with_newline?(doc), do: final - 1, else: final
+    {cursor_line, _} = Document.cursor(doc)
+    line = min(cursor_line, last_line)
+
+    target =
+      case motion do
+        :document_start -> 0
+        :document_end -> last_line
+        {:goto_line, number} -> min(number - 1, last_line)
+      end
+
+    first = min(line, target)
+    last = max(line, target)
+    {text, result} = operate_file_lines(doc, first, last, action, opts)
+    {text, {first, last}, result}
+  end
+
+  @spec operate_file_lines(
+          Document.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          :delete | :change | :yank,
+          VisualLine.wrap_opts()
+        ) :: {String.t(), result() | {:move, Document.position()}}
+  defp operate_file_lines(doc, first, last, :change, _opts),
+    do: change_lines(doc, first, last)
+
+  defp operate_file_lines(doc, first, last, :yank, opts) do
+    text = Selection.linewise_register_text(doc, first, last)
+    {text, {:move, file_jump_position(doc, doc, first, opts)}}
+  end
+
+  defp operate_file_lines(doc, first, last, :delete, opts) do
+    text = Selection.linewise_register_text(doc, first, last)
+
+    result =
+      case delete_lines(doc, first, last) do
+        {:edited, updated, delta} ->
+          {line, _} = Document.cursor(updated)
+          position = file_jump_position(doc, updated, line, opts)
+          {:edited, Cursor.place(updated, position), delta}
+
+        :unchanged ->
+          :unchanged
+      end
+
+    {text, result}
+  end
+
+  @spec file_jump_position(Document.t(), Document.t(), non_neg_integer(), VisualLine.wrap_opts()) ::
+          Document.position()
+  defp file_jump_position(original, updated, line, opts) do
+    {from_line, col} = Document.cursor(original)
+    display_col = VisualLine.display_col_at_byte(content_line(original, from_line), col, opts)
+    text = content_line(updated, line)
+    {line, VisualLine.byte_at_display_col(text, display_col, :grapheme, opts)}
+  end
+
+  @spec content_line(Document.t(), non_neg_integer()) :: String.t()
+  defp content_line(doc, line) do
+    binary_part(Document.line_at(doc, line), 0, Lines.content_length(doc, line))
   end
 
   @spec delete_selection(Document.t(), Selection.t()) :: result()

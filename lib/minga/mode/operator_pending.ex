@@ -12,8 +12,8 @@ defmodule Minga.Mode.OperatorPending do
   FSM state carries:
 
   * `:operator` — `:delete | :change | :yank` — the pending operator.
-  * `:op_count` — `pos_integer()` — count accumulated *before* the operator
-    key was pressed (e.g. the `3` in `3dw`).  Defaults to `1`.
+  * `:op_count` — `pos_integer() | nil` — explicit count accumulated *before*
+    the operator key was pressed (e.g. the `3` in `3dw`).
   * `:pending_g` — `boolean()` — `true` while waiting for the second `g` of a
     `gg` (document-start) sequence.
 
@@ -42,6 +42,9 @@ defmodule Minga.Mode.OperatorPending do
 
   `d3w` — the `3` is accumulated as the ordinary `:count` in this mode;
   the same multiplication applies.
+
+  `G` and `gg` use an explicit multiplied count as an absolute line number,
+  including an explicit count of one.
 
   ## Text object keys
 
@@ -95,7 +98,7 @@ defmodule Minga.Mode.OperatorPending do
   def handle_key({codepoint, 0}, %OPState{pending_find: dir} = state)
       when dir != nil and codepoint >= 32 and codepoint != 127 and
              codepoint not in 57_344..57_454 and codepoint not in 0xF700..0xF747 do
-    execute_char_motion(
+    execute_single_motion(
       state,
       {:char_search, dir, <<codepoint::utf8>>, OPState.total_count(state), :initial}
     )
@@ -213,10 +216,10 @@ defmodule Minga.Mode.OperatorPending do
   def handle_key({?T, 0}, %OPState{} = state), do: {:continue, %{state | pending_find: :T}}
 
   def handle_key({?;, 0}, %OPState{} = state),
-    do: execute_char_motion(state, {:char_search_repeat, :same, OPState.total_count(state)})
+    do: execute_single_motion(state, {:char_search_repeat, :same, OPState.total_count(state)})
 
   def handle_key({?,, 0}, %OPState{} = state),
-    do: execute_char_motion(state, {:char_search_repeat, :reverse, OPState.total_count(state)})
+    do: execute_single_motion(state, {:char_search_repeat, :reverse, OPState.total_count(state)})
 
   # ── Bracket matching ──────────────────────────────────────────────────────
 
@@ -296,8 +299,8 @@ defmodule Minga.Mode.OperatorPending do
   end
 
   # ── Private helpers ───────────────────────────────────────────────────────
-  @spec execute_char_motion(OPState.t(), tuple()) :: Mode.result()
-  defp execute_char_motion(%OPState{operator: operator} = state, motion) do
+  @spec execute_single_motion(OPState.t(), atom() | tuple()) :: Mode.result()
+  defp execute_single_motion(%OPState{operator: operator} = state, motion) do
     cmd = motion_command(operator, motion)
     target_mode = if operator == :change, do: :insert, else: :normal
     {:execute_then_transition, [cmd], target_mode, OPState.to_base_state(state)}
@@ -324,6 +327,18 @@ defmodule Minga.Mode.OperatorPending do
 
   # Build and emit the motion command, with correct repetition.
   @spec execute_with_motion(OPState.t(), atom()) :: Mode.result()
+  defp execute_with_motion(%OPState{operator: operator} = state, motion)
+       when operator in [:delete, :change, :yank] and
+              motion in [:document_start, :document_end] do
+    target =
+      case OPState.explicit_count(state) do
+        nil -> motion
+        count -> {:goto_line, count}
+      end
+
+    execute_single_motion(state, target)
+  end
+
   defp execute_with_motion(%OPState{operator: operator} = state, motion) do
     count = OPState.total_count(state)
 

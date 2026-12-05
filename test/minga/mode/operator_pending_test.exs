@@ -5,7 +5,7 @@ defmodule Minga.Mode.OperatorPendingTest do
   alias Minga.Mode.OperatorPending
   alias Minga.Mode.OperatorPendingState
 
-  defp op_state(operator, op_count \\ 1),
+  defp op_state(operator, op_count \\ nil),
     do: %OperatorPendingState{operator: operator, op_count: op_count}
 
   describe "motion operators" do
@@ -102,7 +102,7 @@ defmodule Minga.Mode.OperatorPendingTest do
             {?>, :indent},
             {?<, :dedent}
           ] do
-        assert {:operator_pending, _commands, %{operator: ^operator, op_count: 1}} =
+        assert {:operator_pending, _commands, %{operator: ^operator, op_count: nil}} =
                  Mode.process(:normal, {key, 0}, Mode.initial_state())
       end
 

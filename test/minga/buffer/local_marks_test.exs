@@ -29,6 +29,36 @@ defmodule Minga.Buffer.LocalMarksTest do
     end
   end
 
+  test "file-jump deletion preserves marks before the range and moves the surviving EOF mark" do
+    buffer = start_supervised!({Buffer, content: "aa\r\nbb\r\ncc\r\n"})
+    :ok = Buffer.move_to(buffer, {0, 1})
+    :ok = Buffer.set_local_mark(buffer, "a")
+    :ok = Buffer.move_to(buffer, {2, 0})
+    :ok = Buffer.set_local_mark(buffer, "b")
+    :ok = Buffer.move_to(buffer, {3, 0})
+    :ok = Buffer.set_local_mark(buffer, "c")
+    :ok = Buffer.move_to(buffer, {1, 1})
+
+    assert {:ok, "bb\ncc\n", {1, 0}, {2, 0}} =
+             Buffer.apply_file_jump_operator(
+               buffer,
+               :document_end,
+               :delete,
+               %Minga.Core.WidthOracle.Monospace{}
+             )
+
+    assert Buffer.content_and_cursor(buffer) == {"aa\r\n", {0, 1}}
+    assert {:ok, _, {0, 1}} = Buffer.jump_to_local_mark(buffer, "a", :exact)
+    assert :unset = Buffer.jump_to_local_mark(buffer, "b", :exact)
+    assert {:ok, _, {1, 0}} = Buffer.jump_to_local_mark(buffer, "c", :exact)
+
+    :ok = Buffer.undo(buffer)
+    assert Buffer.content_and_cursor(buffer) == {"aa\r\nbb\r\ncc\r\n", {1, 1}}
+    assert {:ok, _, {0, 1}} = Buffer.jump_to_local_mark(buffer, "a", :exact)
+    assert {:ok, _, {2, 0}} = Buffer.jump_to_local_mark(buffer, "b", :exact)
+    assert {:ok, _, {3, 0}} = Buffer.jump_to_local_mark(buffer, "c", :exact)
+  end
+
   test "marks belong to one buffer, and a jump sees every edit committed before it" do
     first = start_supervised!({Buffer, content: "a\nmarked\nz"}, id: :first)
     second = start_supervised!({Buffer, content: "other"}, id: :second)

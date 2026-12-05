@@ -17,6 +17,7 @@ defmodule MingaEditor.Commands.Helpers do
   alias Minga.Editing.Motion.Line
   alias MingaEditor.Editing
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.State.Registers
   alias MingaEditor.FoldMap
   alias Minga.Mode.State, as: ModeState
@@ -35,6 +36,7 @@ defmodule MingaEditor.Commands.Helpers do
             | {:linewise, non_neg_integer(), non_neg_integer()}}
   @typep char_search ::
            {:char_search, Char.direction(), String.t(), pos_integer(), Char.search_kind()}
+  @typep file_jump :: Minga.Buffer.Operation.file_jump_motion()
   @word_actions %{
     delete_motion: :delete,
     delete_motion_counted: :delete,
@@ -504,7 +506,7 @@ defmodule MingaEditor.Commands.Helpers do
   @spec apply_operator_motion(
           pid(),
           state(),
-          atom() | prepared_word() | char_search(),
+          atom() | prepared_word() | char_search() | file_jump(),
           operator_action()
         ) ::
           state()
@@ -515,10 +517,7 @@ defmodule MingaEditor.Commands.Helpers do
     do: apply_word(buf, state, prepared, action)
 
   def apply_operator_motion(buf, state, {:char_search, _, _, _, _} = search, action) do
-    case apply_char_operator(buf, state, search, action) do
-      {:ok, state} -> state
-      {:error, state} -> Editing.reset_active_register(state)
-    end
+    committed_operator_state(buf, state, search, action)
   end
 
   def apply_operator_motion(buf, state, :line_end, action) do
@@ -532,6 +531,15 @@ defmodule MingaEditor.Commands.Helpers do
       _ ->
         state
     end
+  end
+
+  def apply_operator_motion(buf, state, motion, action)
+      when motion in [:document_start, :document_end] do
+    committed_operator_state(buf, state, motion, action)
+  end
+
+  def apply_operator_motion(buf, state, {:goto_line, _} = motion, action) do
+    committed_operator_state(buf, state, motion, action)
   end
 
   def apply_operator_motion(buf, state, motion, action) do
@@ -614,11 +622,29 @@ defmodule MingaEditor.Commands.Helpers do
   defp apply_word(buf, state, {:word_range, _doc, {:linewise, first, last}}, action),
     do: apply_counted_linewise(buf, state, first, 0, last, action)
 
-  @doc "Applies a character operator and publishes register text only from its committed range."
-  @spec apply_char_operator(pid(), state(), char_search(), operator_action()) ::
+  @doc "Applies an operator atomically and publishes register text only from its committed range."
+  @spec apply_committed_operator(pid(), state(), char_search() | file_jump(), operator_action()) ::
           {:ok, state()} | {:error, state()}
-  def apply_char_operator(buf, state, {:char_search, dir, char, count, kind}, action) do
-    case Buffer.apply_char_operator(buf, dir, char, count, kind, action) do
+  def apply_committed_operator(buf, state, {:char_search, dir, char, count, kind}, action) do
+    result = Buffer.apply_char_operator(buf, dir, char, count, kind, action)
+    publish_operator_result(buf, state, result, action, :charwise)
+  end
+
+  def apply_committed_operator(buf, state, motion, action) do
+    oracle = Capabilities.width_oracle(state.frontend.capabilities)
+    result = Buffer.apply_file_jump_operator(buf, motion, action, oracle)
+    publish_operator_result(buf, state, result, action, :linewise)
+  end
+
+  @spec publish_operator_result(
+          pid(),
+          state(),
+          Buffer.Process.char_operator_result() | Buffer.Process.file_jump_operator_result(),
+          operator_action(),
+          Registers.reg_type()
+        ) :: {:ok, state()} | {:error, state()}
+  defp publish_operator_result(buf, state, result, action, type) do
+    case result do
       :no_motion ->
         {:error, state}
 
@@ -633,11 +659,20 @@ defmodule MingaEditor.Commands.Helpers do
         {:ok, Editing.reset_active_register(state)}
 
       {:ok, text, first, last} when action == :yank ->
-        state = put_register(state, text, :yank)
-        {:ok, maybe_start_yank_flash(state, buf, first, last, :charwise)}
+        state = put_register(state, text, :yank, type)
+        {:ok, maybe_start_yank_flash(state, buf, first, last, type)}
 
       {:ok, text, _first, _last} ->
-        {:ok, put_register(state, text, :delete)}
+        {:ok, put_register(state, text, :delete, type)}
+    end
+  end
+
+  @spec committed_operator_state(pid(), state(), char_search() | file_jump(), operator_action()) ::
+          state()
+  defp committed_operator_state(buf, state, motion, action) do
+    case apply_committed_operator(buf, state, motion, action) do
+      {:ok, state} -> state
+      {:error, state} -> reset_active_register(state)
     end
   end
 

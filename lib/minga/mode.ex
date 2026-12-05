@@ -239,7 +239,7 @@ defmodule Minga.Mode do
   """
   @spec pending_keys(mode(), state()) :: String.t()
   def pending_keys(:operator_pending, %Minga.Mode.OperatorPendingState{} = s) do
-    op_count = if s.op_count > 1, do: Integer.to_string(s.op_count), else: ""
+    op_count = if s.op_count, do: Integer.to_string(s.op_count), else: ""
     count = if s.count, do: Integer.to_string(s.count), else: ""
     g = if s.pending_g, do: "g", else: ""
     # count precedes the g prefix in typed order: `d2g` (of `d2gg`) accumulates
