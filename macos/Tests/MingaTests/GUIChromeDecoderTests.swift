@@ -2306,6 +2306,7 @@ struct GUIActMenuDecoderTests {
     @Test("Menu keeps two decisions, ordering, filter and the distinction between keys and consequences")
     func actMenuPayload() throws {
         var payload = Data([1, 1, 2, 3, 4, 5, 6, 7, 8, 1])
+        payload.append(0) // This Review menu does not bind its keyboard to an approval.
         appendU16(&payload, 0xFFFE)
         appendU16(&payload, 0xFFFE)
         appendU16(&payload, 18)
@@ -2331,6 +2332,7 @@ struct GUIActMenuDecoderTests {
         }
         #expect(decoded.offerID == 0x0102_0304_0506_0708)
         #expect(decoded.role == .minga)
+        #expect(!decoded.boundKeys)
         #expect(decoded.anchor == .caret)
         #expect(decoded.selectedID == 18)
         #expect(decoded.title == "Minga’s edit")
