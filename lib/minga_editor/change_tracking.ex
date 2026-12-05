@@ -173,6 +173,7 @@ defmodule MingaEditor.ChangeTracking do
   defp editing_command?(:change_line), do: true
   defp editing_command?({:change_lines_counted, _}), do: true
   defp editing_command?(:join_lines), do: true
+  defp editing_command?({:join_lines, _}), do: true
   defp editing_command?(:toggle_case), do: true
   defp editing_command?(:indent_line), do: true
   defp editing_command?(:dedent_line), do: true

@@ -7,6 +7,7 @@ defmodule MingaEditor.Commands.Editing do
   use MingaEditor.Commands.Provider
 
   alias Minga.Buffer
+  alias Minga.Buffer.Cursor
   alias Minga.Buffer.Document
   alias Minga.Buffer.Operation
   alias Minga.Buffer.Position
@@ -172,21 +173,11 @@ defmodule MingaEditor.Commands.Editing do
 
   # ── Single-key editing ────────────────────────────────────────────────────
 
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :join_lines) do
+  def execute(state, :join_lines), do: execute(state, {:join_lines, 2})
+
+  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:join_lines, count}) do
     {version, {line, _col}} = Buffer.inspection_marker(buf)
-    next_terminated? = line + 2 < Buffer.line_count(buf)
-
-    case Buffer.lines(buf, line, 2) do
-      # A trailing terminator creates an empty cursor row, not another file line.
-      [first, second] when second != "" or next_terminated? ->
-        left = String.replace_suffix(first, "\r", "")
-        right = if next_terminated?, do: String.replace_suffix(second, "\r", ""), else: second
-        join_rows(buf, version, line, left, byte_size(first) - byte_size(left) + 1, right)
-
-      _no_next_line ->
-        :ok
-    end
-
+    join_next_rows(buf, version, line, max(count - 1, 1))
     state
   end
 
@@ -1071,8 +1062,30 @@ defmodule MingaEditor.Commands.Editing do
     end
   end
 
+  @spec join_next_rows(pid(), non_neg_integer(), non_neg_integer(), non_neg_integer()) :: :ok
+  defp join_next_rows(_buf, _version, _line, 0), do: :ok
+
+  defp join_next_rows(buf, version, line, remaining) do
+    next_terminated? = line + 2 < Buffer.line_count(buf)
+
+    case Buffer.lines(buf, line, 2) do
+      # A trailing terminator creates an empty cursor row, not another file line.
+      [first, second] when second != "" or next_terminated? ->
+        left = String.replace_suffix(first, "\r", "")
+        right = if next_terminated?, do: String.replace_suffix(second, "\r", ""), else: second
+
+        case join_rows(buf, version, line, left, byte_size(first) - byte_size(left) + 1, right) do
+          {:ok, joined_version} -> join_next_rows(buf, joined_version, line, remaining - 1)
+          {:error, _reason} -> :ok
+        end
+
+      _no_next_line ->
+        :ok
+    end
+  end
+
   @spec join_rows(pid(), non_neg_integer(), non_neg_integer(), binary(), 1 | 2, binary()) ::
-          term()
+          {:ok, non_neg_integer()} | {:error, term()}
   defp join_rows(buf, version, line, left, terminator_size, right) do
     remainder = trim_join_indent(right)
     col = byte_size(left)
@@ -1080,9 +1093,39 @@ defmodule MingaEditor.Commands.Editing do
     separator = join_separator(left, remainder)
 
     with {:ok, joined_version} <-
-           Buffer.replace_byte_range_if_version(buf, version, {line, col}, removed, separator) do
-      cursor_col = if remainder == "", do: Document.last_grapheme_byte_offset(left), else: col
-      Buffer.move_to_if_version(buf, joined_version, {line, cursor_col})
+           Buffer.replace_byte_range_if_version(buf, version, {line, col}, removed, separator),
+         cursor_col = if(remainder == "", do: Document.last_grapheme_byte_offset(left), else: col),
+         {:ok, _position} <-
+           move_to_join_if_version(
+             buf,
+             joined_version,
+             {line, cursor_col},
+             left,
+             separator,
+             remainder
+           ) do
+      {:ok, joined_version}
+    end
+  end
+
+  @spec move_to_join_if_version(
+          pid(),
+          non_neg_integer(),
+          Document.position(),
+          binary(),
+          binary(),
+          binary()
+        ) :: {:ok, Document.position()} | {:error, :stale | :position_out_of_range}
+  defp move_to_join_if_version(buf, version, {line, col} = position, left, separator, remainder) do
+    case Buffer.move_to_if_version(buf, version, position) do
+      {:error, :position_out_of_range} ->
+        # Joining can merge graphemes across the former newline. Normalize the seam against
+        # the committed text only then, and retain the same version guard for the placement.
+        column = Cursor.caret_column(left <> separator <> remainder, col)
+        Buffer.move_to_if_version(buf, version, {line, column})
+
+      result ->
+        result
     end
   end
 
