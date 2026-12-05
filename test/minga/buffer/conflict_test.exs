@@ -7,6 +7,41 @@ defmodule Minga.Buffer.ConflictTest do
   @diff3 "<<<<<<< ours\ncurrent\n||||||| base\nancestor\n=======\nincoming\n>>>>>>> theirs"
   @empty_current "<<<<<<< ours\n=======\ntheirs\n>>>>>>> theirs"
 
+  test "resolving wide conflicts preserves shorter literal markers and adjacent standard conflicts" do
+    current = "Current\n=======\nKeep this paragraph.\n"
+    incoming = "Incoming.\n>>>>>>> literal\nKeep this too.\n"
+    base = "|||||||||||| base\nAncestor.\n=======\n"
+
+    for base_section <- ["", base],
+        {choice, expected} <- [
+          current: current,
+          incoming: incoming,
+          both: current <> incoming
+        ] do
+      # The two-way form is the output shape of git merge-file --marker-size=12.
+      wide =
+        "<<<<<<<<<<<< ours\n#{current}#{base_section}============\n#{incoming}>>>>>>>>>>>> theirs\n"
+
+      buffer = start_supervised!({Buffer, content: wide <> @empty_current})
+
+      assert %{version: version, entries: [%{start_line: 0}, _second]} =
+               Buffer.conflict_view(buffer)
+
+      assert {:ok, %{version: partial_version, remaining: 1}} =
+               Buffer.resolve_conflict(buffer, version, {:cursor, 0}, choice)
+
+      assert Buffer.content(buffer) == expected <> @empty_current
+
+      assert %{entries: [remaining]} = Buffer.conflict_view(buffer)
+
+      assert {:ok, %{remaining: 0}} =
+               Buffer.resolve_conflict(buffer, partial_version, {:region, remaining}, :incoming)
+
+      assert Buffer.content(buffer) == expected <> "theirs"
+      stop_supervised!(Buffer.Process)
+    end
+  end
+
   @tag :tmp_dir
   test "partial and final resolutions report their revision, clamp the cursor, and notify the edit path",
        %{tmp_dir: tmp_dir} do

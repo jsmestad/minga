@@ -43,15 +43,15 @@ defmodule Minga.Git.MergeConflictTest do
     test "keeps unexpected markers in the active side and consumes the first matching delimiters" do
       lines = [
         "orphan",
-        "<<<<<<<< ours",
+        "<<<<<<< ours",
         "<<<<<<< nested",
         ">>>>>>> early",
         "||||||| base",
         "||||||| second base",
-        "======= separator label",
-        "======= body",
+        "=======",
+        "=======",
         "<<<<<<< body",
-        ">>>>>>>theirs",
+        ">>>>>>> theirs",
         ">>>>>>> outside"
       ]
 
@@ -61,14 +61,59 @@ defmodule Minga.Git.MergeConflictTest do
                  base_marker_line: 4,
                  separator_line: 6,
                  end_line: 9,
-                 current_label: "< ours",
+                 current_label: "ours",
                  base_label: "base",
                  incoming_label: "theirs",
                  current_lines: ["<<<<<<< nested", ">>>>>>> early"],
                  base_lines: ["||||||| second base"],
-                 incoming_lines: ["======= body", "<<<<<<< body"]
+                 incoming_lines: ["=======", "<<<<<<< body"]
                }
              ] = MergeConflict.parse_lines(lines)
+    end
+
+    test "only delimiters matching the opening width end a conflict section" do
+      lines = [
+        "<<<<<<<<<<<< ours",
+        "Current",
+        "=======",
+        "||||||| literal",
+        "Keep this paragraph.",
+        "|||||||||||| base",
+        "Ancestor",
+        "==============",
+        "============",
+        "Incoming",
+        ">>>>>>> literal",
+        ">>>>>>>>>>>> theirs"
+      ]
+
+      assert [
+               %Region{
+                 current_label: "ours",
+                 base_label: "base",
+                 incoming_label: "theirs",
+                 current_lines: ["Current", "=======", "||||||| literal", "Keep this paragraph."],
+                 base_lines: ["Ancestor", "=============="],
+                 incoming_lines: ["Incoming", ">>>>>>> literal"]
+               }
+             ] = MergeConflict.parse_lines(lines)
+    end
+
+    test "a marker-width prefix followed by non-marker text stays in the side" do
+      content = "<<<<<<< ours\n======= Markdown\n=======\n>>>>>>>literal\n>>>>>>> theirs"
+
+      assert [region] = MergeConflict.parse(content)
+      assert region.current_lines == ["======= Markdown"]
+      assert region.incoming_lines == [">>>>>>>literal"]
+    end
+
+    test "wide CRLF markers preserve the selected line endings" do
+      current = "Current\r\n=======\r\nKeep this paragraph.\r\n"
+
+      content =
+        "<<<<<<<<<<<< ours\r\n#{current}============\r\nIncoming.\r\n>>>>>>>>>>>> theirs\r\n"
+
+      assert {:ok, ^current} = MergeConflict.replace_at_line(content, 0, :current)
     end
 
     test "keeps adjacent completed conflicts and drops the last unfinished side" do

@@ -97,27 +97,29 @@ defmodule Minga.Buffer.ConflictIndexTest do
   end
 
   test "an orphan marker split by the gap stays indexed until later edits complete it" do
-    for {marker_line, kind} <- [{0, :start}, {2, :base}, {4, :separator}, {6, :end}],
-        marker <- [Enum.at(@conflict_lines, marker_line)],
+    for width <- [7, 12],
+        conflict_lines <- [Enum.map(@conflict_lines, &widen_marker(&1, width))],
+        {marker_line, kind} <- [{0, :start}, {2, :base}, {4, :separator}, {6, :end}],
+        marker <- [Enum.at(conflict_lines, marker_line)],
         gap <- orphan_gap_positions(marker_line, marker) do
       lines = List.replace_at(List.duplicate("plain", 7), marker_line, marker)
       document = lines |> Enum.join("\n") |> Document.new() |> Document.move_to(gap)
       assert byte_size(document.before) == gap_offset(lines, gap)
       index = ConflictIndex.new(document)
-      assert index == %ConflictIndex{markers: [{marker_line, kind}], entries: []}
+      assert index == %ConflictIndex{markers: [{marker_line, {kind, width}}], entries: []}
 
       {document, index} =
         0..6
         |> Enum.reject(&(&1 == marker_line))
         |> Enum.reduce({document, index}, fn line, {document, index} ->
           {:edited, next, delta} =
-            Operation.replace_lines(document, line, line, Enum.at(@conflict_lines, line))
+            Operation.replace_lines(document, line, line, Enum.at(conflict_lines, line))
 
           {next, ConflictIndex.apply_edit(index, next, delta)}
         end)
 
       content = Document.content(document)
-      assert content == Enum.join(@conflict_lines, "\n")
+      assert content == Enum.join(conflict_lines, "\n")
       assert [entry] = ConflictIndex.entries(index)
 
       assert {entry.start_line, entry.base_marker_line, entry.separator_line, entry.end_line} ==
@@ -125,6 +127,25 @@ defmodule Minga.Buffer.ConflictIndexTest do
 
       assert [MergeConflict.region_from_entry(content, entry)] == MergeConflict.parse(content)
     end
+  end
+
+  test "editing a delimiter width updates whether the conflict is actionable" do
+    content =
+      "<<<<<<<<<<<< ours\nCurrent\n=======\nKeep this paragraph.\n===========\nincoming\n>>>>>>>>>>>> theirs"
+
+    document = Document.new(content)
+    index = ConflictIndex.new(document)
+    assert ConflictIndex.entries(index) == []
+
+    {document, index} = insert(document, index, {4, 0}, "=")
+    assert [entry] = ConflictIndex.entries(index)
+    assert entry.separator_line == 4
+
+    assert [MergeConflict.region_from_entry(Document.content(document), entry)] ==
+             MergeConflict.parse(Document.content(document))
+
+    {_document, index} = insert(document, index, {6, 0}, ">")
+    assert ConflictIndex.entries(index) == []
   end
 
   test "marker prefixes inside lines or split by the gap without a line start are not markers" do
@@ -181,6 +202,11 @@ defmodule Minga.Buffer.ConflictIndexTest do
 
     assert large_cost <= small_cost * 2 + 200
   end
+
+  defp widen_marker(<<char, _::binary>> = line, width) when char in [?<, ?|, ?=, ?>],
+    do: String.duplicate(<<char>>, width - 7) <> line
+
+  defp widen_marker(line, _width), do: line
 
   defp new_index_reductions(content) do
     document = Document.new(content)
