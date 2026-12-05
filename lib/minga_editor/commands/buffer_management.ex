@@ -3078,7 +3078,7 @@ defmodule MingaEditor.Commands.BufferManagement do
     {first, last} =
       if is_integer(expected), do: {min(first, final), min(last, final)}, else: {first, last}
 
-    if first >= 0 and first <= last and last <= final,
+    if first <= last and last <= final,
       do: {:ok, first, last},
       else: {:error, {:invalid_range, first, last}}
   end
