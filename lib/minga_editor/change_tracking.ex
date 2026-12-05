@@ -3,12 +3,16 @@ defmodule MingaEditor.ChangeTracking do
   Change recording and dot-repeat helpers for the Editor.
 
   Manages the `ChangeRecorder` state during mode transitions and key
-  presses. Dot repeat either feeds recorded keys back through key dispatch or resolves a fresh in-file review target at the cursor.
+  presses. Dot repeat feeds recorded keys back through key dispatch, resolves
+  a fresh in-file review target, or shifts a recorded number of lines.
   """
 
+  alias Minga.Buffer
   alias MingaEditor.ChangeRecorder
   alias MingaEditor.Editing
+  alias MingaEditor.KeyDispatch
   alias MingaEditor.Shell.Traditional.InFileReview
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias Minga.Mode
 
@@ -35,6 +39,21 @@ defmodule MingaEditor.ChangeTracking do
     end
   end
 
+  @doc "Records the extent of a completed visual line shift for dot repeat."
+  @spec record_visual_shift(state(), ChangeRecorder.shift_direction(), pos_integer()) :: state()
+  def record_visual_shift(state, direction, line_count) do
+    rec = Editing.change_recorder(state)
+
+    if ChangeRecorder.replaying?(rec) do
+      state
+    else
+      Editing.set_change_recorder(
+        state,
+        ChangeRecorder.record_visual_shift(rec, direction, line_count)
+      )
+    end
+  end
+
   @doc """
   Replays the last recorded change, optionally with a new count.
 
@@ -57,17 +76,38 @@ defmodule MingaEditor.ChangeTracking do
             InFileReview.decide(state, buffer, {:cursor, count || previous_count}, decision)
         end
 
+      {:visual_shift, direction, line_count} ->
+        replay_visual_shift(state, direction, line_count)
+
       keys ->
-        keys = ChangeRecorder.replace_count(keys, count)
-
-        rec = ChangeRecorder.start_replay(rec)
-        state = Editing.set_change_recorder(state, rec)
-
-        state = Enum.reduce_while(keys, state, &replay_key/2)
-
-        rec = ChangeRecorder.stop_replay(MingaEditor.Editing.change_recorder(state))
-        MingaEditor.Editing.set_change_recorder(state, rec)
+        replay_keys(state, rec, ChangeRecorder.replace_count(keys, count))
     end
+  end
+
+  # A repeat of a resolved visual extent is one semantic command, not typed
+  # input. A macro recording the dot must not also capture synthetic shift keys.
+  @spec replay_visual_shift(state(), ChangeRecorder.shift_direction(), pos_integer()) :: state()
+  defp replay_visual_shift(%{workspace: %{buffers: %{active: nil}}} = state, _direction, _count),
+    do: state
+
+  defp replay_visual_shift(%{workspace: %{buffers: %{active: buf}}} = state, direction, count) do
+    if Buffer.read_only?(buf) do
+      NoticeWorkflow.publish(state, "Buffer is read-only")
+    else
+      # The usual operator-mode transition separates normal shifts from the
+      # preceding edit. A semantic repeat needs the same undo boundary.
+      Buffer.break_undo_coalescing(buf)
+      command = if direction == :indent, do: :indent_lines, else: :dedent_lines
+      KeyDispatch.dispatch_command(state, {command, count})
+    end
+  end
+
+  @spec replay_keys(state(), ChangeRecorder.t(), [ChangeRecorder.key()]) :: state()
+  defp replay_keys(state, rec, keys) do
+    state = Editing.set_change_recorder(state, ChangeRecorder.start_replay(rec))
+    state = Enum.reduce_while(keys, state, &replay_key/2)
+    rec = ChangeRecorder.stop_replay(Editing.change_recorder(state))
+    Editing.set_change_recorder(state, rec)
   end
 
   @spec replay_key(ChangeRecorder.key(), state()) :: {:cont | :halt, state()}
