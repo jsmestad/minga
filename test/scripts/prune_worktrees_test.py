@@ -1,6 +1,5 @@
 """Exercise cleanup and recovery in disposable Git repositories, without GitHub or waiting for real time to pass."""
 
-from datetime import datetime, timezone
 import os
 from pathlib import Path
 import shutil
@@ -30,7 +29,7 @@ if [[ "$1 $2" == 'auth status' ]]; then exit 0; fi
 if [[ "$1 $2" != 'pr list' ]]; then exit 1; fi
 while [[ $# -gt 0 ]]; do
   if [[ $1 == --head ]]; then
-    awk -F '\\t' -v b="$2" '$1 == b { print $2 "\\t" $3 "\\t" $4 "\\t" $5 }' "$PRUNE_TEST_PRS"
+    awk -F '\\t' -v b="$2" '$1 == b { print $2 "\\t" $3 "\\t" $4 }' "$PRUNE_TEST_PRS"
     exit
   fi
   shift
@@ -144,28 +143,45 @@ fi
         self.assertIn("removed parent:", self.prune("--stale-days", "1", "--yes", old=True))
         self.assertFalse(parent.exists())
 
-    def test_existing_pr_rules_still_apply(self):
+    def test_finished_prs_use_same_stale_policy(self):
         attached = self.worktree("open")
         detached = self.worktree("open-detached", detached=True)
         clean = self.worktree("merged")
         dirty = self.worktree("merged-dirty")
         staged = self.worktree("merged-staged")
+        closed = self.worktree("closed-dirty")
+        unpublished = self.worktree("merged-unpublished")
         (dirty / "staged.txt").write_text("unstaged\n")
         (staged / "staged.txt").write_text("staged\n")
         self.git("add", "staged.txt", cwd=staged)
-        merged_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.prs.write_text(f"open\tOPEN\t{self.base}\t42\t\nmerged\tMERGED\t{self.base}\t43\t{merged_at}\nmerged-dirty\tMERGED\t{self.base}\t44\t{merged_at}\nmerged-staged\tMERGED\t{self.base}\t45\t{merged_at}\n")
+        self.git("commit", "-qm", "after closed PR", "--allow-empty", cwd=closed)
+        (closed / "staged-delete.txt").unlink()
+        self.git("commit", "-qm", "after merged PR", "--allow-empty", cwd=unpublished)
+        unpublished_head = self.git("rev-parse", "HEAD", cwd=unpublished).strip()
+        self.prs.write_text(f"open\tOPEN\t{self.base}\t42\nmerged\tMERGED\t{self.base}\t43\nmerged-dirty\tMERGED\t{self.base}\t44\nmerged-staged\tMERGED\t{self.base}\t45\nclosed-dirty\tCLOSED\t{self.base}\t46\nmerged-unpublished\tMERGED\t{self.base}\t47\n")
+
+        default = self.prune("--yes")
+        self.assertIn("removed merged: PR #43 MERGED", default)
+        self.assertFalse(clean.exists())
+        self.assertIn("origin refs are unavailable", default)
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        recent = self.prune("--stale-days", "1", "--yes")
+        for path in (dirty, staged, closed, unpublished):
+            self.assertIn(f"keep    {path.name}: PR #", recent)
+            self.assertTrue(path.exists())
+        self.assertIn("less than 1 days ago", recent)
+        self.assertIn("1 commits not on origin/main", recent)
+
         result = self.prune("--stale-days", "1", "--yes", old=True)
         self.assertIn("keep    open: PR #42 is open", result)
         self.assertIn("keep    open-detached: PR #42 is open", result)
-        self.assertIn("removed merged: PR #43 MERGED", result)
-        self.assertIn("removed merged-dirty: PR #44 merged", result)
-        self.assertIn("keep    merged-staged: dirty changes are staged", result)
         self.assertTrue(attached.exists())
         self.assertTrue(detached.exists())
-        self.assertFalse(clean.exists())
-        self.assertFalse(dirty.exists())
-        self.assertTrue(staged.exists())
+        for path in (dirty, staged, closed, unpublished):
+            self.assertIn(f"removed {path.name}: PR #", result)
+            self.assertFalse(path.exists())
+        self.assertEqual(len(list((self.repo / ".git").glob("minga-prune-recovery.*"))), 4)
+        self.assertEqual(self.git("rev-parse", "refs/heads/merged-unpublished").strip(), unpublished_head)
 
 
 if __name__ == "__main__":
