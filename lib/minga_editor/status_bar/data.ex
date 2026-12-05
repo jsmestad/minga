@@ -29,6 +29,7 @@ defmodule MingaEditor.StatusBar.Data do
   alias MingaAgent.StatusCommand
   alias MingaEditor.Agent.Activity
   alias MingaEditor.Agent.QueueSurface
+  alias MingaEditor.Agent.TaskReview
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.WorkspaceStatus
   alias MingaEditor.Agent.UIState.Panel
@@ -38,6 +39,7 @@ defmodule MingaEditor.StatusBar.Data do
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.Shell.Traditional.Notice
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.BufferLifecycle.FileIdentities
@@ -104,7 +106,7 @@ defmodule MingaEditor.StatusBar.Data do
         build_buffer_data(state, nil, file_identities)
 
       %{content: {:buffer, buffer}} ->
-        build_buffer_data(state, buffer, file_identities)
+        state |> build_buffer_data(buffer, file_identities) |> with_review_context(state)
 
       _other_surface ->
         build_buffer_data(state, state.workspace.buffers.active, %{})
@@ -164,6 +166,50 @@ defmodule MingaEditor.StatusBar.Data do
       content: %StatusBuffer{}
     }
   end
+
+  @spec with_review_context(t(), EditorState.t() | map()) :: t()
+  defp with_review_context(%__MODULE__{common: common} = data, %EditorState{} = state) do
+    case TaskReviewWorkflow.modeline_review(state) do
+      {%TaskReview{} = review, focus, selection} ->
+        status = review_status(review)
+        common = %{common | review: {status, length(review.pending), focus}}
+        %{data | common: review_focus(common, focus, selection)}
+
+      nil ->
+        data
+    end
+  end
+
+  defp with_review_context(data, _state), do: data
+
+  @spec review_status(TaskReview.t()) :: Minga.Design.Tokens.state_id() | nil
+  defp review_status(%TaskReview{status: {status, _age}}), do: status
+  defp review_status(%TaskReview{}), do: nil
+
+  @spec review_focus(Common.t(), :review | :source, TaskReviewWorkflow.source_selection() | nil) ::
+          Common.t()
+  defp review_focus(%Common{status: status} = common, :review, selection) do
+    {branch, summary, degraded?} =
+      case selection do
+        {_id, buffer, path, _offer, _ordinal, _total} ->
+          {branch, summary} = git_modeline_data(buffer)
+          {branch, summary, git_degraded?(path)}
+
+        nil ->
+          {nil, nil, false}
+      end
+
+    status = %{
+      status
+      | file: %StatusFile{name: TaskReviewWorkflow.buffer_name(), filetype: :text},
+        dirty?: false,
+        git: %StatusGit{branch: branch, diff_summary: summary}
+    }
+
+    %{common | status: status, git_degraded: degraded?}
+  end
+
+  defp review_focus(common, :source, _selection), do: common
 
   @spec build_common_data(EditorState.t() | map(), pid() | nil, String.t()) :: Common.t()
   defp build_common_data(state, buf, file_name) do
@@ -721,6 +767,7 @@ defmodule MingaEditor.StatusBar.Data do
       plan_limit: common.plan_limit,
       needs_you_count: common.needs_you_count,
       unreviewed_count: common.unreviewed_count,
+      review: common.review,
       minga_progress: common.minga_progress,
       minga_file: common.minga_file,
       minga_here?: common.minga_here?,

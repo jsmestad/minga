@@ -432,14 +432,15 @@ struct PresentedFileLabel {
 
 /// One complete editor pane surface captured at transaction publication.
 struct PresentedWindowSurface: Sendable {
+    let review: Wire.TaskReviewDocument?
     let content: GUIWindowContent
     let residentSemantics: ResidentSemanticStore?
     let gutter: GutterPresentation
     let paneGeometry: GUIPaneGeometry
     let indentGuides: IndentGuideData?
 
-    init(content: GUIWindowContent, residentSemantics: ResidentSemanticStore? = nil, gutter: GutterPresentation, paneGeometry: GUIPaneGeometry, indentGuides: IndentGuideData?) {
-        self.content = content; self.residentSemantics = residentSemantics; self.gutter = gutter; self.paneGeometry = paneGeometry; self.indentGuides = indentGuides
+    init(content: GUIWindowContent, review: Wire.TaskReviewDocument? = nil, residentSemantics: ResidentSemanticStore? = nil, gutter: GutterPresentation, paneGeometry: GUIPaneGeometry, indentGuides: IndentGuideData?) {
+        self.content = content; self.review = review; self.residentSemantics = residentSemantics; self.gutter = gutter; self.paneGeometry = paneGeometry; self.indentGuides = indentGuides
     }
 
     var windowId: UInt16 { content.windowId }
@@ -535,6 +536,10 @@ struct CommittedEditorSnapshot {
 
     var focusedFileIdentity: GUIFileIdentity? { focusedFileSurface?.content.fileIdentity }
 
+    var windowReviews: [UInt16: Wire.TaskReviewDocument] {
+        Dictionary(uniqueKeysWithValues: surfaces.compactMap { surface in surface.review.map { (surface.windowId, $0) } })
+    }
+
     var windowContents: [UInt16: GUIWindowContent] {
         Dictionary(uniqueKeysWithValues: surfaces.map { ($0.windowId, $0.content) })
     }
@@ -571,6 +576,7 @@ struct CommittedEditorSnapshot {
         frameState: FrameState,
         themeColors: ThemeColors?,
         windowContents: [UInt16: GUIWindowContent],
+        windowReviews: [UInt16: Wire.TaskReviewDocument] = [:],
         windowResidentSemantics: [UInt16: ResidentSemanticStore] = [:],
         windowGutters: [UInt16: Wire.WindowGutter],
         windowIndentGuides: [UInt16: IndentGuideData],
@@ -614,6 +620,7 @@ struct CommittedEditorSnapshot {
 
             surfaces.append(PresentedWindowSurface(
                 content: content,
+                review: windowReviews[content.windowId],
                 residentSemantics: windowResidentSemantics[content.windowId],
                 gutter: gutterPresentation,
                 paneGeometry: paneGeometry,

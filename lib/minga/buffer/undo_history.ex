@@ -2599,6 +2599,25 @@ defmodule Minga.Buffer.UndoHistory do
 
   def preview_review(%__MODULE__{}, _target, _document), do: {:error, :stale_review}
 
+  @doc "Reads the selected offer's source hunks from its live inverse splices."
+  @spec review_source_hunks(t(), review_target(), Document.t()) ::
+          {:ok, [Minga.Core.Diff.hunk()]} | blocked() | {:error, :stale_review} | :unavailable
+  def review_source_hunks(%__MODULE__{next_tick: revision} = history, {revision, units}, document) do
+    groups = Enum.flat_map(units, &elem(&1, 1))
+
+    case Provenance.review_conflict(history.provenance, groups, :reject) do
+      nil ->
+        history.provenance
+        |> Provenance.review_reversal(groups)
+        |> then(&ReviewHunks.project(document, &1))
+
+      key ->
+        {:blocked, {:overlaps, key}}
+    end
+  end
+
+  def review_source_hunks(%__MODULE__{}, _target, _document), do: {:error, :stale_review}
+
   @doc "Rejects the prepared units in one pass, retaining an explicit review restore path."
   @spec reject_review(t(), review_target(), Document.t(), <<_::128>>, boolean()) ::
           {:ok, Restore.t(), t(), nonempty_list(rejected_unit())}

@@ -100,6 +100,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiGutterResidentOverrides":
 		v, n, err := DecodeGuiGutterResidentOverrides(payload, 0, len(payload))
 		return v, n, err
+	case "GuiGutterReviewMarks":
+		v, n, err := DecodeGuiGutterReviewMarks(payload, 0, len(payload))
+		return v, n, err
 	case "GuiGutterSepFields":
 		v, n, err := DecodeGuiGutterSepFields(payload, 0, len(payload))
 		return v, n, err
@@ -210,6 +213,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiSurfaceLayoutPlacements":
 		v, n, err := DecodeGuiSurfaceLayoutPlacements(payload, 0, len(payload))
+		return v, n, err
+	case "GuiTaskReviewFields":
+		v, n, err := DecodeGuiTaskReviewFields(payload, 0, len(payload))
 		return v, n, err
 	case "GuiTasksDrawerFields":
 		v, n, err := DecodeGuiTasksDrawerFields(payload, 0, len(payload))

@@ -95,6 +95,7 @@ final class EditorNSView: MTKView {
         }
     }
     private var heldTasksKeys: Set<UInt16> = []
+    private var heldReviewKeys: Set<UInt16> = []
     private struct TasksKeyEvent {
         let origin: TasksKeyOrigin?
     }
@@ -964,6 +965,7 @@ final class EditorNSView: MTKView {
         var active = runningFoldTransition(in: snapshot, at: now)
         var watched: [UInt16: GUIWindowContent] = [:]
         for surface in snapshot.surfaces {
+            guard surface.review == nil else { continue }
             let windowId = surface.windowId
             let content = surface.content
             if active == nil {
@@ -1861,6 +1863,8 @@ final class EditorNSView: MTKView {
         resetCursorBlink()
         let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
         let presentedOrigin = tasksPresentationOrigin(receivedAt: event.timestamp)
+        if event.isARepeat && heldReviewKeys.contains(event.keyCode) { return }
+        if !event.isARepeat { heldReviewKeys.remove(event.keyCode) }
         if event.isARepeat {
             if heldTasksKeys.contains(event.keyCode), presentedOrigin == nil { return }
         } else if presentedOrigin != nil {
@@ -1955,6 +1959,22 @@ final class EditorNSView: MTKView {
             return
         }
 
+        if !imeComposition.hasMarkedText, mods & ~0x01 == 0,
+           let intent = Self.reviewDecisionIntent(event.characters),
+           let windowID = focusedReviewDecisionWindowID {
+            heldReviewKeys.insert(event.keyCode)
+            // The committed Review scope consumes decision keys even before its next draw.
+            // No matching draw witness means no authority, not a raw editor key fallback.
+            if !event.isARepeat,
+               let review = dispatcher.guiState.taskReviewPaneState.presentedDecision(
+                    windowID: windowID, intent: intent, in: window, receivedAt: event.timestamp) {
+                recoveryManager?.onKeySent()
+                encoder.send(.taskReviewAction(windowID: windowID, generation: review.generation,
+                                               offer: review.offer, intent: intent))
+            }
+            return
+        }
+
         if !imeComposition.hasMarkedText,
            focusPolicy.focusOwnerState.decodedOwner?.retainsNativeHoverSelection == true,
            dispatcher.guiState.hoverPopupState.scrollFocusedDocument(event, in: window) {
@@ -1999,6 +2019,7 @@ final class EditorNSView: MTKView {
     }
 
     override func keyUp(with event: NSEvent) {
+        heldReviewKeys.remove(event.keyCode)
         heldTasksKeys.remove(event.keyCode)
         // Space leader key-chord: SPC keyUp clears the chord state.
         if let chars = event.charactersIgnoringModifiers, chars == " " {
@@ -2140,6 +2161,11 @@ final class EditorNSView: MTKView {
         // guard gates every geometry-hit-testing handler below; press/release pairs
         // that straddle a resize are completed by viewWillStartLiveResize instead.
         guard !inLiveResize else { return }
+        if reviewPane(at: convert(event.locationInWindow, from: nil)) != nil,
+           dividerHitState(at: convert(event.locationInWindow, from: nil)) == .none {
+            consumeLeftGestureTail = true
+            return
+        }
         // A press acts on the row the frame on screen drew under the pointer, so a fold in motion ends only after the hit tests below.
         defer { endFoldTransition() }
         if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control {
@@ -2263,6 +2289,10 @@ final class EditorNSView: MTKView {
     }
 
     private func secondaryMouseDown(with event: NSEvent, modifiers: UInt8) {
+        if reviewPane(at: convert(event.locationInWindow, from: nil)) != nil {
+            consumeRightGestureTail = true
+            return
+        }
         guard !inLiveResize else { return }
         consumeRightGestureTail = false
         rightMousePressActive = true
@@ -2309,6 +2339,10 @@ final class EditorNSView: MTKView {
     }
 
     override func otherMouseDown(with event: NSEvent) {
+        if reviewPane(at: convert(event.locationInWindow, from: nil)) != nil {
+            consumeMiddleGestureTail = true
+            return
+        }
         // Dropped during a live resize (see mouseDown). otherMouseUp stays ungated so a
         // press that straddles the resize still delivers its release.
         guard !inLiveResize else { return }
@@ -2379,6 +2413,11 @@ final class EditorNSView: MTKView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
+        if reviewPane(at: point) != nil {
+            clearCommandHoverOnLeave()
+            clearFileLabelPointerState()
+            return
+        }
         lastPointerPoint = point
         if fileLabel(at: point) != nil {
             clearCommandHoverOnLeave()
@@ -2524,6 +2563,15 @@ final class EditorNSView: MTKView {
         // event mid-resize would hit-test in-flux geometry and re-establish the scroll
         // offset the resize discard just cleared.
         guard !inLiveResize else { return }
+        // A native Review pane never establishes an editor-cell scroll transform.
+        if let review = reviewPane(at: convert(event.locationInWindow, from: nil)) {
+            let delta = event.hasPreciseScrollingDeltas ? -event.scrollingDeltaY / TaskReviewFit.rowPitch : -event.scrollingDeltaY
+            let rows = Int16(clamping: Int(delta.rounded(.towardZero)))
+            if rows != 0 {
+                encoder.send(.scrollBatch(windowID: review.id, deltaLines: rows, direction: rows > 0 ? 0 : 1))
+            }
+            return
+        }
         let startsGesture = event.hasPreciseScrollingDeltas && startsTrackpadGesture(event)
         let continuesPaneGesture = event.hasPreciseScrollingDeltas && !startsGesture && trackpadGesture?.windowId != nil
         if !continuesPaneGesture, fileLabel(at: convert(event.locationInWindow, from: nil)) != nil {
@@ -3791,8 +3839,41 @@ final class EditorNSView: MTKView {
     /// Stamps a latency correlation sequence (ticket #2215) so the resulting
     /// frame's commit_frame resolves a keystroke-to-present sample on the shared
     /// dispatcher recorder.
+    nonisolated static func reviewDecisionIntent(_ characters: String?) -> Wire.TaskReviewIntent? {
+        switch characters {
+        case "y": .keep
+        case "n": .reject
+        case "Y": .keepAll
+        default: nil
+        }
+    }
+
+    private func reviewPane(at point: NSPoint) -> TaskReviewPane? {
+        dispatcher.guiState.taskReviewPaneState.panes.first { pane in
+            guard let rect = pane.content.paneGeometry?.totalRect else { return false }
+            return CGRect(x: CGFloat(rect.col) * cellWidth, y: CGFloat(rect.row) * effectiveCellHeight,
+                          width: CGFloat(rect.width) * cellWidth, height: CGFloat(rect.height) * effectiveCellHeight)
+                .contains(point)
+        }
+    }
+
+    private var focusedReviewDecisionWindowID: UInt16? {
+        guard dispatcher.guiState.statusBarState.mode == .normal,
+              let owner = focusPolicy.focusOwnerState.decodedOwner,
+              owner.responderKind == .editorView, owner.surface == 0,
+              let windowID = UInt16(exactly: owner.windowID),
+              dispatcher.guiState.taskReviewPaneState.panes.contains(where: { $0.id == windowID }) else { return nil }
+        return windowID
+    }
+
     private func sendKeyPress(codepoint: UInt32, modifiers: UInt8) {
         let focusOwner = focusPolicy.focusOwnerState.decodedOwner
+        // IME callbacks and delayed character dispatch must never turn a decision
+        // into a raw key without the keyDown event's exact painted offer.
+        if modifiers & ~0x01 == 0, focusedReviewDecisionWindowID != nil,
+           Self.reviewDecisionIntent(UnicodeScalar(codepoint).map { String($0) }) != nil {
+            return
+        }
         if let origin = tasksKeyOrigin {
             sendTasksKey(codepoint: codepoint, modifiers: modifiers, origin: origin)
             return

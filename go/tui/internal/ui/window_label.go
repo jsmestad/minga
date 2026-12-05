@@ -149,7 +149,6 @@ func (m Model) addReviewFrame(window protocol.WindowContent, box uiRect, add fun
 	}
 	base := lipgloss.NewStyle().Background(m.editorBackground())
 	edge := base.Foreground(border)
-	textStyle := base.Foreground(palette.slotOr(byte(generated.ColorRoleTextMuted), themeTabInactiveFG))
 	shape := lipgloss.RoundedBorder()
 	inner := box.Width - 2
 	inset := gap(spaceSM)
@@ -163,17 +162,12 @@ func (m Model) addReviewFrame(window protocol.WindowContent, box uiRect, add fun
 			edge.Render(strings.Repeat(fill, max(0, inner-used)+len(inset))+right)
 	}
 
-	title := sanitizeTerminalText(window.ReviewFrame.Title)
-	if title != "" {
-		title = textStyle.Bold(true).Render(ansi.TruncateWc(title, room, "…"))
+	var title, footer string
+	if review, ok := m.taskReviews[window.ID]; ok {
+		title, footer = m.taskReviewBorderLabels(review, box, room, len(inset)+1)
 	} else if room > 0 && window.FileIdentity.Basename != "" {
 		title = strings.TrimRight(m.paneLabel(window, room), " ")
 	}
-	footer := sanitizeTerminalText(window.ReviewFrame.Footer)
-	if displayWidth(footer) > room {
-		footer = sanitizeTerminalText(window.ReviewFrame.Keys)
-	}
-	footer = textStyle.Render(ansi.TruncateWc(footer, room, "…"))
 	add(uiRect{X: box.X, Y: box.Y}, []string{rule(shape.TopLeft, shape.Top, shape.TopRight, title)})
 	add(uiRect{X: box.X, Y: box.Y + box.Height - 1}, []string{rule(shape.BottomLeft, shape.Bottom, shape.BottomRight, footer)})
 
@@ -217,6 +211,9 @@ func (m Model) presentedWindowLabelHandler(layers []*lipgloss.Layer) (func(tea.M
 	var stamp uint64
 	for _, id := range m.windowOrder {
 		window := m.windows[id]
+		if _, review := m.taskReviews[id]; review {
+			continue // The semantic Review painter owns its entire frame.
+		}
 		if box := m.windowLabelRect(window); box.Width > 0 && box.Height > 0 {
 			hit := windowLabelHit{box: box, id: id, generation: window.AccessibilityGeneration}
 			hits = append(hits, hit)

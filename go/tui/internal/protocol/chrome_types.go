@@ -647,10 +647,18 @@ type Gutter struct {
 	SignColWidth     byte
 	Resident         *ResidentGutterEntries
 	Entries          []GutterEntry
+	ReviewMarks      map[uint64]GutterReviewMarkKind // Complete snapshot, keyed by visual row ID.
 	Authorship       *GutterAuthorship
 	AuthorshipUpdate *GutterAuthorshipUpdate
 	DecodeError      string
 }
+
+type GutterReviewMarkKind byte
+
+const (
+	GutterReviewRemoved GutterReviewMarkKind = 1
+	GutterReviewAdded   GutterReviewMarkKind = 2
+)
 
 const (
 	GutterAuthorshipSnapshot byte = iota

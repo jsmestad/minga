@@ -26,6 +26,9 @@ extension GUIFrameImpact {
              .guiSplitSeparators, .guiAgentTranscript:
             return .editor
 
+        case .guiTaskReview:
+            return .editor
+
         case .guiAgentHelp, .guiAgentQueue, .guiSubagentPeek, .guiSubagentPeekTranscript, .guiConversationRect:
             return .editor
 
@@ -361,6 +364,7 @@ struct PreparedFrameTransactionBuilder {
     private var theme: PreparedThemeUpdate?
     private var semanticImpact: GUIFrameImpact = []
     private var workingWindows: [UInt16: GUIWindowContent]
+    private var workingReviews: [UInt16: Wire.TaskReviewDocument]
     private var workingResidentSemantics: [UInt16: ResidentSemanticStore]
     private let initializedResidentSemanticWindowIds: Set<UInt16>
     private var pendingResidentSemanticWindowIds: Set<UInt16> = []
@@ -406,6 +410,7 @@ struct PreparedFrameTransactionBuilder {
         baseFrameSeq: UInt32,
         generation: UInt32,
         committedWindows: [UInt16: GUIWindowContent],
+        committedReviews: [UInt16: Wire.TaskReviewDocument] = [:],
         committedResidentSemantics: [UInt16: ResidentSemanticStore] = [:],
         committedGutters: [UInt16: Wire.WindowGutter],
         committedIndentGuides: [UInt16: IndentGuideData],
@@ -421,6 +426,7 @@ struct PreparedFrameTransactionBuilder {
         self.baseFrameSeq = baseFrameSeq
         self.generation = generation
         self.workingWindows = baseFrameSeq == 0 ? [:] : committedWindows
+        workingReviews = baseFrameSeq == 0 ? [:] : committedReviews
         self.workingResidentSemantics = baseFrameSeq == 0 ? [:] : committedResidentSemantics
         // A keyframe replaces every window, so semantics committed for content it
         // replaces impose no obligation on it. Carrying them over made every
@@ -449,6 +455,12 @@ struct PreparedFrameTransactionBuilder {
             stagingWeight = try transcriptWeight.adding(workingPeekTranscript.resourceWeight)
             for content in workingWindows.values {
                 stagingWeight = try stagingWeight.adding(content.exactResourceWeight())
+            }
+            for review in workingReviews.values {
+                stagingWeight = try stagingWeight.adding(review.resourceWeight)
+            }
+            for gutter in workingGutters.values {
+                stagingWeight = try stagingWeight.adding(FrameResourceWeight(arrayEntries: gutter.reviewMarks.count))
             }
             if stagingWeight.firstExceeded(limit: stagingLimit) != nil {
                 rejection = .resourcePolicy
@@ -544,9 +556,18 @@ struct PreparedFrameTransactionBuilder {
                 )
                 return
             }
+            let key = PreparedCoalescingKey.window(kind: .gutter, id: data.windowId)
+            // An inherited mark map is already charged; its replacement is
+            // included in the coalesced command's decoded weight.
+            if domainWeight(.window, key: key) == .init(),
+               let previous = workingGutters[data.windowId] {
+                guard replaceStagingWeight(
+                    removing: FrameResourceWeight(arrayEntries: previous.reviewMarks.count), adding: .init()
+                ) else { return }
+            }
             workingGutters[data.windowId] = resolved
             stageReplacing(
-                command, key: .window(kind: .gutter, id: data.windowId),
+                command, key: key,
                 weight: resourceWeight, domain: .window
             )
 
@@ -628,6 +649,20 @@ struct PreparedFrameTransactionBuilder {
             // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
+        case .guiTaskReview(let update):
+            if update.generation == 0 {
+                for previous in workingReviews.values {
+                    guard replaceStagingWeight(removing: previous.resourceWeight, adding: .init()) else { return }
+                }
+                workingReviews.removeAll()
+            } else if let review = Wire.TaskReviewDocument(update: update, previous: workingReviews[update.windowID]) {
+                let oldWeight = workingReviews[update.windowID]?.resourceWeight ?? .init()
+                guard replaceStagingWeight(removing: oldWeight, adding: review.resourceWeight) else { return }
+                workingReviews[update.windowID] = review
+            } else {
+                rejection = .missingWindowReference(windowId: update.windowID)
+            }
+
         case .guiFileTree, .guiObservatory,
              .guiGitStatus, .guiNotifications,
              .guiEditTimeline, .guiTasksDrawer, .guiExtensionPanel, .guiSidebars:
@@ -655,6 +690,11 @@ struct PreparedFrameTransactionBuilder {
         let liveWindowIds = Set(workingWindows.keys)
         if let missingReference = referencedWindowIds.subtracting(liveWindowIds).min() {
             return .failure(.missingWindowReference(windowId: missingReference))
+        }
+        for (id, review) in workingReviews {
+            guard let content = workingWindows[id] else { return .failure(.missingWindowReference(windowId: id)) }
+            guard let combined = try? content.exactResourceWeight().adding(review.resourceWeight),
+                  combined.firstExceeded(limit: residentLimit) == nil else { return .failure(.resourcePolicy) }
         }
         for content in workingWindows.values where content.rowStore.mode.isResident {
             guard validResidentGeometry(content) else {
@@ -698,6 +738,7 @@ struct PreparedFrameTransactionBuilder {
                 frameState: snapshotFrameState,
                 themeColors: preparedThemeColors,
                 windowContents: workingWindows,
+                windowReviews: workingReviews,
                 windowResidentSemantics: workingResidentSemantics,
                 windowGutters: workingGutters,
                 windowIndentGuides: workingIndentGuides,
@@ -849,8 +890,16 @@ struct PreparedFrameTransactionBuilder {
 
     private func residentGutterFailure() -> PreparedFrameRejection? {
         for gutter in workingGutters.values {
-            guard let identity = gutter.entries.residentIdentity else { continue }
             guard let content = workingWindows[gutter.windowId] else { continue }
+            for (rowID, mark) in gutter.reviewMarks {
+                switch (content.rowStore.kind(forRowID: rowID), mark) {
+                case (.virtualLine?, .removed), (.normal?, .added), (.foldStart?, .added):
+                    break
+                default:
+                    return .invalidRetainedRows(windowId: gutter.windowId, contentEpoch: content.contentEpoch)
+                }
+            }
+            guard let identity = gutter.entries.residentIdentity else { continue }
             guard content.contentEpoch == identity.contentEpoch else {
                 return .windowEpochMismatch(
                     windowId: gutter.windowId,
@@ -1171,6 +1220,7 @@ private extension RenderCommand {
         case .guiDiagnosticsDrawer: 74
         case .guiQuickfixDrawer: 75
         case .guiConversationRect: 76
+        case .guiTaskReview: 77
         }
     }
 }

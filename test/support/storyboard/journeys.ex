@@ -197,7 +197,8 @@ defmodule Minga.Test.Storyboard.Journeys do
   end
 
   @spec review_start() :: keyword()
-  defp review_start, do: Registry.fetch!("minga.review.buffer").start
+  defp review_start,
+    do: Keyword.delete(Registry.fetch!("minga.review.buffer").start, :review_keep)
 
   # The neighbor sorts before the start file, so the review opens on it first.
   @spec review_neighbor() :: {Path.t(), [Session.review_edit()]}

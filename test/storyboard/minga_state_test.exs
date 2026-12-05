@@ -63,7 +63,7 @@ defmodule Minga.Storyboard.MingaStateTest do
   test "counted Keep all and Save then reject reach their distinct confirmation scenarios" do
     for {from, key, expected, prompt} <- [
           {"minga.review.buffer", "Y", "minga.review.keep_all.confirm",
-           "Keep all 4 changes in 3 files? Leave the text as is."},
+           "Keep all 2 changes in 2 files? Kept changes stay marked until your next commit."},
           {"minga.whichkey", "u", "minga.reject_all.confirm",
            "Save 1 file, then reject 3 changes in 2 files?"}
         ] do
@@ -132,6 +132,29 @@ defmodule Minga.Storyboard.MingaStateTest do
       after
         Session.stop(session)
       end
+    end
+  end
+
+  test "Review modeline names the focused review and then its actual source file" do
+    session = Registry.drive("minga.review.buffer")
+
+    try do
+      review = Session.model(session)
+      segments = Model.modeline_segments(review)
+      assert %{text: "*minga-review*"} = Enum.find(segments, &(&1.id == :filename))
+      assert %{text: "Minga done 2 to review"} = Enum.find(segments, &(&1.id == :minga))
+      refute Enum.any?(segments, &(&1.id in [:filetype, :needs_you]))
+
+      source = session |> Session.press("↩") |> Session.model()
+      segments = Model.modeline_segments(source)
+      assert %{text: name} = Enum.find(segments, &(&1.id == :filename))
+      assert name =~ Path.basename(Session.default_file())
+      assert %{text: "Elixir"} = Enum.find(segments, &(&1.id == :filetype))
+      assert %{text: "Minga done 2 to review"} = Enum.find(segments, &(&1.id == :minga))
+      assert Enum.any?(segments, &(&1.id == :change))
+      refute Enum.any?(segments, &(&1.id == :needs_you))
+    after
+      Session.stop(session)
     end
   end
 

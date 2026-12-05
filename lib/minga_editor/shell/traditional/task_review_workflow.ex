@@ -68,10 +68,12 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
            | {:decide, pane() | nil, TaskReview.decision(), [decision_job()]}
            | {:refresh, pane() | nil}
            | {:diff, pane(), TaskReview.entry()}
+           | {:source_projection, source_selection(), reference()}
   @typep result ::
            {:opened, TaskReview.t()}
            | {:decided, TaskReview.t(), [{Buffer.t(), term()}]}
            | {:diff, TaskReview.key(), BufferProcess.review_target(), [TaskReview.diff_line()]}
+           | {:source_projection, TaskReview.SourceProjection.t() | nil}
   @type t :: %__MODULE__{
           tab: Tab.id(),
           editor: pid(),
@@ -129,9 +131,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec restyle(State.t()) :: State.t()
   def restyle(state) do
     case presentation(state) do
-      {review, {buffer, _, _, _, _} = pane} ->
+      {_, {buffer, _, _, _, _} = pane} ->
         if pane_present?(state, pane) do
-          view = ReviewPresentation.build(review)
+          {_, ^pane, _, view, _} = mounted(state.workspace)
           theme = state.appearance.theme
           :ok = Buffer.batch_decorations(buffer, &ReviewPresentation.decorate(&1, view, theme))
         end
@@ -176,7 +178,10 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec pending?(State.t()) :: boolean()
   def pending?(state) do
     (refresh_needed?(state) and not is_nil(refresh_subject(state, :all)) and
-       not is_nil(anchor(state))) or EffectScheduler.active?(state.effect_scheduler, __MODULE__)
+       not is_nil(anchor(state))) or
+      EffectScheduler.active_activity?(state.effect_scheduler, :task_review) or
+      (not is_nil(source_selection(state.workspace)) and
+         EffectScheduler.active_activity?(state.effect_scheduler, :task_review_source))
   end
 
   @spec refresh_for_source(State.t(), refresh_source()) :: State.t()
@@ -384,11 +389,34 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec source_selection(SessionState.t()) :: source_selection() | nil
   def source_selection(%SessionState{windows: windows} = workspace) do
     with {review, _pane, {id, buffer}} <- mounted_source(workspace),
+         true <- WindowTree.member?(windows.tree, id),
          {:ok, %Window{content: {:buffer, ^buffer}}} <- Windows.fetch(windows, id),
          {^buffer, path, offer, index, total} <- TaskReview.selected_position(review) do
       {id, buffer, path, offer, index, total}
     else
       _ -> nil
+    end
+  end
+
+  @doc "The special Review pane's buffer name."
+  @spec buffer_name() :: String.t()
+  def buffer_name, do: @buffer_name
+
+  @doc "Returns review modeline facts for the focused pane that owns them."
+  @spec modeline_review(State.t()) ::
+          {TaskReview.t(), :review | :source, source_selection() | nil} | nil
+  def modeline_review(%State{workspace: %{windows: windows} = workspace}) do
+    case mounted_source(workspace) do
+      {review, {_, id, _, _, _}, _} when id == windows.active ->
+        {review, :review, source_selection(workspace)}
+
+      {review, _, {id, buffer}} when id == windows.active ->
+        if WindowTree.member?(windows.tree, id) and
+             match?({:ok, %Window{content: {:buffer, ^buffer}}}, Windows.fetch(windows, id)),
+           do: {review, :source, source_selection(workspace)}
+
+      _ ->
+        nil
     end
   end
 
@@ -441,6 +469,259 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
   def source_header(_selection, _id, _buffer, %RenderSnapshot{}), do: nil
 
+  @doc "Returns the projection only while its exact source selection is mounted."
+  @spec source_projection(SessionState.t()) :: TaskReview.SourceProjection.t() | nil
+  def source_projection(workspace) do
+    case SessionState.get_feature_state(workspace, :builtin, :task_review_source) do
+      {selection, _, %TaskReview.SourceProjection{} = projection} ->
+        if selection == source_selection(workspace), do: projection
+
+      _ ->
+        nil
+    end
+  end
+
+  @spec refresh_projection(State.t(), boolean()) :: State.t()
+  defp refresh_projection(state, force? \\ false) do
+    selection = source_selection(state.workspace)
+    prior = SessionState.get_feature_state(state.workspace, :builtin, :task_review_source)
+
+    cond do
+      is_nil(selection) ->
+        clear_source_projection(state, prior)
+
+      not force? and match?({^selection, _, _}, prior) ->
+        state
+
+      is_nil(state.effect_scheduler) ->
+        state
+
+      true ->
+        {review, _, _, _, _} = mounted(state.workspace)
+        {:ok, window} = Windows.fetch(state.workspace.windows, elem(selection, 0))
+        token = make_ref()
+
+        effect = %{
+          capture(state, window, review)
+          | action: {:source_projection, selection, token}
+        }
+
+        previous =
+          case prior do
+            {^selection, _, projection} -> projection
+            _ -> nil
+          end
+
+        case EffectScheduler.schedule(state.effect_scheduler, request(effect)) do
+          {:ok, _, _} ->
+            put_source_projection(state, selection, token, previous)
+
+          {:error, reason} ->
+            failure(put_source_projection(state, selection, token, nil), reason)
+        end
+    end
+  end
+
+  @spec clear_source_projection(State.t(), term()) :: State.t()
+  defp clear_source_projection(state, nil), do: state
+
+  defp clear_source_projection(state, _prior) do
+    _ = EffectScheduler.cancel_resource(state.effect_scheduler, {:task_review_source, tab(state)})
+
+    workspace = SessionState.drop_feature_state(state.workspace, :builtin, :task_review_source)
+    %{state | workspace: workspace}
+  end
+
+  @spec apply_source_projection(State.t(), Outcome.t(), t()) :: {State.t(), Outcome.t()}
+  defp apply_source_projection(
+         state,
+         outcome,
+         %{action: {:source_projection, selection, token}} = effect
+       ) do
+    current = SessionState.get_feature_state(state.workspace, :builtin, :task_review_source)
+
+    if effect.tab == tab(state) and selection == source_selection(state.workspace) and
+         match?({^selection, ^token, _}, current) do
+      case outcome.value do
+        {:completed, {:source_projection, projection}} ->
+          {_, _, previous} = current
+
+          projection =
+            case {previous, projection} do
+              {%TaskReview.SourceProjection{version: version},
+               %TaskReview.SourceProjection{version: version}} ->
+                previous
+
+              _ ->
+                projection
+            end
+
+          {put_source_projection(state, selection, token, projection), outcome}
+
+        {:failed, _reason} ->
+          {put_source_projection(state, selection, token, nil), outcome}
+
+        _ ->
+          {state, outcome}
+      end
+    else
+      {state, Outcome.stale(outcome, :review_source_changed)}
+    end
+  end
+
+  @spec put_source_projection(
+          State.t(),
+          source_selection(),
+          reference(),
+          TaskReview.SourceProjection.t() | nil
+        ) ::
+          State.t()
+  defp put_source_projection(state, selection, token, projection) do
+    workspace =
+      SessionState.put_feature_state(
+        state.workspace,
+        :builtin,
+        :task_review_source,
+        {selection, token, projection}
+      )
+
+    %{state | workspace: workspace}
+  end
+
+  @doc """
+  Returns the committed logical document and its pane disclosure/selection.
+
+  Body fields use half-open UTF-8 byte ranges within `node.line`; stationary
+  chrome fields use reserved line IDs starting at 0xFFFFFFF0, with the same
+  range convention relative to their own chrome row, never buffer bytes.
+  Document generation identifies the installed rows, while `document.offer`
+  identifies the exact selection/inventory shown when a decision was offered.
+  Neither is a row identity or a source history revision.
+  """
+  @spec document(SessionState.t()) ::
+          {Window.id(), Buffer.t(), non_neg_integer(), ReviewPresentation.t(), FoldMap.t(),
+           TaskReview.key() | nil}
+          | nil
+  def document(workspace) do
+    with {review, {buffer, id, _, _, _}, version, view, _} <- mounted(workspace),
+         {:ok, %Window{content: {:buffer, ^buffer}} = window} <-
+           Windows.fetch(workspace.windows, id) do
+      if WindowTree.member?(workspace.windows.tree, id),
+        do: {id, buffer, version, view, window.fold_map, review.selected}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "Accepts measured body fit only for the exact still-mounted Review document and pane."
+  @spec fit(State.t(), Window.id(), pos_integer(), pos_integer(), pos_integer()) :: State.t()
+  def fit(state, id, generation, columns, rows)
+      when columns > 0 and columns <= 0xFFFF and rows > 0 and rows <= 0xFFFF do
+    case document(state.workspace) do
+      {^id, _, _, %{generation: ^generation}, _, _} ->
+        {:ok, window} = Windows.fetch(state.workspace.windows, id)
+        fitted = Window.report_content_fit(window, columns, rows)
+        %{state | workspace: SessionState.replace_window(state.workspace, id, fitted)}
+
+      _ ->
+        state
+    end
+  end
+
+  def fit(state, _id, _generation, _columns, _rows), do: state
+
+  @doc "Applies an action from an exact committed Review field; stale consent never moves focus."
+  @spec press(
+          State.t(),
+          Window.id(),
+          pos_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          pos_integer()
+        ) :: State.t()
+  def press(state, window, generation, line, field, offer)
+      when line >= 0 and field >= 0 do
+    with {review, {buffer, ^window, _, target, _} = pane, _, %{generation: ^generation} = view, _} <-
+           mounted(state.workspace),
+         {:ok, %Window{content: {:buffer, ^buffer}} = review_window} <-
+           Windows.fetch(state.workspace.windows, window),
+         action when not is_nil(action) <- ReviewPresentation.field_action(view, line, field) do
+      if action_offered?(view, action, offer) and
+           action_available?(review, view, review_window.fold_map, action) and
+           not FoldMap.folded?(review_window.fold_map, line) do
+        press_action(state, review, pane, target, action, 1)
+      else
+        state
+      end
+    else
+      _ -> state
+    end
+  end
+
+  @doc "Applies a decision key only to the offer actually shown in the focused Review."
+  @spec decide_presented(State.t(), Window.id(), pos_integer(), pos_integer(), atom()) ::
+          State.t()
+  def decide_presented(state, window, generation, offer, command)
+      when command in [:task_review_keep, :task_review_reject, :task_review_keep_all] do
+    case {focused_current(state), mounted(state.workspace)} do
+      {{review, {_, ^window, _, _, _}},
+       {_, _, _, %{generation: ^generation, offer: ^offer} = view, _}}
+      when is_integer(offer) and offer > 0 ->
+        {:ok, review_window} = Windows.fetch(state.workspace.windows, window)
+
+        if Minga.Editing.mode(state) == :normal and
+             match?(%{surface: :editor}, FocusOwner.derive(state)) and
+             action_available?(review, view, review_window.fold_map, {:command, command}),
+           do: MingaEditor.Commands.execute(state, command),
+           else: state
+
+      _ ->
+        state
+    end
+  end
+
+  @spec action_offered?(ReviewPresentation.t(), ReviewPresentation.action(), pos_integer()) ::
+          boolean()
+  defp action_offered?(view, {:command, command}, offer)
+       when command in [
+              :task_review_keep,
+              :task_review_reject,
+              :task_review_keep_all,
+              :task_review_jump,
+              :task_review_diff
+            ],
+       do: view.offer == offer and is_integer(offer) and offer > 0
+
+  defp action_offered?(_view, _action, _offer), do: true
+
+  @spec action_available?(
+          TaskReview.t(),
+          ReviewPresentation.t(),
+          FoldMap.t(),
+          ReviewPresentation.action()
+        ) :: boolean()
+  defp action_available?(review, view, folds, {:command, command})
+       when command in [:task_review_keep, :task_review_reject, :task_review_diff],
+       do: selected_visible?(view, folds, review.selected)
+
+  defp action_available?(review, _view, _folds, {:command, :task_review_keep_all}),
+    do: review.pending != [] and review.unavailable == []
+
+  defp action_available?(
+         %TaskReview{pending: [], unavailable: [], decisions: [_ | _]},
+         _view,
+         _folds,
+         {:command, :task_review_jump}
+       ),
+       do: true
+
+  defp action_available?(review, view, folds, {:command, :task_review_jump}),
+    do:
+      match?({_, _, {_, _}, _, _}, TaskReview.selected(review)) and
+        selected_visible?(view, folds, review.selected)
+
+  defp action_available?(_review, _view, _folds, _action), do: true
+
   @doc "Applies a painted source hit only to the exact mounted buffer revision that advertised it."
   @spec press(State.t(), TextTarget.t(), pos_integer()) :: {:handled, State.t()} | :passthrough
   def press(
@@ -456,10 +737,20 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         click_count
       ) do
     case mounted(state.workspace) do
-      {review, {^buffer, ^window, _, target, _} = pane, ^version, targets, _} ->
-        case ReviewPresentation.action_at(targets, line, byte) do
-          nil -> :passthrough
-          action -> {:handled, press_action(state, review, pane, target, action, click_count)}
+      {review, {^buffer, ^window, _, target, _} = pane, ^version, view, _} ->
+        case ReviewPresentation.action_at(view.targets, line, byte) do
+          nil ->
+            :passthrough
+
+          action ->
+            with {:ok, review_window} <- Windows.fetch(state.workspace.windows, window) do
+              if action_available?(review, view, review_window.fold_map, action) and
+                   not FoldMap.folded?(review_window.fold_map, line),
+                 do: {:handled, press_action(state, review, pane, target, action, click_count)},
+                 else: {:handled, state}
+            else
+              _ -> :passthrough
+            end
         end
 
       _ ->
@@ -534,6 +825,20 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   defp activate_action(state, review, pane, {:select, key}),
     do: display(state, pane, TaskReview.select(review, key), false)
 
+  defp activate_action(state, _review, {_, window, _, _, _}, {:disclose, group}) do
+    {_, _, _, view, _} = mounted(state.workspace)
+
+    case Map.fetch(view.groups, group) do
+      {:ok, range} ->
+        state
+        |> MingaEditor.Commands.Folding.execute_at_line(window, range.start_line)
+        |> sync_cursor()
+
+      :error ->
+        state
+    end
+  end
+
   defp activate_action(state, review, _pane, {:command, :task_review_quickfix}) do
     list = review_quickfix(state, quickfix_source(state, review), review)
     QuickfixDrawerWorkflow.show(state, list)
@@ -569,6 +874,64 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     end
   end
 
+  @doc "Synchronizes logical Review selection after Vim motion, search, or folding."
+  @spec sync_cursor(State.t()) :: State.t()
+  def sync_cursor(state) do
+    with {review, {buffer, id, _, _, _} = pane} <- focused_current(state),
+         {_, ^pane, _, view, _} <- mounted(state.workspace),
+         {:ok, window} <- Windows.fetch(state.workspace.windows, id) do
+      {line, col} = Buffer.cursor(buffer)
+      node = ReviewPresentation.node_at(view, line)
+      key = cursor_selection(review, view, window.fold_map, node)
+      window = Window.unfold_containing(window, [line])
+
+      workspace =
+        SessionState.replace_window(state.workspace, id, Window.set_cursor(window, {line, col}))
+
+      state = %{state | workspace: workspace}
+
+      if key == review.selected do
+        state
+      else
+        anchor =
+          case node do
+            %{id: id} -> {id, col}
+            _ -> nil
+          end
+
+        display(state, pane, TaskReview.select(review, key), false, anchor)
+      end
+    else
+      _ -> state
+    end
+  end
+
+  # Moving the text caret through stationary controls or summary text does not
+  # pick a different review offer. Only a change (or its signed preview) does.
+  # A file header, including the landing row of a newly closed fold, clears it.
+  @spec cursor_selection(
+          TaskReview.t(),
+          ReviewPresentation.t(),
+          FoldMap.t(),
+          ReviewPresentation.document_node() | nil
+        ) :: TaskReview.key() | nil
+  defp cursor_selection(_review, _view, _folds, %{id: {:change, key}}), do: key
+  defp cursor_selection(_review, _view, _folds, %{parent: {:change, key}}), do: key
+  defp cursor_selection(_review, _view, _folds, %{kind: :file}), do: nil
+
+  defp cursor_selection(review, view, folds, _node) do
+    if selected_visible?(view, folds, review.selected), do: review.selected
+  end
+
+  @spec selected_visible?(ReviewPresentation.t(), FoldMap.t(), TaskReview.key() | nil) ::
+          boolean()
+  defp selected_visible?(view, folds, key) do
+    case Map.fetch(view.changes, key) do
+      {:ok, line} -> not FoldMap.folded?(folds, line)
+      :error -> false
+    end
+  end
+
   @spec navigate(State.t(), :next | :previous) :: State.t()
   def navigate(state, direction) do
     case focused_current(state) do
@@ -579,11 +942,15 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
   @spec decide(State.t(), TaskReview.decision()) :: State.t()
   def decide(state, decision) do
-    with {review, pane} <- focused_current(state),
+    with {review, {_, id, _, _, _} = pane} <- focused_current(state),
+         {_, ^pane, _, view, _} <- mounted(state.workspace),
+         {:ok, %Window{fold_map: folds}} <- Windows.fetch(state.workspace.windows, id),
          {{buffer, _}, _, _, target, _} <- TaskReview.selected(review) do
-      schedule_action(state, review, pane, {:decide, pane, decision, [{buffer, target}]})
+      if selected_visible?(view, folds, review.selected),
+        do: schedule_action(state, review, pane, {:decide, pane, decision, [{buffer, target}]}),
+        else: state
     else
-      nil -> state
+      _ -> state
     end
   end
 
@@ -623,7 +990,8 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
         PromptUI.open(state, KeepTaskReview,
           kind: :review_confirm,
-          label: "Keep all #{changes} in #{files}? Leave the text as is.",
+          label:
+            "Keep all #{changes} in #{files}? Kept changes stay marked until your next commit.",
           context: %{tab: tab(state), review: review, pane: pane}
         )
 
@@ -743,7 +1111,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
           {review, pane, version, targets, {id, buffer}}
         )
 
-      %{state | workspace: workspace}
+      refresh_projection(%{state | workspace: workspace})
     else
       _ -> state
     end
@@ -796,9 +1164,16 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   defp close_pane(state, buffer, parent, windows) do
     focused = WindowFocus.focus_surviving_window(state, windows, parent)
 
+    _ =
+      EffectScheduler.cancel_resource(
+        focused.effect_scheduler,
+        {:task_review_source, tab(focused)}
+      )
+
     workspace =
       focused.workspace
       |> SessionState.drop_feature_state(:builtin, :task_review)
+      |> SessionState.drop_feature_state(:builtin, :task_review_source)
       |> SessionState.drop_feature_state(:builtin, :task_review_prefix)
       |> SessionState.put_feature_state(:builtin, :task_review_mount_epoch, make_ref())
 
@@ -869,12 +1244,41 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   @spec request(t()) :: Request.t()
+  defp request(%{action: {:source_projection, _, _}} = effect),
+    do:
+      Request.new(effect, {:task_review_source, effect.tab}, Policy.latest_wins(),
+        timeout_ms: 30_000,
+        activity: :task_review_source
+      )
+
   defp request(effect),
-    do: Request.new(effect, {:task_review, effect.tab}, Policy.fifo(0), timeout_ms: 30_000)
+    do:
+      Request.new(effect, {:task_review, effect.tab}, Policy.fifo(0),
+        timeout_ms: 30_000,
+        activity: :task_review
+      )
 
   @impl true
   @spec run(t()) :: {:ok, result()} | {:error, term()}
-  def run(%__MODULE__{action: action} = effect) when action in [:open, :open_with_quickfix],
+  def run(%__MODULE__{action: :open} = effect) do
+    review = inventory(effect)
+
+    review =
+      if effect.review.pending == [] do
+        case Enum.find(review.pending, fn {{buffer, _}, _, _, _, _} ->
+               buffer == effect.anchor_buffer
+             end) do
+          {key, _, _, _, _} -> TaskReview.select(review, key)
+          nil -> review
+        end
+      else
+        review
+      end
+
+    {:ok, {:opened, review}}
+  end
+
+  def run(%__MODULE__{action: :open_with_quickfix} = effect),
     do: {:ok, {:opened, inventory(effect)}}
 
   def run(%__MODULE__{action: {:open_file, path}} = effect) do
@@ -895,6 +1299,10 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
   def run(%__MODULE__{action: {:refresh, _}} = effect),
     do: {:ok, {:opened, inventory(effect)}}
+
+  def run(%__MODULE__{action: {:source_projection, selection, _}}) do
+    {:ok, {:source_projection, TaskReview.SourceProjection.fetch(selection)}}
+  end
 
   def run(%__MODULE__{action: {:diff, _, entry}}), do: preview_entry(entry)
 
@@ -1057,6 +1465,13 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
   @impl true
   @spec apply(State.t(), Outcome.t()) :: {State.t(), Outcome.t()}
+  def apply(
+        state,
+        %Outcome{request: %Request{effect: %{action: {:source_projection, _, _}} = effect}} =
+          outcome
+      ),
+      do: apply_source_projection(state, outcome, effect)
+
   def apply(state, %Outcome{request: %Request{effect: effect}} = outcome) do
     if Outcome.terminal?(outcome) and effect.tab == tab(state) and refresh_needed?(state) do
       send(self(), {:retry_task_review_refresh, effect.tab})
@@ -1178,16 +1593,22 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
         refreshed =
           review
-          |> TaskReview.select(current.selected)
+          |> retain_current_selection(current)
           |> TaskReview.retain_preview(current)
 
-        if refreshed == current, do: state, else: display(state, pane, refreshed, false)
+        if refreshed == current,
+          do: refresh_projection(state, true),
+          else: display(state, pane, refreshed, false)
       else
         state
       end
 
     publish_quickfix(state, review)
   end
+
+  @spec retain_current_selection(TaskReview.t(), TaskReview.t()) :: TaskReview.t()
+  defp retain_current_selection(review, %TaskReview{pending: []}), do: review
+  defp retain_current_selection(review, current), do: TaskReview.select(review, current.selected)
 
   @spec decision_feedback(State.t(), [{Buffer.t(), term()}]) :: State.t()
   defp decision_feedback(state, failures) do
@@ -1376,7 +1797,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
          %TaskReview{task: task} = current,
          pane
        ),
-       do: TaskReview.select(review, current.selected)
+       do: retain_current_selection(review, current)
 
   defp retain_selection(review, _pane, _current, _mounted), do: review
 
@@ -1458,58 +1879,195 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
               options_server: state.interaction.options_server}
            ) do
       {:ok, :none} = Buffer.set_option(buffer, :line_numbers, :none)
-      {:ok, true} = Buffer.set_option(buffer, :wrap, true)
-      {:ok, true} = Buffer.set_option(buffer, :linebreak, true)
-      {:ok, true} = Buffer.set_option(buffer, :breakindent, true)
+      {:ok, false} = Buffer.set_option(buffer, :wrap, false)
       {:ok, buffer}
     end
   end
 
-  @spec display(State.t(), pane(), TaskReview.t(), boolean() | :reopen) :: State.t()
-  defp display(state, {buffer, window, parent, _, _} = pane, review, focus \\ true) do
+  @spec display(
+          State.t(),
+          pane(),
+          TaskReview.t(),
+          boolean() | :reopen,
+          {ReviewPresentation.node_id(), non_neg_integer()} | nil
+        ) :: State.t()
+  defp display(state, {buffer, window, parent, _, _} = pane, review, focus \\ true, anchor \\ nil) do
     state = fit_review_split(state, parent, window, review)
-    view = ReviewPresentation.build(review)
-    position = {view.cursor_row, 0}
-    theme = state.appearance.theme
-
-    :ok =
-      Buffer.replace_content_with_decorations(
-        buffer,
-        view.text,
-        &Minga.Core.Decorations.batch(&1, fn decs ->
-          ReviewPresentation.decorate(decs, view, theme)
-        end),
-        cursor: position
-      )
-
-    version = Buffer.version(buffer)
     {:ok, review_window} = Windows.fetch(state.workspace.windows, window)
 
-    {prior, prior_source} =
+    {prior, prior_view, prior_source, prior_version} =
       case mounted(state.workspace) do
-        {prior, ^pane, _, _, prior_source} -> {TaskReview.selected(prior), prior_source}
-        _ -> {nil, nil}
+        {prior, ^pane, version, view, source} -> {prior, view, source, version}
+        _ -> {nil, nil, nil, nil}
       end
 
+    rebuild? = is_nil(prior) or %{prior | selected: review.selected} != review
+    theme = state.appearance.theme
+
+    view =
+      cond do
+        rebuild? ->
+          ReviewPresentation.build(review)
+          |> ReviewPresentation.commit(next_identity(), next_identity())
+
+        prior.selected != review.selected ->
+          prior_view
+          |> ReviewPresentation.select(review.selected)
+          |> ReviewPresentation.reoffer(next_identity())
+
+        true ->
+          prior_view
+      end
+
+    anchor =
+      if (is_nil(anchor) and is_nil(review.selected) and prior) && prior.pending != [] do
+        {line, col} = review_window.cursor
+
+        case ReviewPresentation.node_at(prior_view, line) do
+          %{id: id} -> {id, col}
+          _ -> nil
+        end
+      else
+        anchor
+      end
+
+    position = review_position(view, anchor)
+
+    version =
+      if rebuild? do
+        :ok =
+          Buffer.replace_content_with_decorations(
+            buffer,
+            view.text,
+            &Minga.Core.Decorations.batch(&1, fn decs ->
+              ReviewPresentation.decorate(decs, view, theme)
+            end),
+            cursor: position
+          )
+
+        Buffer.version(buffer)
+      else
+        if prior.selected != review.selected do
+          :ok =
+            Buffer.batch_decorations(
+              buffer,
+              &ReviewPresentation.decorate_backgrounds(&1, view, theme)
+            )
+        end
+
+        :ok = Buffer.move_to(buffer, position)
+        prior_version
+      end
+
+    review_window =
+      if rebuild?,
+        do: restore_disclosure(review_window, prior_view, view, review.selected),
+        else: review_window
+
+    review_window =
+      review_window
+      |> Window.unfold_containing([elem(position, 0)])
+      |> Window.set_cursor(position)
+
     selected = TaskReview.selected(review)
+    prior_selected = if prior, do: TaskReview.selected(prior)
     source = resolve_source(state.workspace.windows, parent, prior_source, selected)
 
     workspace =
       state.workspace
-      |> SessionState.replace_window(window, Window.set_cursor(review_window, position))
+      |> SessionState.replace_window(window, review_window)
       |> SessionState.put_feature_state(
         :builtin,
         :task_review,
-        {review, pane, version, view.targets, source}
+        {review, pane, version, view, source}
       )
 
     state = %{state | workspace: workspace}
     state = if source != prior_source, do: Layout.invalidate(state), else: state
     state = if focus == false, do: state, else: WindowFocus.focus(state, window)
 
-    if focus == :reopen or selected != prior or source != prior_source,
-      do: reveal_mounted_source(state, source, selected),
-      else: state
+    if focus == :reopen or selected != prior_selected or source != prior_source do
+      state
+      |> reveal_mounted_source(source, selected)
+      |> refresh_projection(focus == :reopen)
+    else
+      refresh_projection(state)
+    end
+  end
+
+  @spec next_identity() :: pos_integer()
+  defp next_identity, do: System.unique_integer([:positive, :monotonic])
+
+  @spec review_position(
+          ReviewPresentation.t(),
+          {ReviewPresentation.node_id(), non_neg_integer()} | nil
+        ) ::
+          Buffer.Document.position()
+  defp review_position(view, nil), do: {view.cursor_row, 0}
+
+  defp review_position(view, {id, col}) do
+    case Map.fetch(view.by_id, id) do
+      {:ok, line} -> {line, col}
+      :error -> {view.cursor_row, 0}
+    end
+  end
+
+  @spec restore_disclosure(
+          Window.t(),
+          ReviewPresentation.t() | nil,
+          ReviewPresentation.t(),
+          TaskReview.key() | nil
+        ) :: Window.t()
+  defp restore_disclosure(window, prior_view, view, selected) do
+    selected_line = Map.get(view.changes, selected)
+    prior_fold_map = window.fold_map
+    old_top = FoldMap.visible_to_buffer(prior_fold_map, window.viewport.top)
+    top_node = if prior_view, do: ReviewPresentation.node_at(prior_view, old_top)
+
+    window =
+      window
+      |> Window.unfold_all()
+      |> Window.set_extension_fold_ranges(Map.values(view.groups), [])
+
+    folded =
+      Enum.reduce(view.groups, window, fn {id, range}, acc ->
+        old_range = if prior_view, do: Map.get(prior_view.groups, id)
+
+        closed? =
+          case old_range do
+            nil -> true
+            old -> FoldMap.fold_start?(prior_fold_map, old.start_line)
+          end
+
+        selected_group? =
+          is_integer(selected_line) and range.start_line <= selected_line and
+            selected_line <= range.end_line
+
+        if closed? and not selected_group?,
+          do: Window.fold_at(acc, range.start_line, []),
+          else: acc
+      end)
+
+    case top_node do
+      %{id: id} ->
+        case Map.fetch(view.by_id, id) do
+          {:ok, line} ->
+            top = FoldMap.buffer_to_visible(folded.fold_map, line)
+
+            viewport =
+              if FoldMap.folded?(folded.fold_map, line),
+                do: Viewport.put_top(folded.viewport, top),
+                else: Viewport.renumber_top(folded.viewport, top)
+
+            Window.set_viewport(folded, viewport)
+
+          :error ->
+            folded
+        end
+
+      nil ->
+        folded
+    end
   end
 
   @spec resolve_source(Windows.t(), Window.id(), source() | nil, TaskReview.entry() | nil) ::
@@ -1578,8 +2136,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   @spec mounted(SessionState.t()) ::
-          {TaskReview.t(), pane(), non_neg_integer(), ReviewPresentation.targets(),
-           source() | nil}
+          {TaskReview.t(), pane(), non_neg_integer(), ReviewPresentation.t(), source() | nil}
           | nil
   defp mounted(workspace), do: SessionState.get_feature_state(workspace, :builtin, :task_review)
 

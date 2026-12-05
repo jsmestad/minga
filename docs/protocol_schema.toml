@@ -123,7 +123,8 @@ version = "2.0.0"
 # protocol_version 79 (#4863) adds a tool transcript row with a folder recovery offer (message kind 0x0D), echoed by the agent_folder_recovery action (0x7F).
 # protocol_version 80 (#4819) binds Tasks drawer and Tasks Act menu keys to their displayed offer.
 # protocol_version 81 (#4688) adds the source Review position and terminal Review frame to full and incremental window content.
-protocol_version = 81
+# protocol_version 82 (#4688) adds the pane-scoped semantic Review document, exact presented review actions and selected comparison row marks in gui_gutter.
+protocol_version = 82
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1264,6 +1265,15 @@ direction = "beam_to_frontend"
 consumers = ["swift", "go"]
 framing = "len32"
 
+# Rich Review presentation, committed with the matching logical editor pane.
+[[opcodes]]
+category = "gui_semantic"
+name = "gui_task_review"
+value = 0xB6
+direction = "beam_to_frontend"
+consumers = ["swift", "go"]
+framing = "len32"
+
 # Sub-opcodes inside gui_action (0x07).
 [[gui_actions]]
 name = "toggle_panel"
@@ -1712,6 +1722,14 @@ value = 0x7E
 name = "agent_folder_recovery"
 value = 0x7F
 
+# window_id(u16) + document_generation(u64) + decision_offer(u64) + kind(u8).
+# Field press (0) follows with logical_line(u32) and field_index(u16).
+# Keep (1), Reject (2), and Keep All (3) refer to the exact displayed decision.
+# Fit (4) follows with positive frontend-measured columns(u16) and body rows(u16); offer is zero.
+[[gui_actions]]
+name = "task_review_action"
+value = 0x80
+
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #
 # Capability payload version 2 appends these fields after the original seven
@@ -1751,6 +1769,53 @@ introduced_in = 2
 # a bare integer. The optional `default` is the byte value an encoder emits for
 # an unmapped atom (it must appear in `values`). Validation requires unique
 # value bytes, every byte in range for the repr, and a resolvable `default`.
+
+[[enums]]
+name = "task_review_node_kind"
+repr = "u8"
+values = [
+  { name = "header", value = 0 },
+  { name = "actions", value = 1 },
+  { name = "task", value = 2 },
+  { name = "summary", value = 3 },
+  { name = "section", value = 4 },
+  { name = "file", value = 5 },
+  { name = "change", value = 6 },
+  { name = "diff", value = 7 },
+  { name = "outcome", value = 8 },
+  { name = "empty_action", value = 9 },
+  { name = "hint", value = 10 },
+  { name = "space", value = 11 },
+]
+
+[[enums]]
+name = "task_review_field_role"
+repr = "u8"
+values = [
+  { name = "plain", value = 0 },
+  { name = "title", value = 1 },
+  { name = "meta", value = 2 },
+  { name = "section", value = 3 },
+  { name = "file", value = 4 },
+  { name = "done", value = 5 },
+  { name = "blocked", value = 6 },
+  { name = "key", value = 7 },
+  { name = "primary_key", value = 8 },
+  { name = "keep_key", value = 9 },
+  { name = "reject_key", value = 10 },
+  { name = "action", value = 11 },
+  { name = "primary_action", value = 12 },
+  { name = "position", value = 13 },
+  { name = "current", value = 14 },
+  { name = "hunk", value = 15 },
+  { name = "added", value = 16 },
+  { name = "removed", value = 17 },
+  { name = "diff_code", value = 18 },
+  { name = "addition", value = 19 },
+  { name = "removal", value = 20 },
+  { name = "state", value = 21 },
+  { name = "connector", value = 22 },
+]
 
 # A terminal feature the terminal frontend detects at startup (docs/design/tui.md, "Terminal capabilities").
 [[enums]]
@@ -2187,6 +2252,13 @@ fields = [
 ]
 
 [[structures]]
+name = "gutter_review_mark"
+fields = [
+  { name = "row_id", type = "u64" },
+  { name = "kind", type = "u8" },
+]
+
+[[structures]]
 name = "gutter_authored_region"
 fields = [
   { name = "role", type = "u8" },
@@ -2375,6 +2447,34 @@ name = "quickfix_drawer_row"
 fields = [
   { name = "location", type = "string16" },
   { name = "text", type = "string32" },
+]
+
+[[structures]]
+name = "task_review_field"
+fields = [
+  { name = "role", type = "enum", enum = "task_review_field_role" },
+  { name = "state", type = "u8" },
+  { name = "action", type = "u8" },
+  { name = "first_byte", type = "u32" },
+  { name = "last_byte", type = "u32" },
+  { name = "text", type = "string32" },
+]
+
+[[structures]]
+name = "task_review_node"
+fields = [
+  { name = "id", type = "string16" },
+  { name = "parent_id", type = "string16" },
+  { name = "kind", type = "enum", enum = "task_review_node_kind" },
+  { name = "line", type = "u32" },
+  { name = "flags", type = "u8" },
+  { name = "fields", type = "counted_array", count_type = "u16", element = "task_review_field" },
+]
+
+[[structures]]
+name = "task_review_fold"
+fields = [
+  { name = "line", type = "u32" },
 ]
 
 [[structures]]
@@ -2973,6 +3073,16 @@ layout = "counted_array"
 count_type = "u16"
 element = "gutter_diagnostic_mark"
 
+# The selected comparison's marks are keyed by exact visual row ID, not source-line number.
+# Absent sections clear marks. Chunks are a complete replacement; kinds 1 removed, 2 added.
+[[sections]]
+opcode = "gui_gutter"
+id = 0x0C
+name = "review_marks"
+layout = "counted_array"
+count_type = "u16"
+element = "gutter_review_mark"
+
 # gui_window_viewport_delta (0xA1) sections
 
 [[sections]]
@@ -3469,6 +3579,24 @@ fields = [
   { name = "hints", type = "counted_array", count_type = "u8", element = "tasks_drawer_hint" },
   { name = "replace_rows", type = "u8" },
   { name = "rows", type = "counted_array", count_type = "u32", element = "quickfix_drawer_row" },
+]
+
+# Generation zero hides Review. A new generation or keyframe requires replace_nodes = 1.
+# Other frames update only the exact decision offer, selection and closed file groups.
+# Node flags: bit 0 expandable, bit 1 new file. Field action: 0 none, 1 select,
+# 2 disclose, 3 command, 4 command requiring a current change. State is the shared design-token state byte, zero for none.
+# Selected line 0xFFFFFFFF means no change. IDs are opaque, stable presentation
+# identities; neither node ID nor logical row grants authority for a decision.
+[[command_fields]]
+opcode = "gui_task_review"
+fields = [
+  { name = "window_id", type = "u16" },
+  { name = "generation", type = "u64" },
+  { name = "offer", type = "u64" },
+  { name = "selected_line", type = "u32" },
+  { name = "closed_groups", type = "counted_array", count_type = "u32", element = "task_review_fold" },
+  { name = "replace_nodes", type = "u8" },
+  { name = "nodes", type = "counted_array", count_type = "u32", element = "task_review_node" },
 ]
 
 # Offer zero hides the drawer. Replacement rows are complete for that filter. An update prunes expired IDs before appending matching rows.

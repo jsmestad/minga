@@ -46,6 +46,45 @@ defmodule Minga.Frontend.Adapter.GUI.ResidentGutterTest do
     assert override_sections(recovered) == [<<0::16>>]
   end
 
+  test "selected Review marks follow exact visual rows and clear without changing text" do
+    model = window(20, 7, [])
+    ghost_id = Row.stable_decoration_id(:virtual_line, 3, 1)
+
+    ghost = %Row{
+      row_id: ghost_id,
+      row_type: :virtual_line,
+      buf_line: 3,
+      text: "old line",
+      spans: [],
+      content_hash: 2
+    }
+
+    model = %{model | rows: List.insert_at(model.rows, 3, ghost), row_store_mode: {:resident, 21}}
+
+    marked = %{
+      model
+      | gutter: %{model.gutter | review_marks: %{ghost_id => :removed, 3 => :added}}
+    }
+
+    {commands, caches} = GUI.encode_windows([marked], Caches.new())
+    assert review_marks(commands) == [{3, 2}, {ghost_id, 1}]
+    caches = Caches.acknowledge_pending_window_deltas(caches)
+
+    {cleared, _caches} = GUI.encode_windows([model], caches)
+    assert review_marks(cleared) == []
+  end
+
+  test "large selected comparisons transmit every review mark in bounded chunks" do
+    model = window(10_000, 7, [])
+    marks = Map.new(model.rows, &{&1.row_id, :added})
+    marked = %{model | gutter: %{model.gutter | review_marks: marks}}
+    commands = WindowEncoder.encode_frame_metadata(marked)
+    chunks = for {0x0C, payload} <- gutter_sections(commands), do: payload
+    assert [_, _] = chunks
+    assert Enum.all?(chunks, &(byte_size(&1) <= 65_535))
+    assert review_marks(commands) == for(line <- 0..9_999, do: {line, 2})
+  end
+
   test "large exception snapshots use bounded repeated sections without dropping signs" do
     entries =
       for line <- 0..9_999,
@@ -191,6 +230,12 @@ defmodule Minga.Frontend.Adapter.GUI.ResidentGutterTest do
 
         {revision, retain, marks}
     end
+  end
+
+  defp review_marks(commands) do
+    for {0x0C, <<_count::16, encoded::binary>>} <- gutter_sections(commands),
+        <<id::64, kind::8 <- encoded>>,
+        do: {id, kind}
   end
 
   defp resident_header(commands) do

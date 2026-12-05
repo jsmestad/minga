@@ -77,6 +77,14 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 			continue // The composer draws these rows inside its own aperture.
 		}
 		window := m.windows[id]
+		if review, exists := m.taskReviews[id]; exists {
+			if frame, ok := m.reviewFrameRect(window); ok {
+				hasGeometry = true
+				m.addTaskReviewBody(window, review, frame, add)
+				m.addReviewFrame(window, frame, add)
+			}
+			continue // Never paint the old text representation under Review.
+		}
 		placement, ok := m.semanticWindowPlacement(window)
 		if !ok {
 			fallback = append(fallback, m.renderWindowRows(window)...)
@@ -327,6 +335,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		contentRowIndex := m.committedContentRow(window.ID, sourceRowIndex, sourceStart+rowIndex-overscanBefore, overscanBefore)
 		row, hasRow := painted.row(rowIndex)
 		var twist gutterTwist
+		var reviewMark protocol.GutterReviewMarkKind
 		var entry protocol.GutterEntry
 		var hasEntry bool
 		if hasGutter && gutterWidth > 0 {
@@ -334,6 +343,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
 			if hasRow {
+				reviewMark = gutter.ReviewMarks[row.ID]
 				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted.rows[:min(height, len(painted.rows))])
 			}
 			// During a fold reveal each target names the row painted here, so a press acts on the row the user saw.
@@ -359,6 +369,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 		key, cacheable := m.lineCacheKeyFor(window, row, sourceRowIndex)
 		key.twist = twist.ink
+		key.review = reviewMark
 		if semantics := m.residentSemanticsFor(window); semantics != nil {
 			key.semantic = residentRowDigest(semantics, uint32(sourceRowIndex))
 		}
@@ -400,7 +411,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			if !trackFolds {
 				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
-			gutterText = m.renderGutterEntry(gutter, cursor, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
+			gutterText = m.renderGutterEntry(gutter, cursor, entry, hasEntry, twist.ink, reviewMark, cursorline, cursorlineBG)
 		}
 
 		var content string
@@ -1416,7 +1427,7 @@ func wireGutterCursor(gutter protocol.Gutter) gutterCursor {
 	return gutterCursor{line: gutter.CursorLine, row: gutter.CursorLine}
 }
 
-func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, entry protocol.GutterEntry, hasEntry bool, twist uint8, cursorline bool, cursorlineBG uint32) string {
+func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, entry protocol.GutterEntry, hasEntry bool, twist uint8, reviewMark protocol.GutterReviewMarkKind, cursorline bool, cursorlineBG uint32) string {
 	width := gutterRenderWidth(gutter)
 	if width == 0 {
 		return ""
@@ -1453,6 +1464,17 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 		width--
 		style = style.Width(width)
 	}
+	if reviewMark == protocol.GutterReviewRemoved {
+		// A removed virtual row owns no source number. Its sign is number
+		// column ink only; the existing authorship cell remains independent.
+		numberWidth := gutterNumberCells(gutter)
+		if numberWidth > 0 && gutter.LineNumberStyle != 3 {
+			ink := style.Width(0).Foreground(m.palette().GitDeleted())
+			number := ink.Render(strings.Repeat(" ", numberWidth-1) + "−")
+			return style.Render(fitStyled(number, width)) + mark
+		}
+		return style.Render(strings.Repeat(" ", width)) + mark
+	}
 	if !hasEntry {
 		return style.Render(strings.Repeat(" ", width)) + mark
 	}
@@ -1460,7 +1482,11 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 		style = style.Foreground(m.palette().GutterCurrentText()).Bold(true)
 	}
 	cellStyle := style.Width(0)
-	content := cellStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
+	numberStyle := cellStyle
+	if reviewMark == protocol.GutterReviewAdded {
+		numberStyle = numberStyle.Foreground(m.palette().GitAdded())
+	}
+	content := numberStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
 	// The columns read number, sign, fold mark on every frontend: the mark sits in the cell beside the text's padding.
 	signWidth := int(gutter.SignColWidth)
 	hasFoldCell := signWidth > gutterSignCells

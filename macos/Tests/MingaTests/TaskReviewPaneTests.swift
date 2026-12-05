@@ -1,0 +1,151 @@
+import AppKit
+import Foundation
+import MingaProtocol
+@testable import MingaUI
+import Testing
+
+@Suite("Native task Review pane")
+@MainActor
+struct TaskReviewPaneTests {
+    private typealias Node = Wire.TaskReview.Node
+    private typealias Field = Wire.TaskReview.Field
+
+    @Test("Semantic decode preserves the exact UTF-8 field range, command availability, and offer")
+    func decodeReview() throws {
+        var payload = Data()
+        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.bigEndian) { payload.append(contentsOf: $0) } }
+        func string16(_ text: String) { append(UInt16(text.utf8.count)); payload.append(contentsOf: text.utf8) }
+        func string32(_ text: String) { append(UInt32(text.utf8.count)); payload.append(contentsOf: text.utf8) }
+        append(UInt16(7)); append(UInt64(0x0102030405060708)); append(UInt64(99))
+        append(UInt32.max); append(UInt32(0)); append(UInt8(1)); append(UInt32(1))
+        string16("act:keep"); string16(""); append(UInt8(1)); append(UInt32(0xFFFFFFF1)); append(UInt8(0)); append(UInt16(1))
+        append(UInt8(9)); append(UInt8(0)); append(UInt8(4)); append(UInt32(3)); append(UInt32(5)); string32("é")
+        var framed = Data([OP_GUI_TASK_REVIEW])
+        withUnsafeBytes(of: UInt32(payload.count).bigEndian) { framed.append(contentsOf: $0) }
+        framed.append(payload)
+        let decoded = try decodeFrame(from: framed)
+        guard case .guiTaskReview(let review) = decoded.commands.first?.command else {
+            Issue.record("Expected Review projection")
+            return
+        }
+        #expect(review.windowID == 7)
+        #expect(review.generation == 0x0102030405060708)
+        #expect(review.offer == 99)
+        #expect(review.selectedLine == nil)
+        #expect(review.nodes.first?.line == 0xFFFFFFF1)
+        #expect(review.nodes.first?.fields == [.init(role: .keepKey, state: 0, action: 4, firstByte: 3, lastByte: 5, text: "é")])
+        #expect(throws: ProtocolDecodeError.self) { try decodeFrame(from: framed.dropLast()) }
+    }
+
+    @Test("Metadata retains resident nodes and folds read committed visual ranks, not the list index")
+    func residentRows() throws {
+        let original = try #require(Wire.TaskReviewDocument(update: update(), previous: nil))
+        let folded = try #require(Wire.TaskReviewDocument(update: update(offer: 102, selected: nil, closed: [0], replace: false), previous: original))
+        #expect(folded.nodes == original.nodes)
+        #expect(folded.pinned.map(\.line) == [0xFFFFFFF0, 0xFFFFFFF1])
+        #expect(folded.selectedLine == nil)
+        #expect(Wire.TaskReviewDocument(update: update(generation: 2, replace: false), previous: original) == nil)
+        let hidden = try #require(HiddenRowRanges(ranges: [(startRow: 1, rowCount: 1)]))
+        let content = try windowContent(anchor: 0, hidden: hidden, resident: true)
+        let pane = TaskReviewPane(document: folded, content: content)
+        #expect(pane.bodyRows(capacity: 2).map { $0.node.line } == [0, 2])
+        #expect(pane.bodyRows(capacity: 2).map(\.viewportRow) == [0, 1])
+        let scrolled = TaskReviewPane(document: folded, content: try windowContent(anchor: 2, hidden: hidden, resident: true))
+        #expect(scrolled.bodyRows(capacity: 2).map { $0.node.line } == [2])
+        #expect(scrolled.bodyRows(capacity: 2).first?.viewportRow == 0)
+        #expect(pane.selectedFileID == "file:a")
+    }
+
+    @Test("Native fitting reserves header and toolbar once, independent of editor pitch")
+    func fitAndRanges() throws {
+        let fit = TaskReviewFit(size: CGSize(width: 264, height: 121), headerRows: 2, columnWidth: 8)
+        #expect(fit.columns == 30)
+        #expect(fit.rows == 3)
+        #expect(TaskReviewFit(size: CGSize(width: 264, height: 119), headerRows: 2, columnWidth: 8).rows == 2)
+        let row = TaskReviewBodyRow(node: update().nodes[2], logicalText: "aé中", viewportRow: 0)
+        #expect(row.byteRange(columns: 1..<2) == 1..<3)
+        #expect(row.byteRange(columns: 2..<4) == 3..<6)
+    }
+
+    @Test("Uncommitted and rejected Review replacements do not leak into the mounted pane")
+    func atomicCommit() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
+        let slots = CommandDispatcher.requiredThemeSlots.map { ($0, $0, $0, $0) }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: slots))
+        let content = try windowContent(anchor: 0)
+        dispatcher.dispatch(.guiWindowContent(data: content))
+        dispatcher.dispatch(.guiTaskReview(update()))
+        #expect(gui.taskReviewPaneState.panes.isEmpty)
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let committed = try #require(gui.taskReviewPaneState.panes.first)
+        #expect(committed.document.offer == 101)
+        #expect(committed.content.renderIdentity == dispatcher.committedEditorSnapshot?.content(for: 7)?.renderIdentity)
+        #expect(dispatcher.committedEditorSnapshot?.surface(for: 7)?.review?.offer == 101)
+
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiTaskReview(update(offer: 202, replace: false)))
+        #expect(gui.taskReviewPaneState.panes.first?.document.offer == 101)
+        dispatcher.dispatch(.commitFrame(frameSeq: 99, seq: 0))
+        #expect(gui.taskReviewPaneState.panes.first?.document.offer == 101)
+    }
+
+    @Test("A fresh review selection cannot acquire an old draw witness, including the keep-all toolbar")
+    func staleDraw() throws {
+        let state = TaskReviewPaneState()
+        let content = try windowContent(anchor: 0)
+        let old = try #require(Wire.TaskReviewDocument(update: update(), previous: nil))
+        state.publish([TaskReviewPane(document: old, content: content)])
+        let witness = try #require(state.presentation(for: 7))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let header = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 24))
+        let selected = NSView(frame: CGRect(x: 0, y: 30, width: 100, height: 24))
+        window.contentView?.addSubview(header)
+        window.contentView?.addSubview(selected)
+        let beforeDraw = ProcessInfo.processInfo.systemUptime - 1
+        witness.header.keyboardPresentationDidDraw(101, in: window, probe: header, epoch: witness.header.keyboardPresentationEpoch)
+        witness.selection.keyboardPresentationDidDraw(101, in: window, probe: selected, epoch: witness.selection.keyboardPresentationEpoch)
+        #expect(state.presentedDecision(windowID: 7, intent: .keep, in: window, receivedAt: beforeDraw) == nil)
+        #expect(state.presentedDecision(windowID: 7, intent: .keep, in: window, receivedAt: ProcessInfo.processInfo.systemUptime)?.offer == 101)
+        let next = try #require(Wire.TaskReviewDocument(update: update(offer: 202, selected: nil, replace: false), previous: old))
+        state.publish([TaskReviewPane(document: next, content: content)])
+        #expect(state.presentedDecision(windowID: 7, intent: .keepAll, in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+        witness.header.keyboardPresentationDidDraw(202, in: window, probe: header, epoch: witness.header.keyboardPresentationEpoch)
+        #expect(state.presentedDecision(windowID: 7, intent: .reject, in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+        #expect(state.presentedDecision(windowID: 7, intent: .keepAll, in: window, receivedAt: ProcessInfo.processInfo.systemUptime)?.offer == 202)
+        state.publish([])
+        #expect(state.presentedDecision(windowID: 7, intent: .keepAll, in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+    }
+
+    private func update(generation: UInt64 = 1, offer: UInt64 = 101, selected: UInt32? = 1,
+                        closed: Set<UInt32> = [], replace: Bool = true) -> Wire.TaskReview {
+        let nodes = [
+            Node(id: "header", parentID: "", kind: .header, line: 0xFFFFFFF0, flags: 0, fields: []),
+            Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: []),
+            Node(id: "file:a", parentID: "pending", kind: .file, line: 0, flags: 1, fields: [.init(role: .file, state: 0, action: 1, firstByte: 0, lastByte: 6, text: "aé中")]),
+            Node(id: "change:a", parentID: "file:a", kind: .change, line: 1, flags: 0, fields: []),
+            Node(id: "file:b", parentID: "pending", kind: .file, line: 2, flags: 1, fields: [])
+        ]
+        return .init(windowID: 7, generation: generation, offer: offer, selectedLine: selected,
+                     closedGroups: closed, replaceNodes: replace, nodes: replace ? nodes : [])
+    }
+
+    private func windowContent(anchor: UInt32, hidden: HiddenRowRanges = .empty, resident: Bool = false) throws -> GUIWindowContent {
+        let rect = GUICellRect(row: 0, col: 0, width: 30, height: 12)
+        let geometry = GUIPaneGeometry(windowId: 7, totalRect: rect, contentRect: rect, textRect: rect,
+            gutterRect: .init(row: 0, col: 0, width: 0, height: 12), clipRect: rect,
+            viewport: .init(top: anchor, left: 0, rows: 3, cols: 30, totalLines: 3, visualRowOffset: 0, totalVisualRows: 3),
+            gutterMetrics: .init(lineNumberWidth: 0, signColWidth: 0), hitRegions: [])
+        let scroll = GUIScrollPresentation(windowId: 7, resetRequired: false, anchorTop: anchor, anchorLeft: 0,
+            anchorVisualRowOffset: 0, visibleStartLine: anchor, visibleEndLine: 3, overscanStartLine: 0,
+            overscanEndLine: 3, contentEpoch: 1, layoutGeneration: 1)
+        let rows = ["aé中", "@@ 1", "lib/b.ex"].enumerated().map { index, text in
+            GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: UInt32(index), contentHash: UInt32(index), text: text, spans: [])
+        }
+        return try GUIWindowContent(windowId: 7, fullRefresh: true, contentEpoch: 1, cursorRow: 0, cursorCol: 0,
+            cursorShape: .block, rowStoreMode: resident ? .resident : .windowed, rows: rows,
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: hidden)
+    }
+}

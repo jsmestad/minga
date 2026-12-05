@@ -1763,6 +1763,35 @@ struct GUIGutterDecoderTests {
         }
     }
 
+    @Test("Review marks replace by exact visual row ID across chunks, independently of retained entries")
+    func decodeReviewGutterMarks() throws {
+        let removed = Data([0, 1, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 1])
+        let added = Data([0, 1, 0, 0, 0, 0, 0, 0, 0, 9, 2])
+        func decode(_ chunks: [Data], retain: Bool) throws -> Wire.WindowGutterUpdate {
+            var data = residentGutterData(epoch: 7, lineCount: 100, retain: retain, overrides: retain ? nil : [])
+            data[1] += UInt8(chunks.count)
+            for chunk in chunks { data.append(contentsOf: buildSectionData(0x0C, chunk)) }
+            guard case .guiGutter(let update) = try decodeCommand(data: data, offset: 0).0 else {
+                throw ProtocolDecodeError.malformed
+            }
+            return update
+        }
+
+        let update = try decode([removed, added], retain: false)
+        let first = try #require(update.resolved(reusing: nil))
+        #expect(first.reviewMarks == [0x0102030405060708: .removed, 9: .added])
+        #expect(try decode([added], retain: true).resolved(reusing: first)?.reviewMarks == [9: .added])
+        #expect(try decode([], retain: true).resolved(reusing: first)?.reviewMarks.isEmpty == true)
+        #expect(try decode([Data([0, 0])], retain: true).resolved(reusing: first)?.reviewMarks.isEmpty == true)
+
+        for chunks in [
+            [removed, removed], [Data(added.dropLast())], [added + Data([0])],
+            [Data([0, 1, 0, 0, 0, 0, 0, 0, 0, 9, 3])],
+        ] {
+            #expect(throws: ProtocolDecodeError.self) { _ = try decode(chunks, retain: false) }
+        }
+    }
+
     @Test("Authorship patch keeps the exact selected region against the committed base")
     func decodeResidentGutterAuthorshipPatch() throws {
         let snapshot = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5])

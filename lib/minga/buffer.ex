@@ -959,6 +959,11 @@ defmodule Minga.Buffer do
           | {:error, BufferProcess.review_error()}
   defdelegate preview_review(server, target), to: BufferProcess
 
+  @doc "Reads source hunks for an exact review offer with the version of the unchanged live document."
+  @spec review_source_hunks(t(), BufferProcess.review_target()) ::
+          BufferProcess.review_source_result()
+  defdelegate review_source_hunks(server, target), to: BufferProcess
+
   @doc "Checks that an offered review preview still matches the buffer and history."
   @spec review_offer_current(t(), non_neg_integer(), BufferProcess.review_target()) ::
           :ok | :stale

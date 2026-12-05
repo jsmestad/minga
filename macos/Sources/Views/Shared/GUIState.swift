@@ -60,6 +60,7 @@ public final class GUIState {
     /// Stable editor-scoped input created and owned by this GUI state.
     @ObservationIgnored public lazy private(set) var editorInput = EditorHostInput(
         theme: themeBacking, windows: windowContentBacking,
+        taskReviewPaneState: taskReviewPaneState,
         statusBarState: statusBarState, agentChatState: agentChatState,
         agentQueueState: agentQueueState,
         agentHelpState: agentHelpState,
@@ -98,6 +99,7 @@ public final class GUIState {
     public func resetProtocolConnection() {
         themeBacking.current = ThemeColors()
         windowContentBacking.current = [:]
+        taskReviewPaneState.publish([])
         presentFocusedFile(nil)
         settingsState.replaceConnection()
         notificationCenterState.update(rawNotifications: [])
@@ -208,6 +210,7 @@ public final class GUIState {
 
     /// The tasks drawer (`*minga-tasks*`, gui_tasks_drawer 0xAC).
     public let tasksDrawerState = TasksDrawerState()
+    public let taskReviewPaneState = TaskReviewPaneState()
 
     /// The Diagnostics drawer's committed offer and resident rows.
     public let diagnosticsDrawerState = DiagnosticsDrawerState()
@@ -312,6 +315,7 @@ public final class ShellHostInput {
 public final class EditorHostInput {
     fileprivate let theme: GUIThemeBacking
     fileprivate let windows: GUIWindowContentBacking
+    public let taskReviewPaneState: TaskReviewPaneState
     public let statusBarState: StatusBarState
     public let agentChatState: AgentChatState
     public let agentQueueState: AgentQueueState
@@ -326,6 +330,7 @@ public final class EditorHostInput {
 
     fileprivate init(
         theme: GUIThemeBacking, windows: GUIWindowContentBacking,
+        taskReviewPaneState: TaskReviewPaneState,
         statusBarState: StatusBarState, agentChatState: AgentChatState,
         agentQueueState: AgentQueueState, agentHelpState: AgentHelpState,
         subagentPeekState: SubagentPeekState,
@@ -333,6 +338,7 @@ public final class EditorHostInput {
     ) {
         self.theme = theme
         self.windows = windows
+        self.taskReviewPaneState = taskReviewPaneState
         self.statusBarState = statusBarState
         self.agentChatState = agentChatState
         self.agentQueueState = agentQueueState

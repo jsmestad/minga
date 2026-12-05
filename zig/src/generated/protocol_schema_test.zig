@@ -139,6 +139,7 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0xB3), opcodes.OP_GUI_DIAGNOSTICS_DRAWER);
     try std.testing.expectEqual(@as(u8, 0xB4), opcodes.OP_GUI_OUTPUT_DRAWER);
     try std.testing.expectEqual(@as(u8, 0xB5), opcodes.OP_GUI_QUICKFIX_DRAWER);
+    try std.testing.expectEqual(@as(u8, 0xB6), opcodes.OP_GUI_TASK_REVIEW);
     try std.testing.expectEqual(@as(u8, 0x07), opcodes.GUI_ACTION_TOGGLE_PANEL);
     try std.testing.expectEqual(@as(u8, 0x0C), opcodes.GUI_ACTION_OPEN_FILE);
     try std.testing.expectEqual(@as(u8, 0x0F), opcodes.GUI_ACTION_FILE_TREE_COLLAPSE_ALL);
@@ -223,6 +224,7 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x7D), opcodes.GUI_ACTION_QUICKFIX_DRAWER_ACTION);
     try std.testing.expectEqual(@as(u8, 0x7E), opcodes.GUI_ACTION_HOVER_FOCUS);
     try std.testing.expectEqual(@as(u8, 0x7F), opcodes.GUI_ACTION_AGENT_FOLDER_RECOVERY);
+    try std.testing.expectEqual(@as(u8, 0x80), opcodes.GUI_ACTION_TASK_REVIEW_ACTION);
 }
 
 test "protocol re-exports generated opcode constants" {
@@ -358,6 +360,7 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.OP_GUI_DIAGNOSTICS_DRAWER, protocol.OP_GUI_DIAGNOSTICS_DRAWER);
     try std.testing.expectEqual(opcodes.OP_GUI_OUTPUT_DRAWER, protocol.OP_GUI_OUTPUT_DRAWER);
     try std.testing.expectEqual(opcodes.OP_GUI_QUICKFIX_DRAWER, protocol.OP_GUI_QUICKFIX_DRAWER);
+    try std.testing.expectEqual(opcodes.OP_GUI_TASK_REVIEW, protocol.OP_GUI_TASK_REVIEW);
     try std.testing.expectEqual(opcodes.GUI_ACTION_TOGGLE_PANEL, protocol.GUI_ACTION_TOGGLE_PANEL);
     try std.testing.expectEqual(opcodes.GUI_ACTION_OPEN_FILE, protocol.GUI_ACTION_OPEN_FILE);
     try std.testing.expectEqual(opcodes.GUI_ACTION_FILE_TREE_COLLAPSE_ALL, protocol.GUI_ACTION_FILE_TREE_COLLAPSE_ALL);
@@ -442,6 +445,7 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.GUI_ACTION_QUICKFIX_DRAWER_ACTION, protocol.GUI_ACTION_QUICKFIX_DRAWER_ACTION);
     try std.testing.expectEqual(opcodes.GUI_ACTION_HOVER_FOCUS, protocol.GUI_ACTION_HOVER_FOCUS);
     try std.testing.expectEqual(opcodes.GUI_ACTION_AGENT_FOLDER_RECOVERY, protocol.GUI_ACTION_AGENT_FOLDER_RECOVERY);
+    try std.testing.expectEqual(opcodes.GUI_ACTION_TASK_REVIEW_ACTION, protocol.GUI_ACTION_TASK_REVIEW_ACTION);
 }
 
 test "protocol exposes generated opcode declarations" {
@@ -578,6 +582,7 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "OP_GUI_DIAGNOSTICS_DRAWER")) @compileError("missing OP_GUI_DIAGNOSTICS_DRAWER");
         if (!@hasDecl(protocol, "OP_GUI_OUTPUT_DRAWER")) @compileError("missing OP_GUI_OUTPUT_DRAWER");
         if (!@hasDecl(protocol, "OP_GUI_QUICKFIX_DRAWER")) @compileError("missing OP_GUI_QUICKFIX_DRAWER");
+        if (!@hasDecl(protocol, "OP_GUI_TASK_REVIEW")) @compileError("missing OP_GUI_TASK_REVIEW");
         if (!@hasDecl(protocol, "GUI_ACTION_TOGGLE_PANEL")) @compileError("missing GUI_ACTION_TOGGLE_PANEL");
         if (!@hasDecl(protocol, "GUI_ACTION_OPEN_FILE")) @compileError("missing GUI_ACTION_OPEN_FILE");
         if (!@hasDecl(protocol, "GUI_ACTION_FILE_TREE_COLLAPSE_ALL")) @compileError("missing GUI_ACTION_FILE_TREE_COLLAPSE_ALL");
@@ -662,5 +667,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "GUI_ACTION_QUICKFIX_DRAWER_ACTION")) @compileError("missing GUI_ACTION_QUICKFIX_DRAWER_ACTION");
         if (!@hasDecl(protocol, "GUI_ACTION_HOVER_FOCUS")) @compileError("missing GUI_ACTION_HOVER_FOCUS");
         if (!@hasDecl(protocol, "GUI_ACTION_AGENT_FOLDER_RECOVERY")) @compileError("missing GUI_ACTION_AGENT_FOLDER_RECOVERY");
+        if (!@hasDecl(protocol, "GUI_ACTION_TASK_REVIEW_ACTION")) @compileError("missing GUI_ACTION_TASK_REVIEW_ACTION");
     }
 }

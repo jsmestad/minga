@@ -267,6 +267,19 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         }
         return ["type": "gui_picker_preview", "visible": visible, "lines": lineArray]
 
+    case .guiTaskReview(let review):
+        return [
+            "type": "gui_task_review", "window_id": review.windowID, "generation": review.generation,
+            "offer": review.offer, "selected_line": review.selectedLine.map { $0 as Any } ?? NSNull(),
+            "closed_groups": review.closedGroups.sorted(), "replace_nodes": review.replaceNodes,
+            "nodes": review.nodes.map { node in
+                ["id": node.id, "parent_id": node.parentID, "kind": node.kind.rawValue, "line": node.line,
+                 "flags": node.flags, "fields": node.fields.map { field in
+                    ["role": field.role.rawValue, "state": field.state, "action": field.action,
+                     "first_byte": field.firstByte, "last_byte": field.lastByte, "text": field.text] as [String: Any]
+                 }] as [String: Any]
+            }
+        ]
     case .guiTasksDrawer(let drawer):
         let hint = { (hint: Wire.TasksDrawer.Hint) -> [String: Any] in ["key": hint.key, "label": hint.label] }
         return [
@@ -471,6 +484,9 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
             "entries": entries
         ]
         result["cursor_diagnostic"] = data.cursorDiagnostic
+        result["review_marks"] = data.reviewMarks.sorted { $0.key < $1.key }.map {
+            ["row_id": jsonUInt64($0.key), "kind": Int($0.value.rawValue)]
+        }
         if let residentIdentity {
             result["content_epoch"] = Int(residentIdentity.contentEpoch)
             result["line_count"] = Int(residentIdentity.lineCount)

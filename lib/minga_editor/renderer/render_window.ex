@@ -52,6 +52,7 @@ defmodule MingaEditor.Renderer.RenderWindow do
           accessibility_generation: pos_integer(),
           content: Content.t(),
           viewport: Viewport.t(),
+          content_fit: {pos_integer(), pos_integer()} | nil,
           cursor: Buffer.position(),
           fold_map: FoldMap.t(),
           fold_ranges: [FoldRange.t()],
@@ -65,7 +66,7 @@ defmodule MingaEditor.Renderer.RenderWindow do
         }
 
   @enforce_keys @fields
-  defstruct @fields
+  defstruct @fields ++ [content_fit: nil]
 
   @spec materialize(MingaEditor.Window.id(), WindowIntent.t(), RenderCache.t()) :: t()
   def materialize(id, %WindowIntent{} = carrier, %RenderCache{} = cache) do
@@ -74,6 +75,7 @@ defmodule MingaEditor.Renderer.RenderWindow do
       accessibility_generation: carrier.accessibility_generation,
       content: carrier.content,
       viewport: carrier.viewport,
+      content_fit: carrier.content_fit,
       cursor: carrier.cursor,
       fold_map: carrier.fold_map,
       fold_ranges: carrier.fold_ranges,

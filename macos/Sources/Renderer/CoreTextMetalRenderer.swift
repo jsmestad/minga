@@ -570,9 +570,9 @@ final class CoreTextMetalRenderer {
         // Keep every ordinary pane in the draw. The prompt has no native
         // pixels until the conversation mounts its aperture.
         let prompt = promptPlacement == nil ? nil : snapshot.surfaces.first { $0.windowId == 65534 }
-        let surfaces = promptPlacement == nil && snapshot.surfaces.contains(where: { $0.windowId == 65534 })
-            ? snapshot.surfaces.filter { $0.windowId != 65534 }
-            : snapshot.surfaces
+        let surfaces = snapshot.surfaces.filter { surface in
+            surface.review == nil && (promptPlacement != nil || surface.windowId != 65534)
+        }
         let presentationFrame = GUICommittedFrame(connectionID: connectionID, generation: snapshot.generation, frameSeq: snapshot.frameSeq)
         let presentedSnapshot = snapshot
         let renderSignpostID = OSSignpostID(log: renderLog)
@@ -2543,7 +2543,21 @@ final class CoreTextMetalRenderer {
                 }
             }
 
-            guard let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex) else { continue }
+            let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex)
+            // Visual review marks may decorate a row with no source gutter entry.
+            if let paint = Self.gutterNumberPaint(
+                row: row, entry: entry, gutter: gutter, shownCursorLine: shownCursorLine,
+                colors: frameState.gutterColors
+            ) {
+                renderGutterLineNumber(
+                    paint: paint, gutter: gutter,
+                    atlasRow: atlasRow, yPos: yPos, xOffset: xOffset,
+                    cellW: cellW, scale: scale,
+                    clipTop: clipTop, clipBottom: clipBottom,
+                    atlas: atlas, windowRenderer: windowRenderer, lineInstances: &lineInstances
+                )
+            }
+            guard let entry else { continue }
 
             // Keep signs to the right of the digits and dedicated fold control.
             if signColWidth > 0 {
@@ -2585,23 +2599,6 @@ final class CoreTextMetalRenderer {
                     markTurn: foldMotion?.headerRow == presentationRow ? foldMotion?.markTurn : nil,
                             clipTop: clipTop, clipBottom: clipBottom,
                     bgQuads: &bgQuads,
-                )
-            }
-
-            // Line numbers occupy the first cells of the gutter.
-            if gutter.lineNumberStyle != .none && gutter.lineNumberWidth > 0 && shouldRenderLineNumber(for: entry) {
-                // A cursor line hidden in a closed fold makes the fold header the cursor line. A windowed header covers its hidden lines; a resident one is the line that shows them.
-                let hidesCursor = row.rowType == .foldStart
-                    && (row.showsSource(line: gutter.cursorLine) || row.bufLine == shownCursorLine)
-                renderGutterLineNumber(
-                    entry: entry, gutter: gutter,
-                    cursorLine: hidesCursor ? entry.bufLine : gutter.cursorLine,
-                    atlasRow: atlasRow, yPos: yPos, xOffset: xOffset,
-                            cellW: cellW, cellH: cellH, scale: scale,
-                            frameState: frameState,
-                            clipTop: clipTop, clipBottom: clipBottom,
-                    atlas: atlas, windowRenderer: windowRenderer,
-                    lineInstances: &lineInstances,
                 )
             }
         }
@@ -3289,24 +3286,15 @@ final class CoreTextMetalRenderer {
 
     /// Renders a line number for one gutter row.
     private func renderGutterLineNumber(
-        entry: Wire.GutterEntry, gutter: Wire.WindowGutter, cursorLine: UInt32,
+        paint: (text: String, fg: UInt32), gutter: Wire.WindowGutter,
         atlasRow: UInt16, yPos: Float, xOffset: Float,
-        cellW: Float, cellH: Float, scale: Float,
-        frameState: FrameState,
+        cellW: Float, scale: Float,
         clipTop: Float, clipBottom: Float,
         atlas: LineTextureAtlas,
         windowRenderer: WindowContentRenderer,
         lineInstances: inout [LineGPU],
     ) {
-        let (numberStr, isCurrent) = gutterNumberString(
-            bufLine: entry.bufLine,
-            cursorLine: cursorLine,
-            style: gutter.lineNumberStyle
-        )
-
-        guard !numberStr.isEmpty else { return }
-
-        let fg = isCurrent ? frameState.gutterColors.currentFg : frameState.gutterColors.fg
+        let (numberStr, fg) = paint
         let lnWidth = Int(gutter.lineNumberWidth)
 
         // Right-align the number within the line number column space.
@@ -3322,8 +3310,31 @@ final class CoreTextMetalRenderer {
         }
     }
 
+    /// Resolves number-column paint without manufacturing a source gutter entry for a virtual row.
+    nonisolated static func gutterNumberPaint(
+        row: GUIVisualRow, entry: Wire.GutterEntry?, gutter: Wire.WindowGutter,
+        shownCursorLine: UInt32, colors: GutterThemeColors
+    ) -> (text: String, fg: UInt32)? {
+        guard gutter.lineNumberStyle != .none, gutter.lineNumberWidth > 0 else { return nil }
+        let mark = gutter.reviewMarks[row.rowId]
+        if mark == .removed && row.rowType == .virtualLine {
+            return ("−", colors.gitDeletedFg)
+        }
+        guard let entry, shouldRenderLineNumber(for: entry) else { return nil }
+        // A cursor line hidden in a closed fold makes its visible header the current line.
+        let hidesCursor = row.rowType == .foldStart
+            && (row.showsSource(line: gutter.cursorLine) || row.bufLine == shownCursorLine)
+        let (text, isCurrent) = gutterNumberString(
+            bufLine: entry.bufLine, cursorLine: hidesCursor ? entry.bufLine : gutter.cursorLine,
+            style: gutter.lineNumberStyle
+        )
+        let fg = mark == .added && row.sourceLineCount > 0
+            ? colors.gitAddedFg : (isCurrent ? colors.currentFg : colors.fg)
+        return (text, fg)
+    }
+
     /// Computes the display string and current-line flag for a gutter line number.
-    private func gutterNumberString(
+    private nonisolated static func gutterNumberString(
         bufLine: UInt32, cursorLine: UInt32, style: Wire.LineNumberStyle
     ) -> (String, Bool) {
         let isCursor = bufLine == cursorLine
@@ -3478,8 +3489,11 @@ final class CoreTextMetalRenderer {
         if gutter.isActive && gutter.cursorDiagnostic != nil && !slice.rows.isEmpty { demand += 1 }
         for (offset, row) in slice.rows.enumerated() {
             let rowIndex = slice.rowIndices[offset]
-            guard let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex) else { continue }
-            demand += lineNumberTextureDemand(gutter) + signTextureDemand(entry.signType)
+            if let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex) {
+                demand += lineNumberTextureDemand(gutter) + signTextureDemand(entry.signType)
+            } else if gutter.reviewMarks[row.rowId] == .removed {
+                demand += lineNumberTextureDemand(gutter)
+            }
         }
         return demand
     }
@@ -3501,7 +3515,7 @@ final class CoreTextMetalRenderer {
         }
     }
 
-    private func shouldRenderLineNumber(for entry: Wire.GutterEntry) -> Bool {
+    private nonisolated static func shouldRenderLineNumber(for entry: Wire.GutterEntry) -> Bool {
         switch entry.displayType {
         case .wrapContinuation, .blank:
             return false

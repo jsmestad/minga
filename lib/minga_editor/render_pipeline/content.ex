@@ -184,6 +184,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       options: scroll.snapshot.options,
       visible_line_map: scroll.visible_line_map,
       decorations: scroll.snapshot.decorations,
+      composed_decorations: scroll.decorations,
       git_signs: scroll.git_signs,
       is_active: scroll.is_active,
       wrap_on: scroll.wrap_on,

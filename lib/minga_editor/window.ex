@@ -28,6 +28,7 @@ defmodule MingaEditor.Window do
           accessibility_generation: pos_integer(),
           content: Content.t(),
           viewport: Viewport.t(),
+          content_fit: {pos_integer(), pos_integer()} | nil,
           cursor: Buffer.position(),
           cursor_sequence: ChangeLog.sequence() | nil,
           pinned: boolean(),
@@ -50,6 +51,7 @@ defmodule MingaEditor.Window do
     :content,
     :viewport,
     :launched_from,
+    :content_fit,
     accessibility_generation: 0,
     cursor: {0, 0},
     cursor_sequence: nil,
@@ -150,7 +152,12 @@ defmodule MingaEditor.Window do
   def show_empty_state(%__MODULE__{content: {:empty, :semantic}} = window), do: window
 
   def show_empty_state(%__MODULE__{} = window) do
-    %{window | content: Content.empty(), accessibility_generation: new_accessibility_generation()}
+    %{
+      window
+      | content: Content.empty(),
+        accessibility_generation: new_accessibility_generation(),
+        content_fit: nil
+    }
   end
 
   @doc "Shows a different buffer without retaining the previous buffer's folds."
@@ -163,6 +170,7 @@ defmodule MingaEditor.Window do
       | content: Content.buffer(buffer),
         accessibility_generation: new_accessibility_generation(),
         cursor_sequence: nil,
+        content_fit: nil,
         fold_map: FoldMap.new(),
         extension_fold_ranges: [],
         suspended_folds: []
@@ -223,6 +231,9 @@ defmodule MingaEditor.Window do
   A frontend reports its grid again whenever its row fit or chrome changes, so a resize keeps the committed top line.
   """
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
+  def resize(%__MODULE__{content_fit: {cols, rows}} = window, _rows, _cols),
+    do: set_viewport(window, Viewport.fit_content(window.viewport, cols, rows))
+
   def resize(%__MODULE__{} = window, rows, cols)
       when is_integer(rows) and rows > 0 and is_integer(cols) and cols > 0 do
     set_viewport(window, Viewport.resize(window.viewport, rows, cols))
@@ -234,6 +245,33 @@ defmodule MingaEditor.Window do
       when is_integer(rows) and is_integer(cols) do
     resize(window, max(rows, 1), max(cols, 1))
   end
+
+  @doc "Installs the frontend-measured content fit for this pane, retaining its scroll anchor."
+  @spec report_content_fit(t(), pos_integer(), pos_integer()) :: t()
+  def report_content_fit(%__MODULE__{content_fit: {cols, rows}} = window, cols, rows),
+    do: window
+
+  def report_content_fit(%__MODULE__{} = window, cols, rows)
+      when cols > 0 and rows > 0 do
+    viewport =
+      window.viewport
+      |> Viewport.resize(rows, cols)
+      |> Viewport.fit_content(cols, rows)
+
+    %{window | content_fit: {cols, rows}, viewport: viewport}
+  end
+
+  @doc "Fits content using the measured pane metrics when present, otherwise the allocated grid."
+  @spec fit_content(
+          %{viewport: Viewport.t(), content_fit: {pos_integer(), pos_integer()} | nil},
+          pos_integer(),
+          pos_integer()
+        ) :: Viewport.t()
+  def fit_content(%{content_fit: {cols, rows}, viewport: viewport}, _width, _height),
+    do: Viewport.fit_content(viewport, cols, rows)
+
+  def fit_content(%{content_fit: nil, viewport: viewport}, width, height),
+    do: Viewport.fit_content(viewport, width, height)
 
   # ── Scroll helpers ──────────────────────────────────────────────────────────
 

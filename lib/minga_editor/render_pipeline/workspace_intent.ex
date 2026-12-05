@@ -9,6 +9,7 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
   alias MingaEditor.Agent.UIState.TranscriptProjection
   alias MingaEditor.RenderModel.UI.AgentChatResident
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.RenderModel.UI.TaskReviewBuilder
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.Windows
@@ -38,7 +39,9 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
                 peek_transcript: nil,
                 file_identities: %{},
                 review_source: nil,
-                review_frames: %{}
+                review_projection: nil,
+                review_frames: %{},
+                task_review: nil
               ]
 
   @type t :: %__MODULE__{
@@ -60,7 +63,9 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
           peek_transcript: agent_transcript(),
           file_identities: file_identities(),
           review_source: TaskReviewWorkflow.source_selection() | nil,
-          review_frames: %{optional(MingaEditor.Window.id()) => TaskReviewWorkflow.frame_labels()}
+          review_projection: MingaEditor.Agent.TaskReview.SourceProjection.t() | nil,
+          review_frames: %{optional(MingaEditor.Window.id()) => TaskReviewWorkflow.frame_labels()},
+          task_review: Minga.RenderModel.UI.TaskReview.t() | nil
         }
 
   @type agent_transcript ::
@@ -97,7 +102,9 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
         TranscriptProjection.line_count(workspace.agent_ui.panel.transcript),
       file_identities: displayed_file_identities(workspace, identities),
       review_source: TaskReviewWorkflow.source_selection(workspace),
-      review_frames: TaskReviewWorkflow.frame_labels(workspace)
+      review_projection: TaskReviewWorkflow.source_projection(workspace),
+      review_frames: TaskReviewWorkflow.frame_labels(workspace),
+      task_review: TaskReviewBuilder.build(workspace)
     }
   end
 

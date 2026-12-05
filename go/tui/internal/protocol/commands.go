@@ -124,6 +124,7 @@ type ChromePayload struct {
 	TasksDrawer         generated.GuiTasksDrawerFields
 	DiagnosticsDrawer   generated.GuiDiagnosticsDrawerFields
 	QuickfixDrawer      generated.GuiQuickfixDrawerFields
+	TaskReview          generated.GuiTaskReviewFields
 	OutputDrawer        generated.GuiOutputDrawerFields
 	Gutter              GutterSeparator
 	CursorlineChrome    CursorlineChrome

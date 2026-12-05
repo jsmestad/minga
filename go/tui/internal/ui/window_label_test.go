@@ -162,7 +162,7 @@ func TestReviewSourceClearsOnlyAtCommittedDelta(t *testing.T) {
 func TestReviewFramesPinFooterWithoutCoveringSourceRows(t *testing.T) {
 	review := splitLabelWindow(1, 0, 39, 0, "", "Unreviewed changes", 1001, 10, 0)
 	source := splitLabelWindow(2, 40, 40, 0, "web/config", "first editable row", 1002, 11, 0)
-	review.Window.ReviewFrame = generated.PaneReviewFrame{Flags: 3, Title: "Review", Footer: "y Keep  q Close", Keys: "y q"}
+	review.Window.ReviewFrame = generated.PaneReviewFrame{Flags: 3}
 	source.Window.ReviewFrame = generated.PaneReviewFrame{Flags: 1}
 	source.Window.ReviewSource = generated.PaneReviewSource{Path: "/prj/web/config/config.exs", Ordinal: 1, Total: 2}
 	for _, window := range []*protocol.WindowContent{&review.Window, &source.Window} {
@@ -173,14 +173,15 @@ func TestReviewFramesPinFooterWithoutCoveringSourceRows(t *testing.T) {
 		window.Geometry.TextRect = *rect
 		window.Geometry.ViewportRows, window.Geometry.ViewportCols = rect.Height, rect.Width
 	}
-	model := applyTo(t, New(80, 24, nil), beginFrame(1, 0), testThemeCommand(), review, source, commitFrame(1))
+	nodes := append(reviewTestToolbar(), reviewNode("pending", "", 0, generated.TaskReviewNodeKindSection, 0, reviewField(generated.TaskReviewFieldRoleSection, "Unreviewed changes", 0)))
+	model := applyTo(t, New(80, 24, nil), beginFrame(1, 0), testThemeCommand(), review, source, reviewTestChrome(1, 0, protocol.TaskReviewNoSelection, true, nodes...), commitFrame(1))
 	lines := strings.Split(ansi.Strip(renderedBody(model)), "\n")
 	if !strings.Contains(lines[0], "╭") || !strings.Contains(lines[0], "Review") ||
 		!strings.Contains(lines[0], "config.exs  change 1 of 2") {
 		t.Fatalf("top borders lost their committed labels: %q", lines[0])
 	}
 	if !strings.Contains(lines[1], "first editable row") || !strings.HasPrefix(lines[1], "│") ||
-		!strings.Contains(lines[21], "y Keep  q Close") || strings.Contains(lines[21], "first editable row") {
+		!strings.Contains(lines[21], "y Keep q Close") || strings.Contains(lines[21], "first editable row") {
 		t.Fatalf("review chrome covered source or lost the pinned footer:\n%s\n%s", lines[1], lines[21])
 	}
 	if strings.Contains(lines[21], "change 1 of 2") {

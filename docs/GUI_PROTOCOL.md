@@ -80,6 +80,7 @@ The BEAM-side encoder must use a documented length-prefixed envelope for all new
 | 0xB3 | gui_diagnostics_drawer | The Diagnostics drawer's offered rows, selection and recovery actions. |
 | 0xB4 | gui_output_drawer | Messages or Warnings with matching retained rows and an exact source action. |
 | 0xB5 | gui_quickfix_drawer | The shared quickfix list in the `*quickfix*` drawer: its rows, highlight and current entry. |
+| 0xB6 | gui_task_review | The Review pane's structured task, file tree, actions and stable logical row mappings. |
 
 ### 0xA3 — gui_extension_runtime
 
@@ -627,6 +628,16 @@ With `replace_rows = 1`, install all rows for the named offer. A keyframe always
 
 Focus surface 19 uses the editor responder. The terminal placement has surface ID 30. The `quickfix_drawer_action` GUI action (0x7D) carries `offer(u64) + kind(u8) + row(u32)`. Kind 0 closes the drawer and 1 visits the row with that ID; only a visit carries a nonzero row. The BEAM ignores an action whose offer is no longer the current list, so a click on a replaced list never visits another entry. Closing the drawer never clears the list.
 
+### 0xB6 `gui_task_review`
+
+Review is a special buffer with a native semantic pane on macOS and a tree on the terminal. The editor owns its document, cursor, folds, selection and decisions. The frontend uses the matching committed window for placement, scroll anchor, logical row visibility and input focus. The source pane remains an ordinary editor window.
+
+This `len32` command carries `window_id(u16) + generation(u64) + offer(u64) + selected_line(u32) + closed_groups + replace_nodes(u8) + nodes`. Window and generation zero hide the mounted Review, with no offer, selection, groups or nodes. Selected line `0xFFFFFFFF` means no change is selected. A keyframe or new generation replaces the resident document; changes of selection or disclosure send the same generation with an empty node array. Closed groups are a `u32` count followed by their logical start lines (`u32` each). The independent decision offer changes when the exact eligible target changes.
+
+Each node carries an opaque stable ID, optional parent ID (both `string16`), kind (`u8` enum), logical line (`u32`), flags (`u8`, bit 0 expandable, bit 1 new file), and a `u16`-counted field array. Fields carry role and state (`u8` each), action kind (`u8`), inclusive/exclusive UTF-8 byte bounds (`u32` each) and display text (`string32`). Stationary header and action nodes use reserved logical IDs starting at `0xFFFFFFF0`; these are semantic chrome, not duplicate buffer rows. Body lines start at zero and use the ordinary editor's logical range and fold mapping. The vocabulary is declared in `protocol_schema.toml`.
+
+The `task_review_action` GUI action (`0x80`) carries `window_id(u16) + generation(u64) + offer(u64) + kind(u8)`. Kind 0 presses a displayed field (`line(u32) + field_index(u16)`, zero-based). Kinds 1, 2 and 3 invoke Keep, Reject and Keep All on the exact decision offer, with no trailing fields. Kind 4 supplies a positive measured column and body-row count (`u16` each) with offer zero. The editor rejects obsolete document identity or decision offers before any focus or data mutation. A fit report applies only to the mounted Review pane; it excludes stationary chrome and does not set scroll position.
+
 ### 0xAC: gui_tasks_drawer
 
 `*minga-tasks*` lists every task Minga is working on, so one place can show and answer all of them. The BEAM decides every word, the order (needs-you first), the selection, each row's actions and the drawer's views; frontends lay it out by the "Drawer" and "List row" anatomy in `docs/design/anatomy.md` and draw the state marks from the design tokens.
@@ -710,6 +721,7 @@ Structured gutter data for line numbers, signs, and authorship. Each editor pane
 | 0x09 | Cursor diagnostic | message:string16, present only when the active window has a cursor-line diagnostic |
 | 0x0A | Diagnostic overview | revision:u64, retain:u8; present only when the document has diagnostics (protocol_version 74) |
 | 0x0B | Diagnostic overview marks | mark_count:u16 + marks, each line:u32 + severity:u8, repeated as needed |
+| 0x0C | Selected Review row marks | mark_count:u16 + marks, each visual row_id:u64 + kind:u8 (1 removed, 2 added), repeated as needed |
 
 ```
 opcode(1) + window_id(2) + content_row(2) + content_col(2) + content_height(2) + is_active(1) + content_width(2)
@@ -733,6 +745,8 @@ The frame transaction checks the gutter's window, epoch, and source-line count a
 Authorship has its own revision because Keep changes the gutter without changing file bytes. A snapshot (`kind = 0`) carries a nonzero revision, a zero base, and the complete region set in `0x07`. No `0x07` sections means the set is empty. Retain (`kind = 1`) requires equal nonzero base and revision and has no region sections. A patch (`kind = 2`) carries a nonzero base and a strictly newer revision, then exact removals and additions. Both reference the previous committed resident gutter with the same window and content epoch. An unacknowledged base or a recovery keyframe uses a snapshot. Invalid references reject the frame without replacing its text, signs, or authorship.
 
 Each authored region is `role:u8 + unit:u64 + first_line:u32 + first_column:u32 + last_line:u32`. Lines are inclusive and zero-indexed. The first column is a zero-indexed source byte offset. Pending text (`role = 0`) and a pending deletion (`role = 1`) carry a nonzero whole-unit ID. A deletion spans one source line and marks an anchor, not visible text. Kept (`role = 2`), human (`role = 3`), and shared replacement (`role = 4`) strands carry unit zero and have no review action. A shared replacement draws both strands even when the human edit covers all pending text on its line. If a pending head is still present, it keeps its identity. Frontends use the current presentation transform to draw these facts, including a pinned head at the gutter top when the first visible code row continues an earlier region.
+
+Review row marks are a complete sparse replacement scoped to the exact window's committed visual row IDs. The absence of section `0x0C` clears the marks. Removed virtual rows carry no source lines and show a minus glyph rather than a line number; added rows retain their source line numbers in the added colour. These marks do not create source positions, review offers, or clickable ribbon heads. Authorship remains independently revisioned as above.
 
 The scrollbar uses pane viewport geometry plus the frontend's local scroll transform. Gutter entries identify document lines and must never supply viewport position.
 
@@ -945,7 +959,7 @@ File identity section `0x0E` carries `flags:u8`, then three `string16` values: `
 
 An `0x80` snapshot with no file identity clears the previous one. An `0xA1` or `0xA2` delta with no file identity retains it. To clear it in a delta, send zero flags and three empty strings. A focus or filename change must reach the frontend even when no document row changes; `0xA0` carries no file identity.
 
-Review source section `0x0F` carries `ordinal:u32`, `total:u32` and the source file's exact absolute path (`string16`). Both counts are one-based, and the ordinal cannot exceed the total. It belongs only to the committed source pane. Zero counts and an empty path clear it; do not substitute `file_identity.qualifier` or infer an ordinal from the displayed text.
+Review source section `0x0F` carries `ordinal:u32`, `total:u32` and the source file's exact absolute path (`string16`). Both counts are one-based in the task's pending review order, and the ordinal cannot exceed the total. It belongs only to the committed source pane. Zero counts and an empty path clear it; do not substitute `file_identity.qualifier` or infer an ordinal from the displayed text.
 
 Terminal Review frame section `0x10` carries `flags:u8` followed by three `string16` values: `title`, `footer` and the compact `keys`. Flag `0x01` names a reserved frame, and `0x02` marks its focus. The outline uses the cells between `content_rect` and `total_rect`, never editable rows. Zero flags and empty strings clear the frame. Both Review sections clear when omitted from a full `0x80` snapshot, and retain when omitted from an `0xA1` or `0xA2` delta. `0xA0` carries neither.
 

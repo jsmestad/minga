@@ -2807,7 +2807,7 @@ struct CommandDispatcherStagingTests {
     private func sourceLineContent(
         _ kinds: [GUIVisualRow.Kind], totalLines: UInt32, totalVisualRows: UInt32? = nil,
         mode: ResidentRowStoreMode = .resident, top: UInt32 = 0, offset: UInt16 = 0, wrappedScroll: Bool = false,
-        hiddenRows: HiddenRowRanges = .empty
+        hiddenRows: HiddenRowRanges = .empty, numberWidth: UInt16 = 0
     ) throws -> GUIWindowContent {
         let rows = kinds.enumerated().map { index, kind in
             GUIVisualRow(kind: kind, rowId: UInt64(index + 1), bufLine: 0, contentHash: UInt32(index + 1),
@@ -2815,13 +2815,14 @@ struct CommandDispatcherStagingTests {
         }
         let rect = GUICellRect(row: 0, col: 0, width: 80, height: 2)
         let geometry = GUIPaneGeometry(
-            windowId: 1, totalRect: rect, contentRect: rect, textRect: rect,
-            gutterRect: GUICellRect(row: 0, col: 0, width: 0, height: 2), clipRect: rect,
+            windowId: 1, totalRect: rect, contentRect: rect,
+            textRect: GUICellRect(row: 0, col: numberWidth, width: 80 - numberWidth, height: 2),
+            gutterRect: GUICellRect(row: 0, col: 0, width: numberWidth, height: 2), clipRect: rect,
             viewport: GUIViewportSummary(
-                top: top, left: 0, rows: 2, cols: 80, totalLines: totalLines,
+                top: top, left: 0, rows: 2, cols: 80 - numberWidth, totalLines: totalLines,
                 visualRowOffset: UInt32(offset), totalVisualRows: totalVisualRows ?? UInt32(rows.count)
             ),
-            gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
+            gutterMetrics: GUIGutterMetrics(lineNumberWidth: numberWidth, signColWidth: 0), hitRegions: []
         )
         let scroll = GUIScrollPresentation(
             windowId: 1, resetRequired: false, anchorTop: top, anchorLeft: 0, anchorVisualRowOffset: offset,
@@ -2835,6 +2836,87 @@ struct CommandDispatcherStagingTests {
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: hiddenRows
         )
+    }
+
+    @Test("Signed gutter paint follows retained visual IDs and clears without replacing text or authorship")
+    @MainActor func reviewGutterMarksOnRetainedRows() throws {
+        let (dispatcher, _) = makeDispatcher()
+        let content = try sourceLineContent(
+            [.normal, .virtualLine, .normal, .virtualLine, .normal], totalLines: 3, numberWidth: 3
+        )
+        let identity = Wire.ResidentGutterIdentity(contentEpoch: 8, lineCount: 3)
+        let entries = try #require(Wire.GutterEntries.resident(contentEpoch: 8, lineCount: 3, overrides: []))
+        func update(
+            _ entryUpdate: Wire.GutterEntryUpdate, authorship: Wire.GutterAuthorshipUpdate,
+            marks: [UInt64: Wire.GutterReviewMark] = [:]
+        ) -> Wire.WindowGutterUpdate {
+            Wire.WindowGutterUpdate(
+                windowId: 1, contentRow: 0, contentCol: 0, contentHeight: 2,
+                isActive: true, contentWidth: 80, cursorLine: 1,
+                lineNumberStyle: .hybrid, lineNumberWidth: 3, signColWidth: 0,
+                entryUpdate: entryUpdate, authorshipUpdate: authorship, reviewMarks: marks
+            )
+        }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: content))
+        dispatcher.dispatch(.guiGutter(data: update(.replace(entries), authorship: .snapshot(
+            revision: 4, regions: [.init(role: .kept, unit: 0, firstLine: 1, firstColumn: 0, lastLine: 1)]
+        ), marks: [2: .removed, 3: .added])))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let before = try #require(dispatcher.committedEditorSnapshot?.surface(for: 1))
+        let colors = GutterThemeColors()
+        func paint(_ surface: PresentedWindowSurface, index: Int) throws -> (text: String, fg: UInt32)? {
+            let row = try #require(surface.content.rowStore.row(at: index))
+            return CoreTextMetalRenderer.gutterNumberPaint(
+                row: row, entry: surface.gutterEntry(atRowIndex: index), gutter: surface.renderGutter,
+                shownCursorLine: 1, colors: colors
+            )
+        }
+        // The non-source row gets only paint, not a source-number entry.
+        #expect(before.gutterEntry(atRowIndex: 1) == nil)
+        let removed = try #require(try paint(before, index: 1))
+        #expect(removed.text == "−" && removed.fg == colors.gitDeletedFg)
+        // The added row is outside the two-row viewport, but stays marked in the resident store.
+        let added = try #require(try paint(before, index: 2))
+        #expect(added.text == "2" && added.fg == colors.gitAddedFg)
+        #expect(try paint(before, index: 3) == nil)
+        let ordinary = try #require(try paint(before, index: 4))
+        #expect(ordinary.text == "1" && ordinary.fg == colors.fg)
+
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiGutter(data: update(.retainResident(identity), authorship: .retain(revision: 4))))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        let after = try #require(dispatcher.committedEditorSnapshot?.surface(for: 1))
+        #expect(before.content.rowStore.version === after.content.rowStore.version)
+        #expect(try paint(after, index: 1) == nil)
+        let kept = try #require(try paint(after, index: 2))
+        #expect(kept.text == "2" && kept.fg == colors.currentFg)
+        #expect(after.renderGutter.authorship?.region(at: 1, pin: false, continuation: false)?.region.role == .kept)
+    }
+
+    @Test("Frames reject stale review IDs and marks with the wrong row kind", arguments: [
+        [999: Wire.GutterReviewMark.removed], [1: .removed], [2: .added],
+    ] as [[UInt64: Wire.GutterReviewMark]])
+    @MainActor func invalidReviewGutterMarks(marks: [UInt64: Wire.GutterReviewMark]) throws {
+        let (dispatcher, _) = makeDispatcher()
+        let content = try sourceLineContent([.normal, .virtualLine, .normal], totalLines: 2, numberWidth: 3)
+        let entries = try #require(Wire.GutterEntries.resident(contentEpoch: 8, lineCount: 2, overrides: []))
+        var results: [FrameTransactionResult] = []
+        dispatcher.onTransactionResult = { results.append($0) }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: content))
+        dispatcher.dispatch(.guiGutter(data: Wire.WindowGutterUpdate(
+            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: 2, isActive: true, contentWidth: 80,
+            cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: 3, signColWidth: 0,
+            entryUpdate: .replace(entries), reviewMarks: marks
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        #expect(results.last == .rejected(
+            generation: 1, frameSeq: 1, lastAppliedFrameSeq: 0,
+            reason: .invalidRetainedRows(windowId: 1, contentEpoch: 8)
+        ))
     }
 
     @Test("resident gutter retains a matching base and explicit empty replacement clears overrides")

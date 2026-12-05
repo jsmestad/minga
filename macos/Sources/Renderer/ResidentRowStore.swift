@@ -1718,6 +1718,11 @@ public struct ResidentRowStore: Sendable {
         return nil
     }
 
+    /// The exact wire row's kind, without projecting source positions or copying the store.
+    public func kind(forRowID rowID: UInt64) -> GUIVisualRow.Kind? {
+        storage.locators[rowID]?.row.kind
+    }
+
     /// Resolves a durable row identity and content hash without scanning rows.
     public mutating func resolve(rowID: UInt64, contentHash: UInt32) throws -> GUIVisualRow {
         ensureUniqueStorage()

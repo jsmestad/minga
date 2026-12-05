@@ -600,6 +600,24 @@ func DecodeGutterDiagnosticMark(data []byte, offset int, windowEnd int) (GutterD
 	}, pos, nil
 }
 
+func DecodeGutterReviewMark(data []byte, offset int, windowEnd int) (GutterReviewMark, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "row_id"); err != nil {
+		return GutterReviewMark{}, offset, err
+	}
+	rowID := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "kind"); err != nil {
+		return GutterReviewMark{}, offset, err
+	}
+	kind := data[pos]
+	pos++
+	return GutterReviewMark{
+		RowID: rowID,
+		Kind:  kind,
+	}, pos, nil
+}
+
 func DecodeGutterAuthoredRegion(data []byte, offset int, windowEnd int) (GutterAuthoredRegion, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "role"); err != nil {
@@ -1226,6 +1244,111 @@ func DecodeQuickfixDrawerRow(data []byte, offset int, windowEnd int) (QuickfixDr
 	return QuickfixDrawerRow{
 		Location: location,
 		Text:     text,
+	}, pos, nil
+}
+
+func DecodeTaskReviewField(data []byte, offset int, windowEnd int) (TaskReviewField, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+1, "role"); err != nil {
+		return TaskReviewField{}, offset, err
+	}
+	role := TaskReviewFieldRole(data[pos])
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+1, "state"); err != nil {
+		return TaskReviewField{}, offset, err
+	}
+	state := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+1, "action"); err != nil {
+		return TaskReviewField{}, offset, err
+	}
+	action := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "first_byte"); err != nil {
+		return TaskReviewField{}, offset, err
+	}
+	firstByte := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "last_byte"); err != nil {
+		return TaskReviewField{}, offset, err
+	}
+	lastByte := decodeU32(data, pos)
+	pos += 4
+	text, pos, err := decodeString32Window(data, pos, windowEnd)
+	if err != nil {
+		return TaskReviewField{}, offset, err
+	}
+	return TaskReviewField{
+		Role:      role,
+		State:     state,
+		Action:    action,
+		FirstByte: firstByte,
+		LastByte:  lastByte,
+		Text:      text,
+	}, pos, nil
+}
+
+func DecodeTaskReviewNode(data []byte, offset int, windowEnd int) (TaskReviewNode, int, error) {
+	pos := offset
+	id, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return TaskReviewNode{}, offset, err
+	}
+	parentID, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return TaskReviewNode{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "kind"); err != nil {
+		return TaskReviewNode{}, offset, err
+	}
+	kind := TaskReviewNodeKind(data[pos])
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "line"); err != nil {
+		return TaskReviewNode{}, offset, err
+	}
+	line := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "flags"); err != nil {
+		return TaskReviewNode{}, offset, err
+	}
+	flags := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+2, "fields count"); err != nil {
+		return TaskReviewNode{}, offset, err
+	}
+	fieldsCount := int(decodeU16(data, pos))
+	pos += 2
+	if fieldsCount < 0 || fieldsCount > (windowEnd-pos)/15 {
+		return TaskReviewNode{}, offset, fmt.Errorf("fields count exceeds decode window")
+	}
+	fields := make([]TaskReviewField, 0, fieldsCount)
+	for i := 0; i < fieldsCount; i++ {
+		item, nextPos, err := DecodeTaskReviewField(data, pos, windowEnd)
+		if err != nil {
+			return TaskReviewNode{}, offset, err
+		}
+		pos = nextPos
+		fields = append(fields, item)
+	}
+	return TaskReviewNode{
+		ID:       id,
+		ParentID: parentID,
+		Kind:     kind,
+		Line:     line,
+		Flags:    flags,
+		Fields:   fields,
+	}, pos, nil
+}
+
+func DecodeTaskReviewFold(data []byte, offset int, windowEnd int) (TaskReviewFold, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "line"); err != nil {
+		return TaskReviewFold{}, offset, err
+	}
+	line := decodeU32(data, pos)
+	pos += 4
+	return TaskReviewFold{
+		Line: line,
 	}, pos, nil
 }
 
@@ -2129,6 +2252,28 @@ func DecodeGuiGutterDiagnosticOverviewMarks(data []byte, offset int, windowEnd i
 	items := make([]GutterDiagnosticMark, 0, count)
 	for i := 0; i < count; i++ {
 		item, nextPos, err := DecodeGutterDiagnosticMark(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
+}
+
+func DecodeGuiGutterReviewMarks(data []byte, offset int, windowEnd int) ([]GutterReviewMark, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+2, "review_marks count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU16(data, pos))
+	pos += 2
+	if err := decodeRequireWindow(windowEnd, pos+count*9, "review_marks"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]GutterReviewMark, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeGutterReviewMark(data, pos, windowEnd)
 		if err != nil {
 			return nil, offset, err
 		}
@@ -4354,6 +4499,80 @@ func DecodeGuiQuickfixDrawerFields(data []byte, offset int, windowEnd int) (GuiQ
 		Hints:       hints,
 		ReplaceRows: replaceRows,
 		Rows:        rows,
+	}, pos, nil
+}
+
+// Command field decoder for gui_task_review
+
+func DecodeGuiTaskReviewFields(data []byte, offset int, windowEnd int) (GuiTaskReviewFields, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+2, "window_id"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	windowID := decodeU16(data, pos)
+	pos += 2
+	if err := decodeRequireWindow(windowEnd, pos+8, "generation"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	generation := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+8, "offer"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	offer := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+4, "selected_line"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	selectedLine := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "closed_groups count"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	closedGroupsCount := int(decodeU32(data, pos))
+	pos += 4
+	if closedGroupsCount < 0 || closedGroupsCount > (windowEnd-pos)/4 {
+		return GuiTaskReviewFields{}, offset, fmt.Errorf("closed_groups count exceeds decode window")
+	}
+	closedGroups := make([]TaskReviewFold, 0, closedGroupsCount)
+	for i := 0; i < closedGroupsCount; i++ {
+		item, nextPos, err := DecodeTaskReviewFold(data, pos, windowEnd)
+		if err != nil {
+			return GuiTaskReviewFields{}, offset, err
+		}
+		pos = nextPos
+		closedGroups = append(closedGroups, item)
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "replace_nodes"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	replaceNodes := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "nodes count"); err != nil {
+		return GuiTaskReviewFields{}, offset, err
+	}
+	nodesCount := int(decodeU32(data, pos))
+	pos += 4
+	if nodesCount < 0 || nodesCount > (windowEnd-pos)/12 {
+		return GuiTaskReviewFields{}, offset, fmt.Errorf("nodes count exceeds decode window")
+	}
+	nodes := make([]TaskReviewNode, 0, nodesCount)
+	for i := 0; i < nodesCount; i++ {
+		item, nextPos, err := DecodeTaskReviewNode(data, pos, windowEnd)
+		if err != nil {
+			return GuiTaskReviewFields{}, offset, err
+		}
+		pos = nextPos
+		nodes = append(nodes, item)
+	}
+	return GuiTaskReviewFields{
+		WindowID:     windowID,
+		Generation:   generation,
+		Offer:        offer,
+		SelectedLine: selectedLine,
+		ClosedGroups: closedGroups,
+		ReplaceNodes: replaceNodes,
+		Nodes:        nodes,
 	}, pos, nil
 }
 

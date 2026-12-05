@@ -59,6 +59,10 @@ type Model struct {
 	presentedClick     *presentedMouseClick
 	tasksKeyboard      *tasksKeyboardPresentation
 	reviewConfirm      *reviewConfirmationPresentation
+	taskReviews        map[uint16]taskReviewState
+	taskReviewPaint    *taskReviewPaint
+	taskReviewFit      taskReviewFit
+	taskReviewKeys     *taskReviewKeyPresentation
 	gitStatusHits      *gitStatusHits
 	gitHitRevision     uint64
 	reviewHitRevision  uint64
@@ -254,6 +258,7 @@ func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, get
 		presentedClick:                 &presentedMouseClick{},
 		tasksKeyboard:                  &tasksKeyboardPresentation{},
 		reviewConfirm:                  &reviewConfirmationPresentation{},
+		taskReviewKeys:                 &taskReviewKeyPresentation{},
 		windows:                        map[uint16]protocol.WindowContent{},
 		residentRows:                   map[uint16]residentRows{},
 		residentSemantics:              map[uint16]*residentSemanticStore{},
@@ -459,6 +464,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lineCache.reset()
 		m.layout = m.computeLayout()
 		m.fitOutputDrawer()
+		m.reportTaskReviewFit()
 		m.reportGridResize()
 	case presentedTasksKey:
 		m.endFoldMotionForInput(msg.key)
@@ -478,6 +484,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case presentedReviewChoice:
 		m.sendSemanticInput(protocol.EncodeGUISemanticItemActivate(4, 1, msg.generation, []byte(msg.choice)))
+	case presentedTaskReviewKey:
+		if msg.target.offer != 0 {
+			m.sendSemanticInput(protocol.EncodeTaskReviewDecision(msg.target.window, msg.target.generation, msg.target.offer, msg.kind))
+		}
 	case tea.KeyPressMsg:
 		component, _ := m.focusedComponent()
 		if component == "agent_queue" || component == "act_menu" {
@@ -737,6 +747,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.applyCommands(msg.Commands)
 		m.layout = m.computeLayout()
 		m.fitOutputDrawer()
+		m.reportTaskReviewFit()
 		m.publishTextPresentationInputModel()
 		m.reportGridResize()
 	case port.LogMsg:
@@ -906,6 +917,10 @@ func agentTranscriptScrollRows(msg tea.KeyPressMsg, page int) (int, bool) {
 // compose-time observation per frame; it is where the line-cache win shows up.
 func (m *Model) composeBody() string {
 	start := time.Now()
+	m.taskReviewPaint = nil
+	if len(m.taskReviews) != 0 {
+		m.taskReviewPaint = &taskReviewPaint{}
+	}
 	m.lineCache.resetCounters()
 	var gutterHits []gutterActHit
 	content, hits, fitted := m.renderBody(&gutterHits)
@@ -1024,6 +1039,8 @@ func (m Model) View() tea.View {
 		view.InputBinding = binding.binding
 	} else if binding := m.reviewConfirmationInput(); binding != nil {
 		view.InputBinding = binding
+	} else if binding := m.taskReviewKeyboard(layers); binding != nil {
+		view.InputBinding = binding
 	}
 	if paintedMenu.offer != 0 {
 		return view // The modal presents its committed filter; no caret behind it.
@@ -1066,6 +1083,12 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 			continue
 		}
 		window := m.windows[id]
+		if _, review := m.taskReviews[id]; review {
+			if p := m.taskReviewPaint; p != nil && p.cursor.window == id && p.cursor.visible {
+				return p.cursor.x, p.cursor.y, window.CursorShape, true
+			}
+			continue
+		}
 		gutter, hasGutter := m.windowGutter(id)
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		start := m.presentationSourceStart(window, height)
@@ -1350,6 +1373,11 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 		}
 		return m.rejectStaging(cmds, gutterFailure.reason, gutterFailure.description)
 	}
+	reviews, reviewErr := m.prepareTaskReviews(windowSnapshot.windows)
+	if reviewErr != nil {
+		return m.rejectStaging(cmds, protocol.RejectInvalidRetainedRows, reviewErr.Error())
+	}
+	m.taskReviews = reviews.commit()
 
 	if transcriptPlan != nil {
 		transcriptPlan.commit()
@@ -1370,7 +1398,11 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 	for id := range windowSnapshot.updated {
 		before := m.foldBasis(id)
 		m.publishWindow(windowSnapshot.windows[id], windowSnapshot.stores[id])
-		m.beginFoldMotion(before, windowSnapshot.windows[id], !windowSnapshot.replaced[id])
+		if _, review := m.taskReviews[id]; !review {
+			m.beginFoldMotion(before, windowSnapshot.windows[id], !windowSnapshot.replaced[id])
+		} else if m.foldMotion.animates(id) {
+			m.endFoldMotion()
+		}
 	}
 	if len(windowSnapshot.updated) > 0 {
 		m.refreshCursorFromWindows()
@@ -1739,6 +1771,7 @@ func residentSplicesMatch(text []protocol.WindowRowSplice, semantics []protocol.
 // state, so a failed retain key or document extent cannot partially publish.
 func (m *Model) prepareGutterCandidate(snapshot *windowReferenceSnapshot) (map[uint16]protocol.Gutter, *gutterReferenceFailure) {
 	candidate := make(map[uint16]protocol.Gutter, len(m.gutters))
+	reviewUpdates := make(map[uint16]bool)
 	if m.staging.base != 0 {
 		for id, gutter := range m.gutters {
 			candidate[id] = gutter
@@ -1752,6 +1785,9 @@ func (m *Model) prepareGutterCandidate(snapshot *windowReferenceSnapshot) (map[u
 		next := command.Chrome.WindowGutter
 		if next.DecodeError != "" {
 			return nil, &gutterReferenceFailure{windowID: next.WindowID, reason: protocol.RejectDecodeFailure, description: next.DecodeError}
+		}
+		if len(next.ReviewMarks) != 0 {
+			reviewUpdates[next.WindowID] = true
 		}
 		var previous protocol.Gutter
 		if m.staging.base != 0 {
@@ -1794,7 +1830,38 @@ func (m *Model) prepareGutterCandidate(snapshot *windowReferenceSnapshot) (map[u
 		}
 		candidate[next.WindowID] = next
 	}
+	// Review marks refer to exact visual identities in the final staged store,
+	// not to source lines. Revalidate retained marks if that store changed.
+	for id, gutter := range candidate {
+		if len(gutter.ReviewMarks) == 0 {
+			continue
+		}
+		store, ok := snapshot.stores[id]
+		if !ok {
+			return nil, &gutterReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows, description: "review marks require a row store"}
+		}
+		if !reviewUpdates[id] && store.locator == m.residentRows[id].locator {
+			continue
+		}
+		for rowID, kind := range gutter.ReviewMarks {
+			row := store.locator.get(rowID)
+			if row == nil || !validReviewMarkRow(kind, *row) {
+				return nil, &gutterReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows, description: "review mark references an invalid visual row"}
+			}
+		}
+	}
 	return candidate, nil
+}
+
+func validReviewMarkRow(kind protocol.GutterReviewMarkKind, row protocol.WindowRow) bool {
+	switch kind {
+	case protocol.GutterReviewRemoved:
+		return row.Kind == protocol.WindowRowVirtualLine
+	case protocol.GutterReviewAdded:
+		return row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart
+	default:
+		return false
+	}
 }
 
 // applyMutation handles commands that have no prepared resident snapshot.
@@ -1816,7 +1883,7 @@ func (m *Model) applyMutation(command protocol.Command) {
 	case protocol.CommandChrome:
 		// Transcript commands were consumed by the sole resident owner after
 		// validation. Never replay or retain their decoded payload in chrome.
-		if command.Chrome.Opcode == generated.OPGuiAgentTranscript || command.Chrome.Opcode == generated.OPGuiSubagentPeekTranscript {
+		if command.Chrome.Opcode == generated.OPGuiAgentTranscript || command.Chrome.Opcode == generated.OPGuiSubagentPeekTranscript || command.Chrome.Opcode == generated.OPGuiTaskReview {
 			return
 		}
 		if command.Chrome.Opcode == generated.OPGuiAgentHelp {

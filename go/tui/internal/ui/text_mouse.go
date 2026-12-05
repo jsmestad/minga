@@ -154,6 +154,9 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	if !ok {
 		return editorTextTarget{}, false
 	}
+	if _, review := m.taskReviews[windowID]; review {
+		return editorTextTarget{}, false
+	}
 	presentationID, ok := m.textPresentations[windowID]
 	if !ok || presentationID == 0 {
 		return editorTextTarget{}, false

@@ -117,6 +117,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:review_neighbor` (`{relative_path, edits}`) tracks a second project file with its own attributed edits for a multi-file review journey.
   `:review_created` (`{relative_path, text, edit_source}`) writes a newly created project file through conditional mutation.
+  `:review_keep` (`[{relative_path, task_id, source_line}]`) keeps already-attributed exact Review offers before opening the pane.
 
   `:review_task` binds the fixture's task identity and title. Its `:open?` option opens the review with the real leader keys and waits for the generated buffer before another key acts on it.
 
@@ -233,6 +234,7 @@ defmodule Minga.Test.Storyboard.Session do
 
     session = seed_review_neighbor(session, Keyword.get(opts, :review_neighbor))
     session = seed_review_created(session, Keyword.get(opts, :review_created))
+    session = seed_review_keep(session, Keyword.get(opts, :review_keep, []))
     session = %{session | home_window: home_window(ctx)}
     session = seed_review_task(session, Keyword.get(opts, :review_task))
     install_minga_status(ctx, file, Keyword.get(opts, :minga))
@@ -795,6 +797,25 @@ defmodule Minga.Test.Storyboard.Session do
       Buffer.conditional_mutate(buffer, :absent, {:create, text}, {:buffer, path}, source)
 
     retain_review_fixture(ctx, buffer)
+    session
+  end
+
+  @spec seed_review_keep(t(), [{Path.t(), String.t(), non_neg_integer()}]) :: t()
+  defp seed_review_keep(%__MODULE__{ctx: ctx, root: root} = session, keeps) do
+    for {relative, task, line} <- keeps do
+      path = Path.join(root, relative)
+      state = EditorCase.editor_state(ctx)
+      buffer = Enum.find(state.workspace.buffers.list, &(Buffer.file_path(&1) == path))
+      {entries, _, _} = Buffer.task_review_entries(buffer, task)
+
+      {_, offer, _, _} =
+        Enum.find(entries, fn {_, _, ranges, _} ->
+          Enum.any?(ranges, fn {{first, _}, _} -> first == line end)
+        end)
+
+      :ok = Buffer.decide_review(buffer, offer, :keep)
+    end
+
     session
   end
 

@@ -117,6 +117,7 @@ enum RenderCommand: Sendable {
     case guiAgentQueue(Wire.AgentQueue?)
     case guiAgentHelp(visible: Bool, groups: [Wire.HelpGroup])
     case guiTasksDrawer(Wire.TasksDrawer)
+    case guiTaskReview(Wire.TaskReview)
     case guiDiagnosticsDrawer(Wire.DiagnosticsDrawer)
     case guiOutputDrawer(Wire.OutputDrawer)
     case guiQuickfixDrawer(Wire.QuickfixDrawer)
@@ -2069,6 +2070,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var overviewHeader: (revision: UInt64, retain: Bool)?
         var overviewMarks: [Wire.DiagnosticOverviewMark] = []
         var sawOverviewMarks = false
+        var reviewMarks: [UInt64: Wire.GutterReviewMark] = [:]
 
         for _ in 0..<gutterSectionCount {
             guard data.count >= gutterPos + 3 else { throw ProtocolDecodeError.malformed }
@@ -2176,6 +2178,21 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 }
                 sawOverviewMarks = true
 
+            case 0x0C: // Review number-column marks: count(2) + (visual row ID(8) + kind(1))...
+                guard gsLen >= 2 else { throw ProtocolDecodeError.malformed }
+                let count = Int(try readU16(data, gsStart))
+                guard gsLen == 2 + count * 9 else { throw ProtocolDecodeError.malformed }
+                try FrameDecodeAccounting.reserve(.arrayEntries, count)
+                var markPos = gsStart + 2
+                for _ in 0..<count {
+                    let rowID = try readU64(data, markPos)
+                    guard let mark = Wire.GutterReviewMark(rawValue: data[markPos + 8]),
+                          reviewMarks.updateValue(mark, forKey: rowID) == nil else {
+                        throw ProtocolDecodeError.malformed
+                    }
+                    markPos += 9
+                }
+
             default: break
             }
 
@@ -2239,7 +2256,8 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             contentHeight: contentHeight, isActive: isActive, contentWidth: contentWidth,
             cursorLine: cursorLine, lineNumberStyle: style, lineNumberWidth: lnWidth,
             signColWidth: signWidth, entryUpdate: entryUpdate, authorshipUpdate: authorship,
-            cursorDiagnostic: cursorDiagnostic, diagnosticOverviewUpdate: overviewUpdate
+            cursorDiagnostic: cursorDiagnostic, diagnosticOverviewUpdate: overviewUpdate,
+            reviewMarks: reviewMarks
         )
         return (.guiGutter(data: windowGutter), gutterPos - offset)
 
@@ -2997,6 +3015,32 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             selectedID: selectedID == 0 ? nil : selectedID, hints: hints, pending: pending,
             removed: removed, empty: empty
         )), 5 + payloadLength)
+
+    case .guiTaskReview:
+        guard data.count >= rest + 4 else { throw ProtocolDecodeError.malformed }
+        let payloadLength = Int(try readU32(data, rest))
+        let start = rest + 4
+        guard data.count >= start + payloadLength else { throw ProtocolDecodeError.malformed }
+        let (fields, end) = try GeneratedProtocol.decodeGuiTaskReviewFields(data, start, start + payloadLength)
+        guard end == start + payloadLength, fields.replaceNodes <= 1,
+              fields.generation == 0
+                ? fields.windowID == 0 && fields.offer == 0 && fields.selectedLine == UInt32.max && fields.closedGroups.isEmpty && fields.nodes.isEmpty
+                : fields.windowID != 0 else { throw ProtocolDecodeError.malformed }
+        let nodes = try fields.nodes.map { node in
+            guard let kind = Wire.TaskReview.Kind(rawValue: node.kind.rawValue) else { throw ProtocolDecodeError.malformed }
+            let rowFields = try node.fields.map { field in
+                guard let role = Wire.TaskReview.Role(rawValue: field.role.rawValue),
+                      field.action <= 4, field.firstByte <= field.lastByte else { throw ProtocolDecodeError.malformed }
+                return Wire.TaskReview.Field(role: role, state: field.state, action: field.action,
+                                             firstByte: field.firstByte, lastByte: field.lastByte, text: field.text)
+            }
+            return Wire.TaskReview.Node(id: node.id, parentID: node.parentID, kind: kind,
+                                        line: node.line, flags: node.flags, fields: rowFields)
+        }
+        return (.guiTaskReview(.init(windowID: fields.windowID, generation: fields.generation,
+                                     offer: fields.offer, selectedLine: fields.selectedLine == UInt32.max ? nil : fields.selectedLine,
+                                     closedGroups: Set(fields.closedGroups.map(\.line)),
+                                     replaceNodes: fields.replaceNodes == 1, nodes: nodes)), 5 + payloadLength)
 
     case .guiTasksDrawer:
         guard data.count >= rest + 4 else { throw ProtocolDecodeError.malformed }

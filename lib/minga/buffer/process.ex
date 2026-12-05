@@ -129,6 +129,11 @@ defmodule Minga.Buffer.Process do
            [{Document.position(), Document.position()}], task_review_detail()}
   @type task_review_offer ::
           {[task_review_entry()], review_target() | nil, UndoHistory.review_decisions()}
+  @type review_source_result ::
+          {:ok, non_neg_integer(), [Minga.Core.Diff.hunk()]}
+          | UndoHistory.blocked()
+          | {:error, :stale_review}
+          | :unavailable
   @type review_object_action :: :select | :range | :yank | :delete | :change
   @type review_object_kind :: :charwise | :linewise
   @type review_object_result ::
@@ -1763,6 +1768,11 @@ defmodule Minga.Buffer.Process do
   @spec preview_review(GenServer.server(), review_target()) ::
           {:ok, String.t(), String.t()} | UndoHistory.blocked() | {:error, review_error()}
   def preview_review(server, target), do: GenServer.call(server, {:preview_review, target})
+
+  @doc "Returns source-anchored hunks and their captured document version for an exact offer."
+  @spec review_source_hunks(GenServer.server(), review_target()) :: review_source_result()
+  def review_source_hunks(server, target),
+    do: GenServer.call(server, {:review_source_hunks, target})
 
   @doc "Checks that a preview's exact history and document version are still current."
   @spec review_offer_current(GenServer.server(), non_neg_integer(), review_target()) ::
@@ -3578,6 +3588,19 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call({:preview_review, _target}, _from, state),
+    do: {:reply, {:error, :stale_review}, state}
+
+  def handle_call({:review_source_hunks, {owner, target}}, _from, state) when owner == self() do
+    result =
+      case UndoHistory.review_source_hunks(state.undo_history, target, state.document) do
+        {:ok, hunks} -> {:ok, BufState.version(state), hunks}
+        refusal -> refusal
+      end
+
+    {:reply, result, state}
+  end
+
+  def handle_call({:review_source_hunks, _target}, _from, state),
     do: {:reply, {:error, :stale_review}, state}
 
   def handle_call({:review_offer_current, version, {owner, target}}, _from, state)

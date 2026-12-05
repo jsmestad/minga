@@ -25,6 +25,8 @@ defmodule MingaEditor.StatusBar.Data.Common do
           plan_limit: PlanLimit.t() | nil,
           needs_you_count: non_neg_integer(),
           unreviewed_count: non_neg_integer(),
+          review:
+            {Minga.Design.Tokens.state_id() | nil, non_neg_integer(), :review | :source} | nil,
           minga_progress: {non_neg_integer(), pos_integer()} | nil,
           minga_file: String.t() | nil,
           minga_here?: boolean(),
@@ -54,6 +56,7 @@ defmodule MingaEditor.StatusBar.Data.Common do
               plan_limit: nil,
               needs_you_count: 0,
               unreviewed_count: 0,
+              review: nil,
               minga_progress: nil,
               minga_file: nil,
               minga_here?: false,

@@ -133,6 +133,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_gutter_cursor_diagnostic 0x09
   @section_gutter_diagnostic_overview 0x0A
   @section_gutter_diagnostic_overview_marks 0x0B
+  @section_gutter_review_marks 0x0C
   # A mark is line(4) + severity(1); a chunk holds as many as fit after its u16 count.
   @overview_marks_per_chunk div(65_535 - 2, 5)
   @authored_regions_per_section div(65_535 - 2, 21)
@@ -1385,13 +1386,40 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         gutter_entry_sections(gutter.entries, retain?) ++
         authorship_sections(authorship) ++
         gutter_cursor_diagnostic(gutter.cursor_diagnostic) ++
-        diagnostic_overview_sections(overview)
+        diagnostic_overview_sections(overview) ++
+        review_mark_sections(gutter.review_marks)
 
     command
     |> Writer.new()
     |> Writer.append(<<@op_gui_gutter>>)
     |> Writer.uint8(:section_count, Enum.count(sections))
     |> Writer.append(sections)
+    |> Writer.finish()
+  end
+
+  @spec review_mark_sections(map()) :: [binary()]
+  defp review_mark_sections(marks) do
+    marks
+    |> Enum.sort()
+    |> Enum.chunk_every(div(65_535 - 2, 9))
+    |> Enum.map(fn chunk ->
+      payload =
+        :gui_gutter
+        |> Writer.new()
+        |> Writer.uint16(:review_mark_count, length(chunk))
+        |> Writer.append(Enum.map(chunk, &encode_review_mark/1))
+        |> Writer.finish()
+
+      encode_gutter_section(@section_gutter_review_marks, payload)
+    end)
+  end
+
+  @spec encode_review_mark({Row.row_id(), :removed | :added}) :: binary()
+  defp encode_review_mark({id, kind}) do
+    :gui_gutter
+    |> Writer.new()
+    |> Writer.uint64(:review_row_id, id)
+    |> Writer.uint8(:review_mark_kind, if(kind == :removed, do: 1, else: 2))
     |> Writer.finish()
   end
 

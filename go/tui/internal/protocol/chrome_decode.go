@@ -167,6 +167,12 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 			return ChromePayload{}, true, fmt.Errorf("malformed quickfix drawer: invalid row update")
 		}
 		chrome.QuickfixDrawer, chrome.Summary, chrome.Bytes = drawer, "quickfix drawer", size
+	case generated.OPGuiTaskReview:
+		review, size, err := decodeTaskReview(payload)
+		if err != nil {
+			return ChromePayload{}, true, err
+		}
+		chrome.TaskReview, chrome.Summary, chrome.Bytes = review, "task review", size
 	case generated.OPGuiOutputDrawer:
 		drawer, size, err := decodeOutputDrawer(payload)
 		if err != nil {

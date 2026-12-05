@@ -131,6 +131,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_tasks_drawer_action Opcodes.gui_action_tasks_drawer_action()
   @gui_action_diagnostics_drawer_action Opcodes.gui_action_diagnostics_drawer_action()
   @gui_action_quickfix_drawer_action Opcodes.gui_action_quickfix_drawer_action()
+  @gui_action_task_review_action Opcodes.gui_action_task_review_action()
   @gui_action_agent_notification_open Opcodes.gui_action_agent_notification_open()
   @gui_action_agent_open_question Opcodes.gui_action_agent_open_question()
   @gui_action_agent_stop_turn Opcodes.gui_action_agent_stop_turn()
@@ -277,6 +278,10 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
              MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.action()}
           | {:quickfix_drawer_action, pos_integer(),
              MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow.action()}
+          | {:task_review_action, non_neg_integer(), pos_integer(), non_neg_integer(),
+             {:press, non_neg_integer(), non_neg_integer()}
+             | {:decision, :task_review_keep | :task_review_reject | :task_review_keep_all}
+             | {:fit, pos_integer(), pos_integer()}}
           | {:agent_notification_open, alert :: <<_::128>>}
           | {:agent_stop_turn, {String.t(), String.t()}}
           | {:agent_continue_turn, {String.t(), String.t()}}
@@ -820,6 +825,29 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   def decode_gui_action(@gui_action_quickfix_drawer_action, <<offer::64, 1, row::32>>)
       when offer > 0 and row > 0,
       do: {:ok, {:quickfix_drawer_action, offer, {:visit, row - 1}}}
+
+  def decode_gui_action(
+        @gui_action_task_review_action,
+        <<window::16, generation::64, offer::64, 0, line::32, field::16>>
+      )
+      when generation > 0,
+      do: {:ok, {:task_review_action, window, generation, offer, {:press, line, field}}}
+
+  def decode_gui_action(
+        @gui_action_task_review_action,
+        <<window::16, generation::64, offer::64, kind>>
+      )
+      when generation > 0 and offer > 0 and kind in 1..3 do
+    command = elem({:task_review_keep, :task_review_reject, :task_review_keep_all}, kind - 1)
+    {:ok, {:task_review_action, window, generation, offer, {:decision, command}}}
+  end
+
+  def decode_gui_action(
+        @gui_action_task_review_action,
+        <<window::16, generation::64, 0::64, 4, columns::16, rows::16>>
+      )
+      when generation > 0 and columns > 0 and rows > 0,
+      do: {:ok, {:task_review_action, window, generation, 0, {:fit, columns, rows}}}
 
   def decode_gui_action(@gui_action_agent_notification_open, <<alert::binary-size(16)>>),
     do: {:ok, {:agent_notification_open, alert}}

@@ -71,6 +71,8 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
           optional(:plan_limit) => MingaEditor.StatusBar.PlanLimit.t() | nil,
           optional(:needs_you_count) => non_neg_integer(),
           optional(:unreviewed_count) => non_neg_integer(),
+          optional(:review) =>
+            {Tokens.state_id() | nil, non_neg_integer(), :review | :source} | nil,
           optional(:minga_progress) => {non_neg_integer(), pos_integer()} | nil,
           optional(:minga_file) => String.t() | nil,
           optional(:minga_here?) => boolean(),
@@ -520,7 +522,7 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
           %Segment{
             id: :change,
             text: "change #{index}/#{total}",
-            fg: ctx.bar_fg,
+            fg: Theme.role_color(ctx.theme, :minga),
             bg: ctx.bar_bg,
             drop: @never,
             target: Map.get(ctx.data, :change_target),
@@ -576,7 +578,12 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   # In a narrow window it shrinks to the mark and the step count.
   @spec minga_segment(context()) :: [Segment.t()]
   defp minga_segment(ctx) do
-    state = Tokens.agent_status_state(Map.get(ctx.data, :agent_status))
+    state =
+      case Map.get(ctx.data, :review) do
+        {state, _count, _focus} when not is_nil(state) -> state
+        _other -> Tokens.agent_status_state(Map.get(ctx.data, :agent_status))
+      end
+
     custom = custom_status_text(Map.get(ctx.data, :agent_status_command))
     minga_segment(ctx, state, custom)
   end
@@ -625,6 +632,16 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   defp minga_where(:working, %{minga_file: path}) when is_binary(path) do
     name = Path.basename(path)
     {"editing #{name}", "editing #{name}"}
+  end
+
+  defp minga_where(:done, %{review: {:done, count, _focus}}) when count > 0 do
+    {"done #{count} to review", "#{count} #{plural(count, "change", "changes")} to review"}
+  end
+
+  defp minga_where(:done, %{review: {:done, 0, _focus}}), do: {"done", nil}
+
+  defp minga_where(:done, %{unreviewed_count: count}) when count > 0 do
+    {"done #{count} to review", "#{count} #{plural(count, "file", "files")} to review"}
   end
 
   # Needs-you is spoken once, by its own segment: Minga's shows only its mark, in the needs-you role, and "Minga".
@@ -766,6 +783,8 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   end
 
   @spec filetype_segment(context()) :: [Segment.t()]
+  defp filetype_segment(%{data: %{review: {_, _, :review}}}), do: []
+
   defp filetype_segment(ctx) do
     label = filetype_label(ctx.data.filetype)
 

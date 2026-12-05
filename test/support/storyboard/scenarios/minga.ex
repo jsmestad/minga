@@ -36,7 +36,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
   @review_file Session.default_file()
   @review_prompt "Reject all 3 changes in 1 file from task plan-limit? Your edits stay."
   @review_task [id: "plan-limit", title: "Clarify the plan limit message"]
-  @keep_prompt "Keep all 3 changes in 2 files? Leave the text as is."
+  @keep_prompt "Keep all 3 changes in 2 files? Kept changes stay marked until your next commit."
 
   @spec conversation(:working | :stopped, (String.t() -> list()) | nil) :: keyword()
   defp conversation(turn, edits \\ nil) do
@@ -435,12 +435,17 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           [
             review_created:
               {"lib/ledger/workspace/usage_limit.ex", "# Plan limit\n",
-               EditSource.minga(@review_task[:id], "create")}
+               EditSource.minga(@review_task[:id], "create")},
+            review_keep: [
+              {@review_file, @review_task[:id], 259},
+              {"lib/ledger/workspace/root.ex", @review_task[:id], 0}
+            ]
           ] ++
             review_start(),
         reach: "SPC a r",
         recognize: fn model ->
-          model.minibuffer_prompt == nil and review_text_has?(model, "› L") and
+          model.minibuffer_prompt == nil and is_binary(model.review_text) and
+            match?(%{selected_line: line} when is_integer(line), model.ui.task_review) and
             not inline_review_diff?(model)
         end,
         checks: [
@@ -772,7 +777,11 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
     Enum.any?(lines, &match?(%{line_type: {:code_header, "diff"}}, &1))
   end
 
-  defp inline_review_diff?(%Model{} = model), do: review_text_has?(model, "\n   @@ ")
+  defp inline_review_diff?(%Model{review_text: text, ui: %{task_review: %{nodes: nodes}}})
+       when is_binary(text),
+       do: Enum.any?(nodes, &(&1.kind == :diff))
+
+  defp inline_review_diff?(%Model{}), do: false
 
   @spec review_text_has?(Model.t(), String.t()) :: boolean()
   defp review_text_has?(%Model{review_text: text}, expected) when is_binary(text),
@@ -783,13 +792,18 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
   @spec check_task_review(Model.t()) :: Model.t()
   defp check_task_review(model) do
     assert review_text_has?(model, "Clarify the plan limit message")
-    assert review_text_has?(model, "Unreviewed · 4 changes / 3 files")
+    assert review_text_has?(model, "Unreviewed · 2 changes / 2 files")
+    assert review_text_has?(model, "Kept · 2 changes")
     assert review_text_has?(model, Path.basename(@review_file))
     assert review_text_has?(model, "root.ex")
-    assert review_text_has?(model, "› L260:")
-    assert review_text_has?(model, "replaced 1→1 line")
+    assert review_text_has?(model, "L261:")
+    assert review_text_has?(model, "replaced 1 line with 1")
+    assert %{selected_line: line, nodes: nodes} = model.ui.task_review
+    assert is_integer(line)
+    assert Enum.any?(nodes, &(&1.kind == :change and &1.line == line))
     assert review_text_has?(model, "usage_limit.ex  new · 1")
     assert review_text_has?(model, "Done just now · 3 files · +4 −3")
+    assert review_text_has?(model, "2 of 4 changes kept")
     assert review_text_has?(model, "In a file: ]h next change")
     assert review_text_has?(model, ":copen reopens quickfix")
     model |> assert_focus(:editor) |> assert_mode(:normal)
@@ -835,7 +849,10 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
          %Model{ui: %{minibuffer: %{mode: :review_confirm}}, minibuffer_prompt: prompt} = model
        )
        when is_binary(prompt) do
-    Regex.match?(~r/\AKeep all \d+ changes? in \d+ files?\? Leave the text as is\.\z/, prompt) and
+    Regex.match?(
+      ~r/\AKeep all \d+ changes? in \d+ files?\? Kept changes stay marked until your next commit\.\z/,
+      prompt
+    ) and
       review_text_has?(model, "Unreviewed")
   end
 

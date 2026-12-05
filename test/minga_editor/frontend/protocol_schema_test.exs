@@ -206,7 +206,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_file_location_action: 0xB2,
       gui_diagnostics_drawer: 0xB3,
       gui_output_drawer: 0xB4,
-      gui_quickfix_drawer: 0xB5
+      gui_quickfix_drawer: 0xB5,
+      gui_task_review: 0xB6
     )
   end
 
@@ -295,7 +296,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       output_drawer_action: 0x7C,
       quickfix_drawer_action: 0x7D,
       hover_focus: 0x7E,
-      agent_folder_recovery: 0x7F
+      agent_folder_recovery: 0x7F,
+      task_review_action: 0x80
     )
   end
 

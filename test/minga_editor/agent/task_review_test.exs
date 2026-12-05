@@ -5,7 +5,6 @@ defmodule MingaEditor.Agent.TaskReviewTest do
   alias Minga.Buffer.EditSource
   alias Minga.Core.Color
   alias Minga.Core.Decorations
-  alias Minga.Core.Face
   alias MingaEditor.Agent.TaskReview
   alias MingaEditor.Agent.TaskReview.Presentation
   alias MingaEditor.UI.Theme
@@ -34,7 +33,7 @@ defmodule MingaEditor.Agent.TaskReviewTest do
 
     review = TaskReview.refresh(review, files.(), [])
     assert [] = TaskReview.locations(review)
-    %{text: text, cursor_row: row} = Presentation.build(review)
+    %{text: text, cursor_row: row} = completed = Presentation.build(review)
     assert text =~ "Kept 1 · Rejected 1"
     assert text =~ "✓ a.ex  kept"
     assert text =~ "– z.ex  rejected"
@@ -42,6 +41,11 @@ defmodule MingaEditor.Agent.TaskReviewTest do
     assert Enum.at(String.split(text, "\n"), row) == "  Passt."
     assert [_] = :binary.matches(text, "Passt.")
     refute text =~ "Unreviewed"
+    reply = Presentation.node_at(completed, 0xFFFFFFF1)
+
+    assert [%{requires_current?: false}, %{requires_current?: false}] =
+             Enum.filter(reply.fields, &(&1.action == {:command, :task_review_jump}))
+
     reopened = TaskReview.refresh(TaskReview.new("task", "Fix retries"), files.(), [])
     assert Presentation.build(reopened).text =~ "Nothing left to decide."
     refute Presentation.build(reopened).text =~ "Passt."
@@ -51,11 +55,15 @@ defmodule MingaEditor.Agent.TaskReviewTest do
 
   test "an unavailable history never reads as finished or empty" do
     review = TaskReview.refresh(TaskReview.new("task", "Fix retries"), [], ["closed.ex"])
-    %{text: text, cursor_row: row} = Presentation.build(review)
+    %{text: text, cursor_row: row, nodes: nodes} = Presentation.build(review)
     assert text =~ "History unavailable · 1 file"
     assert text =~ "closed.ex"
     assert Enum.at(String.split(text, "\n"), row) =~ "Review incomplete"
-    refute text =~ "Keep all"
+
+    refute Enum.any?(nodes, fn node ->
+             Enum.any?(node.fields, &(&1.action == {:command, :task_review_keep_all}))
+           end)
+
     refute text =~ "Passt."
     refute text =~ "Nothing to review."
   end
@@ -101,34 +109,78 @@ defmodule MingaEditor.Agent.TaskReviewTest do
     lines = String.split(text, "\n")
     assert text =~ "Done 3 min ago · 2 files · +4 −2"
     assert text =~ "Unreviewed · 1 change / 1 file"
-    assert Enum.at(lines, cursor_row) =~ "› L1:2 replaced 1→3 lines"
+    assert Enum.at(lines, cursor_row) =~ "L1:2 replaced 1 line with 3"
     assert text =~ "lib/deeply/nested/search_source.ex  1"
     assert text =~ "Kept · 1 change"
 
     assert text =~ "lib/deeply/nested/retry.ex  1 · +1 −1"
   end
 
-  test "the compact action band fits whole controls without splitting their hits" do
+  test "stationary action fields carry the same semantic command for key and label" do
     review =
       TaskReview.new("task", "Fix retries")
-      |> TaskReview.refresh([offer(changed_buffer("fixed"), "project_search.ex")], [])
+      |> TaskReview.refresh(
+        [
+          offer(changed_buffer("fixed"), "project_search.ex"),
+          offer(changed_buffer("more"), "retry.ex")
+        ],
+        []
+      )
 
     {key, _, _, _, _} = TaskReview.selected(review)
     view = Presentation.build(TaskReview.show_diff(review, key, [{:added, "fixed"}]))
-    lines = String.split(view.text, "\n")
+    refute view.text =~ "Keep all"
+
+    primary = Presentation.node_at(view, 0xFFFFFFF1)
+    secondary = Presentation.node_at(view, 0xFFFFFFF2)
+
+    assert for(
+             field <- primary.fields,
+             field.role in [:key, :keep_key, :reject_key],
+             do: field.text
+           ) ==
+             ["y", "n", "=", "Y", "]h", "↩", "q"]
+
+    assert for(field <- secondary.fields, field.role == :key, do: field.text) ==
+             ["[h", "Tab", ":Minga review"]
+
+    required =
+      for %{requires_current?: true, action: {:command, command}} <- primary.fields, do: command
+
+    assert Enum.frequencies(required) == %{
+             task_review_keep: 2,
+             task_review_reject: 2,
+             task_review_diff: 2,
+             task_review_jump: 2
+           }
+
+    refute Enum.any?(secondary.fields, & &1.requires_current?)
 
     for {label, command} <- [
           {"Keep all", :task_review_keep_all},
           {"Hide diff", :task_review_diff},
+          {"Next", :task_review_next},
+          {"Prev", :task_review_previous},
           {"Go to", :task_review_jump},
           {"Close", :task_review_close},
           {"Talk", :task_review_conversation},
           {"Quickfix", :task_review_quickfix}
         ] do
-      {text, row} = Enum.find(Enum.with_index(lines), &String.contains?(elem(&1, 0), label))
-      assert Minga.Core.Unicode.display_width(text) <= 27
-      {byte, length} = :binary.match(text, label)
-      assert Presentation.action_at(view.targets, row, byte + length - 1) == {:command, command}
+      {node, index} =
+        Enum.find_value(view.nodes, fn
+          %{kind: :actions, fields: fields} = node ->
+            case Enum.find_index(fields, &(String.trim(&1.text) == label)) do
+              nil -> nil
+              index -> {node, index}
+            end
+
+          _ ->
+            nil
+        end)
+
+      assert node.line >= 0xFFFFFFF0
+      assert Presentation.field_action(view, node.line, index) == {:command, command}
+      assert Presentation.field_action(view, node.line, index - 1) == {:command, command}
     end
   end
 
@@ -143,8 +195,8 @@ defmodule MingaEditor.Agent.TaskReviewTest do
     projection = Presentation.build(review)
     lines = String.split(projection.text, "\n")
 
-    assert hd(lines) =~ "y Keep"
-    assert Enum.at(lines, projection.cursor_row) =~ "└─› L1:1 replaced 1→1 line"
+    refute projection.text =~ "y Keep"
+    assert Enum.at(lines, projection.cursor_row) =~ "└─ L1:1 replaced 1 line with 1"
     assert Presentation.action_at(projection.targets, projection.cursor_row, 14) == {:select, key}
     assert Presentation.action_at(projection.targets, projection.cursor_row + 1, 7) == nil
     assert Enum.at(lines, projection.cursor_row + 1) == "   - original"
@@ -153,7 +205,6 @@ defmodule MingaEditor.Agent.TaskReviewTest do
     for name <- [:astrodark, :catppuccin_frappe, :catppuccin_latte] do
       theme = Theme.get!(name)
       decorations = Presentation.decorate(Decorations.new(), projection, theme)
-      assert Decorations.generated_row_background(decorations, 0) == theme.popup.bg
 
       assert Decorations.generated_row_background(decorations, projection.cursor_row) ==
                Theme.role_color(theme, :minga_shade)
@@ -176,30 +227,77 @@ defmodule MingaEditor.Agent.TaskReviewTest do
     assert TaskReview.select(review, key) == review
   end
 
-  test "UTF-8 key styling ends at the grapheme and hit targets remain source bytes" do
+  test "semantic fields map back to exact logical byte ranges and selection does not rebuild text" do
+    first = changed_buffer("α")
+    second = changed_buffer("β\nγ")
+
+    review =
+      TaskReview.refresh(
+        TaskReview.new("task", "Réparer"),
+        [offer(first, "/a/café.ex"), offer(second, "/b/café.ex")],
+        []
+      )
+
+    assert {first_key, _, _, _, _} = TaskReview.selected(review)
+    {second_key, _, _, _, _} = Enum.at(review.pending, 1)
+    view = Presentation.build(review)
+    lines = String.split(view.text, "\n")
+
+    assert %{data: %{new_file: false, count: 1}, kind: :file} =
+             Enum.find(view.nodes, &(&1.id == {:file, :unreviewed, "/a/café.ex"}))
+
+    for node <- view.nodes, {field, index} <- Enum.with_index(node.fields) do
+      text =
+        if node.line >= 0xFFFFFFF0,
+          do: Enum.map_join(node.fields, & &1.text),
+          else: Enum.at(lines, node.line)
+
+      {first_byte, last_byte} = field.range
+
+      assert binary_part(text, first_byte, last_byte - first_byte) == field.text
+
+      assert Presentation.field_action(view, node.line, index) == field.action
+    end
+
+    assert group = view.groups[{:file, :unreviewed, "/b/café.ex"}]
+    assert group.end_line == view.changes[second_key]
+    assert group.start_line < group.end_line
+    updated = Presentation.select(view, second_key)
+    assert updated.text == view.text
+    assert updated.nodes == view.nodes
+    assert updated.groups == view.groups
+    assert updated.cursor_row == view.changes[second_key]
+    assert updated.bands[view.changes[first_key]] == nil
+    assert updated.bands[view.changes[second_key]] == :selected
+  end
+
+  test "UTF-8 chrome key fields retain byte ranges and exact actions" do
     buffer = changed_buffer("änderung")
     review = TaskReview.refresh(TaskReview.new("task", "Unicode"), [offer(buffer, "café.ex")], [])
     projection = Presentation.build(review)
-    decorations = Presentation.decorate(Decorations.new(), projection, Theme.get!(:minga_default))
 
-    {text, line} =
-      projection.text
-      |> String.split("\n")
-      |> Enum.with_index()
-      |> Enum.find(fn {text, _line} -> String.contains?(text, "↩") end)
+    node =
+      Enum.find(projection.nodes, fn node ->
+        Enum.any?(node.fields, &(&1.text == "↩"))
+      end)
 
-    spans = Decorations.highlights_for_line(decorations, line)
-    segments = Decorations.merge_highlights([{text, Face.new()}], spans, line)
-    assert for({key, %{bold: true}} <- segments, do: key) == ["=", "↩", "q"]
+    assert node.line >= 0xFFFFFFF0
+    assert %{kind: :actions} = Presentation.node_at(projection, node.line)
 
-    {jump_byte, _} = :binary.match(text, "↩")
-    {close_byte, _} = :binary.match(text, "Close")
+    {jump, jump_index} =
+      Enum.find(Enum.with_index(node.fields), fn {field, _} -> field.text == "↩" end)
 
-    assert {:command, :task_review_jump} =
-             Presentation.action_at(projection.targets, line, jump_byte)
+    assert jump.role == :key
+    assert {first, last} = jump.range
+    assert last - first == byte_size("↩")
 
-    assert {:command, :task_review_close} =
-             Presentation.action_at(projection.targets, line, close_byte)
+    assert Presentation.field_action(projection, node.line, jump_index) ==
+             {:command, :task_review_jump}
+
+    assert Presentation.field_action(projection, node.line, jump_index + 1) ==
+             {:command, :task_review_jump}
+
+    refute projection.text =~ "↩"
   end
 
   test "an empty review highlights Show tasks and offers New task instead of decisions" do

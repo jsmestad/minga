@@ -1,5 +1,5 @@
 defmodule Minga.Buffer.ReviewHunks do
-  @moduledoc "Line counts for an exact review unit, computed only over its affected line windows."
+  @moduledoc "Line summaries and anchored source hunks for an exact review unit's affected windows."
 
   alias Minga.Buffer.{Document, Lines}
   alias Minga.Core.{Diff, Unicode}
@@ -10,6 +10,15 @@ defmodule Minga.Buffer.ReviewHunks do
   @typep splice ::
            {offset :: non_neg_integer(), removed :: non_neg_integer(), inserted :: binary()}
   @typep window :: {first_line :: non_neg_integer(), last_line :: non_neg_integer(), [splice()]}
+  @typep shared_span ::
+           {before_offset :: non_neg_integer(), current_offset :: non_neg_integer(),
+            bytes :: pos_integer()}
+  @typep anchor ::
+           {before_start :: non_neg_integer(), current_start :: non_neg_integer(),
+            bytes :: non_neg_integer(), lines :: non_neg_integer()}
+  @typep projection ::
+           {before_offset :: non_neg_integer(), current_offset :: non_neg_integer(),
+            old_line :: non_neg_integer(), live_line :: non_neg_integer(), [Diff.hunk()]}
 
   # Leave very large rewrites unquantified rather than run an unbounded Myers search on the buffer owner.
   @edit_budget 256
@@ -27,6 +36,34 @@ defmodule Minga.Buffer.ReviewHunks do
     end)
   end
 
+  @doc """
+  Projects the inverse splices onto the live document's line coordinates.
+
+  Unchanged complete lines between splices are anchored by their actual byte identity,
+  not by an equal-text match elsewhere in a diff. Only the intervening changed
+  line windows are compared. Returns `:unavailable` for a rewrite beyond the line
+  diff budget or an inverse that would not be valid UTF-8.
+  """
+  @spec project(Document.t(), [splice()]) :: {:ok, [Diff.hunk()]} | :unavailable
+  def project(document, splices) do
+    windows =
+      splices
+      |> Enum.reduce([], &merge_window(&1, &2, document))
+      |> Enum.reverse()
+
+    case Enum.reduce_while(windows, {0, []}, fn {first, _, _} = window, {delta, hunks} ->
+           {before, current, shared} = window_text(document, window, [])
+
+           case project_window(before, current, shared, first + delta, first, hunks) do
+             {:ok, delta, hunks} -> {:cont, {delta, hunks}}
+             :unavailable -> {:halt, :unavailable}
+           end
+         end) do
+      {_, hunks} -> {:ok, Enum.reverse(hunks)}
+      :unavailable -> :unavailable
+    end
+  end
+
   @spec merge_window(splice(), [window()], Document.t()) :: [window()]
   defp merge_window({offset, removed, _inserted} = splice, windows, document) do
     {first, _} = Lines.containing(document, offset)
@@ -41,8 +78,9 @@ defmodule Minga.Buffer.ReviewHunks do
     end
   end
 
-  @spec summarize_window(Document.t(), window()) :: summary() | nil
-  defp summarize_window(document, {first, last, reversed}) do
+  @spec window_text(Document.t(), window(), [shared_span()] | nil) ::
+          {binary(), binary(), [shared_span()] | nil}
+  defp window_text(document, {first, last, reversed}, shared) do
     start = Lines.start_of(document, first)
 
     stop =
@@ -52,17 +90,36 @@ defmodule Minga.Buffer.ReviewHunks do
 
     current = Document.slice_byte_range(document, start, stop - start)
 
-    {parts, point} =
-      Enum.reduce(Enum.reverse(reversed), {[], start}, fn {offset, removed, inserted},
-                                                          {parts, point} ->
-        {[inserted, binary_part(current, point - start, offset - point) | parts],
-         offset + removed}
+    {parts, shared, point, before_point} =
+      Enum.reduce(Enum.reverse(reversed), {[], shared, start, 0}, fn {offset, removed, inserted},
+                                                                     {parts, shared, point, old} ->
+        bytes = offset - point
+
+        parts = [inserted, binary_part(current, point - start, bytes) | parts]
+        shared = add_shared(shared, old, point - start, bytes)
+        {parts, shared, offset + removed, old + bytes + byte_size(inserted)}
       end)
 
+    bytes = stop - point
+
     before =
-      [binary_part(current, point - start, stop - point) | parts]
+      [binary_part(current, point - start, bytes) | parts]
       |> Enum.reverse()
       |> :erlang.iolist_to_binary()
+
+    shared = add_shared(shared, before_point, point - start, bytes)
+    {before, current, if(shared, do: Enum.reverse(shared))}
+  end
+
+  @spec add_shared([shared_span()] | nil, non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          [shared_span()] | nil
+  defp add_shared(nil, _before, _current, _bytes), do: nil
+  defp add_shared(shared, _before, _current, 0), do: shared
+  defp add_shared(shared, before, current, bytes), do: [{before, current, bytes} | shared]
+
+  @spec summarize_window(Document.t(), window()) :: summary() | nil
+  defp summarize_window(document, {first, _, _} = window) do
+    {before, current, nil} = window_text(document, window, nil)
 
     cond do
       before == current ->
@@ -71,7 +128,7 @@ defmodule Minga.Buffer.ReviewHunks do
       not Unicode.valid_utf8?(before) ->
         nil
 
-      before == "" and start == 0 and stop == Document.content_byte_size(document) ->
+      before == "" and first == 0 and byte_size(current) == Document.content_byte_size(document) ->
         {1,
          Document.line_count(document) - if(Document.ends_with_newline?(document), do: 1, else: 0),
          0}
@@ -84,6 +141,210 @@ defmodule Minga.Buffer.ReviewHunks do
 
       true ->
         compare_lines(before, current)
+    end
+  end
+
+  @spec project_window(
+          binary(),
+          binary(),
+          [shared_span()],
+          non_neg_integer(),
+          non_neg_integer(),
+          [Diff.hunk()]
+        ) :: {:ok, integer(), [Diff.hunk()]} | :unavailable
+  defp project_window(before, current, shared, old_line, live_line, hunks) do
+    if Unicode.valid_utf8?(before) do
+      anchors = Enum.flat_map(shared, &shared_anchor(before, current, &1))
+      initial = {0, 0, old_line, live_line, hunks}
+
+      with {:ok, projection} <- project_anchors(before, current, anchors, initial),
+           {:ok, {_, _, old_end, live_end, hunks}} <-
+             project_between(before, current, byte_size(before), byte_size(current), projection) do
+        {:ok, old_end - live_end, hunks}
+      end
+    else
+      :unavailable
+    end
+  end
+
+  # A shared span can start or end in different lines on the two sides of the
+  # inverse. Only actual common line boundaries and whole shared lines are
+  # safe anchors, even when the text of an edited line matches another line.
+  @spec shared_anchor(binary(), binary(), shared_span()) :: [anchor()]
+  defp shared_anchor(before, current, {old, live, bytes}) do
+    text = binary_part(current, live, bytes)
+    newlines = :binary.matches(text, "\n")
+
+    first =
+      if line_boundary?(before, old) and line_boundary?(current, live) do
+        0
+      else
+        case newlines do
+          [{offset, 1} | _] -> offset + 1
+          [] -> bytes
+        end
+      end
+
+    last =
+      if old + bytes == byte_size(before) and live + bytes == byte_size(current) do
+        bytes
+      else
+        case List.last(newlines) do
+          {offset, 1} -> offset + 1
+          nil -> 0
+        end
+      end
+
+    cond do
+      first < last ->
+        lines = newline_terminated_line_count(binary_part(text, first, last - first))
+        [{old + first, live + first, last - first, lines}]
+
+      first == last and line_boundary?(before, old + first) and
+          line_boundary?(current, live + first) ->
+        [{old + first, live + first, 0, 0}]
+
+      true ->
+        []
+    end
+  end
+
+  @spec line_boundary?(binary(), non_neg_integer()) :: boolean()
+  defp line_boundary?(_text, 0), do: true
+  defp line_boundary?(text, offset), do: :binary.at(text, offset - 1) == ?\n
+
+  @spec project_anchors(binary(), binary(), [anchor()], projection()) ::
+          {:ok, projection()} | :unavailable
+  defp project_anchors(before, current, anchors, initial) do
+    Enum.reduce_while(anchors, {:ok, initial}, fn {old, live, bytes, lines}, {:ok, projection} ->
+      case project_between(before, current, old, live, projection) do
+        {:ok, {_, _, old_line, live_line, hunks}} ->
+          {:cont, {:ok, {old + bytes, live + bytes, old_line + lines, live_line + lines, hunks}}}
+
+        :unavailable ->
+          {:halt, :unavailable}
+      end
+    end)
+  end
+
+  @spec project_between(binary(), binary(), non_neg_integer(), non_neg_integer(), projection()) ::
+          {:ok, projection()} | :unavailable
+  defp project_between(
+         before,
+         current,
+         old_end,
+         live_end,
+         {old, live, old_line, live_line, hunks}
+       ) do
+    old_text = binary_part(before, old, old_end - old)
+    live_text = binary_part(current, live, live_end - live)
+
+    case project_chunk(old_text, live_text) do
+      {:ok, old_count, live_count, changes} ->
+        hunks =
+          Enum.reduce(changes, hunks, fn hunk, acc ->
+            changed = %{
+              hunk
+              | start_line: live_line + hunk.start_line,
+                old_start: old_line + hunk.old_start
+            }
+
+            [changed | acc]
+          end)
+
+        {:ok, {old_end, live_end, old_line + old_count, live_line + live_count, hunks}}
+
+      :over_budget ->
+        :unavailable
+    end
+  end
+
+  @spec project_chunk(binary(), binary()) ::
+          {:ok, non_neg_integer(), non_neg_integer(), [Diff.hunk()]} | :over_budget
+  defp project_chunk("", ""), do: {:ok, 0, 0, []}
+
+  defp project_chunk("", current) do
+    count = newline_terminated_line_count(current)
+
+    hunk = %{
+      type: :added,
+      start_line: 0,
+      count: count,
+      old_start: 0,
+      old_count: 0,
+      old_lines: []
+    }
+
+    {:ok, 0, count, [hunk]}
+  end
+
+  defp project_chunk(before, "") do
+    lines = split_lines(before)
+    {:ok, length(lines), 0, Diff.diff_lines(lines, [])}
+  end
+
+  defp project_chunk(before, current) do
+    before_lines = split_lines(before)
+    current_lines = split_lines(current)
+
+    # A newline-only edit changes the final empty editor row, but a normal
+    # line addition/deletion must not count a terminal split sentinel.
+    {before_lines, current_lines} =
+      if before != current and before_lines == current_lines do
+        {include_final_row(before, before_lines), include_final_row(current, current_lines)}
+      else
+        {before_lines, current_lines}
+      end
+
+    case bounded_diff(before_lines, current_lines) do
+      {:ok, changes} -> {:ok, length(before_lines), length(current_lines), changes}
+      :over_budget -> :over_budget
+    end
+  end
+
+  @spec include_final_row(nonempty_binary(), [binary()]) :: [binary()]
+  defp include_final_row(text, lines) do
+    if :binary.last(text) == ?\n, do: lines ++ [""], else: lines
+  end
+
+  # An empty side contains no source lines; a trailing newline terminates the
+  # preceding line rather than introducing an additional signed empty line.
+  @spec split_lines(binary()) :: [binary()]
+  defp split_lines(""), do: []
+
+  defp split_lines(text) do
+    bytes = byte_size(text)
+    text = if :binary.last(text) == ?\n, do: binary_part(text, 0, bytes - 1), else: text
+    :binary.split(text, "\n", [:global])
+  end
+
+  @spec bounded_diff([binary()], [binary()]) :: {:ok, [Diff.hunk()]} | :over_budget
+  defp bounded_diff(before, current) do
+    {trimmed_before, trimmed_current} = trim_shared(before, current)
+    prefix = length(before) - length(trimmed_before)
+
+    {before, current} =
+      trim_shared(Enum.reverse(trimmed_before), Enum.reverse(trimmed_current))
+
+    before = Enum.reverse(before)
+    current = Enum.reverse(current)
+
+    result =
+      case {before, current} do
+        {[], _} -> {:ok, Diff.diff_lines([], current)}
+        {_, []} -> {:ok, Diff.diff_lines(before, [])}
+        _ -> Diff.diff_lines_within(before, current, @edit_budget)
+      end
+
+    case result do
+      {:ok, hunks} ->
+        {:ok,
+         Enum.map(hunks, fn hunk ->
+           %{hunk | start_line: hunk.start_line + prefix, old_start: hunk.old_start + prefix}
+         end)}
+
+      :over_budget ->
+        :over_budget
     end
   end
 

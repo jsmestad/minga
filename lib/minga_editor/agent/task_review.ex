@@ -113,36 +113,31 @@ defmodule MingaEditor.Agent.TaskReview do
   @spec selected(t()) :: entry() | nil
   def selected(%__MODULE__{pending: pending, selected: key}), do: List.keyfind(pending, key, 0)
 
-  @doc "Returns the selected offer's one-based position among pending changes in that file."
+  @doc "Returns the selected offer's one-based position in the task's pending review order."
   @spec selected_position(t()) ::
           {pid(), Path.t(), BufferProcess.review_target(), pos_integer(), pos_integer()} | nil
-  def selected_position(%__MODULE__{} = review) do
-    case selected(review) do
-      {{buffer, _} = key, path, _, target, _} ->
-        {ordinal, total} = file_position(review.pending, key, buffer, path, 0, 0)
-        {buffer, path, target, ordinal, total}
+  def selected_position(%__MODULE__{pending: pending, selected: key}) do
+    {position, total} =
+      Enum.reduce(pending, {nil, 0}, fn
+        {{buffer, _} = selected, path, _, target, _}, {_, count} when selected == key ->
+          {{buffer, path, target, count + 1}, count + 1}
 
-      nil ->
-        nil
+        _entry, {position, count} ->
+          {position, count + 1}
+      end)
+
+    case position do
+      {buffer, path, target, ordinal} -> {buffer, path, target, ordinal, total}
+      nil -> nil
     end
   end
-
-  @spec file_position([entry()], key(), pid(), Path.t(), non_neg_integer(), non_neg_integer()) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp file_position([{key, path, _, _, _} | rest], key, buffer, path, _, total),
-    do: file_position(rest, key, buffer, path, total + 1, total + 1)
-
-  defp file_position([{{buffer, _}, path, _, _, _} | rest], key, buffer, path, ordinal, total),
-    do: file_position(rest, key, buffer, path, ordinal, total + 1)
-
-  defp file_position([_ | rest], key, buffer, path, ordinal, total),
-    do: file_position(rest, key, buffer, path, ordinal, total)
-
-  defp file_position([], _key, _buffer, _path, ordinal, total), do: {ordinal, total}
 
   @doc "Selects an exact offered change, leaving an already-selected preview open."
   @spec select(t(), key() | nil) :: t()
   def select(%__MODULE__{selected: key} = review, key), do: review
+
+  def select(%__MODULE__{} = review, nil),
+    do: %{review | selected: nil, inline_diff: nil}
 
   def select(%__MODULE__{} = review, key) do
     if List.keymember?(review.pending, key, 0),

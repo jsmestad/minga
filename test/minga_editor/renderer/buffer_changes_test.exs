@@ -236,7 +236,8 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :review_frames,
                :review_source,
                :search,
-               :subagent_peek
+               :subagent_peek,
+               :task_review
              ]
 
     assert :erlang.external_size(bounded) < 100_000
@@ -254,7 +255,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
     end
 
     window_intent_fields =
-      ~w(accessibility_generation authoritative_scroll_seq content cursor fold_map fold_ranges horizontal_pan_ack popup_meta scroll_detach_cursor scroll_echo_anchor scroll_velocity viewport)a
+      ~w(accessibility_generation authoritative_scroll_seq content content_fit cursor fold_map fold_ranges horizontal_pan_ack popup_meta scroll_detach_cursor scroll_echo_anchor scroll_velocity viewport)a
 
     render_window_fields =
       [:id, :render_cache | window_intent_fields] |> Enum.sort()

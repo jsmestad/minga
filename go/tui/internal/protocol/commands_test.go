@@ -1108,6 +1108,66 @@ func TestDecodeGutterDiagnosticOverview(t *testing.T) {
 	}
 }
 
+func TestDecodeGutterReviewMarks(t *testing.T) {
+	window := section(0x01, []byte{0, 7, 0, 0, 0, 0, 0, 3, 1, 0, 80})
+	config := section(0x02, []byte{0, 0, 0, 1, 1, 4, 2})
+	entries := section(0x03, []byte{0, 0})
+	mark := func(id uint64, kind byte) []byte {
+		body := binary.BigEndian.AppendUint64([]byte{0, 1}, id)
+		return section(0x0C, append(body, kind))
+	}
+	const removedID = 0x123456789ABCDEF0
+	const addedID = 0xDEADBEEF12345678
+	removed := mark(removedID, 1)
+	added := mark(addedID, 2)
+	for _, tc := range []struct {
+		name  string
+		parts [][]byte
+		want  map[uint64]GutterReviewMarkKind
+		valid bool
+	}{
+		{"multiple chunks", [][]byte{removed, added}, map[uint64]GutterReviewMarkKind{removedID: GutterReviewRemoved, addedID: GutterReviewAdded}, true},
+		{"absent", nil, nil, true},
+		{"empty", [][]byte{section(0x0C, []byte{0, 0})}, nil, true},
+		{"duplicate across chunks", [][]byte{removed, mark(removedID, 2)}, nil, false},
+		{"duplicate within chunk", [][]byte{section(0x0C, append(append([]byte{0, 2}, removed[5:]...), removed[5:]...))}, nil, false},
+		{"unknown kind", [][]byte{mark(removedID, 3)}, nil, false},
+		{"zero ID", [][]byte{mark(0, 1)}, nil, false},
+		{"short count", [][]byte{section(0x0C, []byte{0})}, nil, false},
+		{"short entry", [][]byte{section(0x0C, removed[3:len(removed)-1])}, nil, false},
+		{"trailing bytes", [][]byte{section(0x0C, append([]byte{0, 0}, 0))}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			packet := []byte{generated.OPGuiGutter, byte(3 + len(tc.parts))}
+			packet = append(packet, window...)
+			packet = append(packet, config...)
+			packet = append(packet, entries...)
+			for _, part := range tc.parts {
+				packet = append(packet, part...)
+			}
+			command, err := DecodeCommand(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gutter := command.Chrome.WindowGutter
+			if (gutter.DecodeError == "") != tc.valid {
+				t.Fatalf("decode error %q; valid = %v", gutter.DecodeError, tc.valid)
+			}
+			if !tc.valid {
+				return
+			}
+			if len(gutter.ReviewMarks) != len(tc.want) {
+				t.Fatalf("decoded marks %v, want %v", gutter.ReviewMarks, tc.want)
+			}
+			for id, kind := range tc.want {
+				if gutter.ReviewMarks[id] != kind {
+					t.Errorf("row %x: got %d, want %d", id, gutter.ReviewMarks[id], kind)
+				}
+			}
+		})
+	}
+}
+
 func TestDecodeResidentGutterChunksAndImplicitBaseline(t *testing.T) {
 	window := section(0x01, []byte{0, 7, 0, 1, 0, 2, 0, 3, 1, 0, 80})
 	config := section(0x02, []byte{0, 0, 0, 1, 1, 4, 2})

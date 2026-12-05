@@ -136,6 +136,22 @@ defmodule Minga.Core.Decorations do
   def put_generated_row_backgrounds(%__MODULE__{} = decs, backgrounds) when is_map(backgrounds),
     do: %{decs | generated_row_backgrounds: backgrounds, version: decs.version + 1}
 
+  @doc "Merges a transient pane's already identified virtual lines and full-row backgrounds."
+  @spec merge_row_overlay(t(), [VirtualText.t()], %{non_neg_integer() => non_neg_integer()}) ::
+          t()
+  def merge_row_overlay(%__MODULE__{} = decs, [], backgrounds) when map_size(backgrounds) == 0,
+    do: decs
+
+  def merge_row_overlay(%__MODULE__{} = decs, virtual_lines, backgrounds) do
+    %{
+      decs
+      | virtual_texts: virtual_lines ++ decs.virtual_texts,
+        vt_line_cache: nil,
+        generated_row_backgrounds: Map.merge(decs.generated_row_backgrounds, backgrounds),
+        version: decs.version + 1
+    }
+  end
+
   @doc "Returns the whole-row color, or nil for an ordinary row."
   @spec generated_row_background(t(), non_neg_integer()) :: non_neg_integer() | nil
   def generated_row_background(%__MODULE__{generated_row_backgrounds: backgrounds}, line),
