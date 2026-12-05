@@ -172,7 +172,7 @@ defmodule Minga.Test.EditorCase do
       editing_model: editing_model,
       events_registry: events_registry,
       sidebar_registry: sidebar_registry,
-      suppress_tool_prompts: true,
+      suppress_tool_prompts: Keyword.get(opts, :suppress_tool_prompts, true),
       agent_task_clock: Keyword.get(opts, :agent_task_clock),
       # The CLI's remembered file argument is global; a test editor never inherits it.
       startup_file: Keyword.get(opts, :startup_file),
@@ -836,23 +836,6 @@ defmodule Minga.Test.EditorCase do
   @spec tab_labels(editor_ctx()) :: [String.t()]
   def tab_labels(%{editor: editor}) do
     Enum.map(get_editor_state(editor).shell_runtime.state.tab_bar.tabs, & &1.label)
-  end
-
-  @doc "Returns the active workspace ID."
-  @spec active_workspace_id(editor_ctx()) :: non_neg_integer()
-  def active_workspace_id(%{editor: editor}) do
-    MingaEditor.State.TabBar.active_workspace_id(
-      get_editor_state(editor).shell_runtime.state.tab_bar
-    )
-  end
-
-  @doc "Returns visible file tabs for the given workspace ID."
-  @spec visible_file_tabs(editor_ctx(), non_neg_integer()) :: [map()]
-  def visible_file_tabs(%{editor: editor}, workspace_id) do
-    MingaEditor.State.TabBar.visible_file_tabs(
-      get_editor_state(editor).shell_runtime.state.tab_bar,
-      workspace_id
-    )
   end
 
   @doc "Returns the picker payload (ModalOverlay.Picker) when a picker is open, or nil."

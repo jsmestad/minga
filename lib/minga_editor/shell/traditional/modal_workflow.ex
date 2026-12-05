@@ -2,6 +2,7 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
   @moduledoc "Editor-state workflow around the pure `ModalOverlay` value owner."
 
   alias MingaEditor.CompletionTrigger
+  alias MingaEditor.KeyDispatch
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
@@ -32,9 +33,9 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
 
       state
     else
-      state
-      |> suppress_lower_surfaces(variant)
-      |> update_shell_state(&ShellState.open_modal(&1, modal))
+      state = suppress_lower_surfaces(state, variant)
+      state = if variant == :picker, do: KeyDispatch.cancel_pending(state), else: state
+      update_shell_state(state, &ShellState.open_modal(&1, modal))
     end
   end
 

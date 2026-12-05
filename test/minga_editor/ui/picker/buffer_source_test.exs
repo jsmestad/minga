@@ -42,7 +42,6 @@ defmodule MingaEditor.UI.Picker.BufferSourceTest do
       file_tree: nil,
       search: %Search{},
       viewport: Viewport.new(80, 24),
-      tab_bar: %{},
       agent_session: nil,
       picker_ui: %{},
       capabilities: %{},

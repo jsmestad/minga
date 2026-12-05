@@ -251,6 +251,7 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
              "detail": row.detail, "section": row.section, "destructive": row.destructive]
         }
         return ["type": "gui_act_menu", "visible": true, "offer_id": jsonUInt64(menu.offerID),
+                "bound_keys": menu.boundKeys,
                 "role": Int(menu.role.rawValue), "anchor_row": Int(anchor.0), "anchor_column": Int(anchor.1),
                 "selected": Int(menu.selectedID), "title": menu.title, "query": menu.query,
                 "lead": menu.lead.map(row), "rows": menu.rows.map(row)]
@@ -272,6 +273,7 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
             "type": "gui_tasks_drawer", "visible": drawer.visible, "focused": drawer.focused,
             "view": Int(drawer.view.rawValue), "view_title": drawer.viewTitle, "view_lines": drawer.viewLines,
             "view_offset": drawer.viewOffset, "prompt": drawer.prompt,
+            "key_offer": drawer.keyOffer,
             "empty": drawer.empty.map { empty -> [String: Any] in
                 [
                     "title": empty.title, "why": empty.why, "selected": Int(empty.selected),
@@ -285,7 +287,7 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
                 [
                     "id": row.id, "depth": Int(row.depth), "last": row.isLastChild, "selected": row.isSelected,
                     "state": row.state?.rawValue ?? "", "title": row.title, "words": row.words, "age": row.age,
-                    "detail": row.detail, "actions": row.actions.map(hint)
+                    "detail": row.detail, "actions": row.actions.map(hint), "approval_offer": row.approvalOffer
                 ]
             }
         ]

@@ -3,10 +3,11 @@ defmodule Minga.Buffer.Cursor do
   Moves the document cursor while preserving valid editor caret positions.
   """
 
-  alias Minga.Buffer.{Document, Lines}
+  alias Minga.Buffer.{ChangeLog, Document, Lines}
   alias Minga.Core.Unicode
 
   @type direction :: :left | :right | :up | :down
+  @type checkpoint :: {Document.position(), ChangeLog.sequence()}
 
   # Where placement reads and splits content: the gap halves, or one joined copy of them.
   @typep split_source :: :halves | {:joined, String.t()}

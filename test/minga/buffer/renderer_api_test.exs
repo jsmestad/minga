@@ -3,6 +3,7 @@ defmodule Minga.Buffer.RendererAPITest do
 
   alias Minga.Buffer
   alias Minga.Buffer.EditSource
+  alias Minga.Buffer.RenderRevision
   alias Minga.Buffer.RenderSnapshot
   alias Minga.Buffer.RendererConsume
   alias Minga.Core.Decorations
@@ -21,6 +22,45 @@ defmodule Minga.Buffer.RendererAPITest do
              Buffer.renderer_consume(buffer)
 
     assert {:ok, []} = Buffer.consume_edit_deltas(buffer, :renderer)
+  end
+
+  @tag :tmp_dir
+  test "publishes one monotonic revision across batched edits, undo, replacement and open", %{
+    tmp_dir: directory
+  } do
+    buffer = start_supervised!({Buffer, content: "one\ntwo"})
+    %RenderSnapshot{revision_handle: handle} = Buffer.render_snapshot(buffer, 0, 0)
+
+    assert :ok = Buffer.shift_lines(buffer, 0, 1, {:indent, "  "})
+    assert {:ok, 2} = RenderRevision.read(handle, buffer)
+
+    assert :ok = Buffer.undo(buffer)
+    assert {:ok, undone} = RenderRevision.read(handle, buffer)
+    assert undone > 2
+
+    assert %RenderSnapshot{version: 0, change_sequence: ^undone, revision_handle: ^handle} =
+             Buffer.render_snapshot(buffer, 0, 0)
+
+    assert :ok = Buffer.redo(buffer)
+    assert {:ok, redone} = RenderRevision.read(handle, buffer)
+    assert redone > undone
+
+    assert :ok = Buffer.commit_snapshot(buffer, Minga.Buffer.Document.new("replacement"))
+    committed = redone + 1
+    assert {:ok, ^committed} = RenderRevision.read(handle, buffer)
+
+    path = Path.join(directory, "opened.txt")
+    File.write!(path, "different\nfile")
+    assert :ok = Buffer.open(buffer, path)
+    opened = committed + 1
+    assert {:ok, ^opened} = RenderRevision.read(handle, buffer)
+
+    Buffer.renderer_consume(buffer)
+    assert :ok = Buffer.move_to(buffer, {1, 0})
+    assert {:ok, ^opened} = RenderRevision.read(handle, buffer)
+
+    assert %RenderSnapshot{change_sequence: ^opened, revision_handle: ^handle} =
+             Buffer.render_snapshot(buffer, 0, 0)
   end
 
   test "renderer consume returns one bounded changed snapshot with no Document" do

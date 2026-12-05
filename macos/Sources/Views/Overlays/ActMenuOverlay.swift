@@ -6,6 +6,7 @@ struct ActMenuOverlay: View {
     nonisolated struct Action: Sendable {
         let offerID: UInt64
         let actionID: UInt16
+        var targetVisible: Bool? = nil
     }
 
     let state: ActMenuState
@@ -30,7 +31,17 @@ struct ActMenuOverlay: View {
                         .accessibilityHidden(true)
 
                     ActMenuPlacement(anchor: anchor, inset: Spacing.md, gap: Spacing.xs) {
-                        ActMenuPanel(menu: menu, width: width, sendAction: sendAction)
+                        ActMenuPanel(menu: menu, width: width,
+                                     maxLabelHeight: max(0, size.height - 2 * (Spacing.md + Spacing.lg)),
+                                     requestPresentation: state.requestPresentation, sendAction: sendAction)
+                            .id(menu.boundKeys ? menu.offerID : 0)
+                            .background(alignment: .topLeading) {
+                                if menu.boundKeys {
+                                    ApprovalKeyboardDrawProbe(state: state.keyboardPresentation, offer: menu.offerID)
+                                        .frame(width: 1, height: 1)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                     }
                 }
             }
@@ -108,6 +119,8 @@ private struct ActMenuDecisionBar: Layout {
 private struct ActMenuPanel: View {
     let menu: Wire.ActMenu
     let width: CGFloat
+    let maxLabelHeight: CGFloat
+    let requestPresentation: ApprovalKeyboardPresentation
     let sendAction: ViewActionHandler<ActMenuOverlay.Action>?
     @Environment(\.themeColors) private var theme
 
@@ -161,12 +174,19 @@ private struct ActMenuPanel: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-                    Text(menu.title)
-                        .font(Typography.font(.title, weight: .semibold))
-                        .foregroundStyle(theme.popupFg)
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                        .anatomyPart("actMenu.title", text: menu.title, font: .title)
+                    if menu.boundKeys {
+                        ViewThatFits(in: .vertical) {
+                            title.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                                .background {
+                                    ApprovalKeyboardDrawProbe(state: requestPresentation, offer: menu.offerID)
+                                        .allowsHitTesting(false)
+                                }
+                            title.lineLimit(2)
+                        }
+                        .frame(maxHeight: maxLabelHeight, alignment: .topLeading)
+                    } else {
+                        title.lineLimit(2)
+                    }
                     Spacer(minLength: 0)
                     if menu.query.isEmpty { filterButton("› filter") }
                 }
@@ -192,6 +212,14 @@ private struct ActMenuPanel: View {
                 }
             }
         }
+    }
+
+    private var title: some View {
+        Text(menu.title)
+            .font(Typography.font(.title, weight: .semibold))
+            .foregroundStyle(theme.popupFg)
+            .accessibilityAddTraits(.isHeader)
+            .anatomyPart("actMenu.title", text: menu.title, font: .title)
     }
 
     private func filterButton(_ label: String) -> some View {
@@ -321,7 +349,8 @@ private struct ActMenuPanel: View {
     private func action<Label: View>(_ row: Wire.ActMenu.Row, decision: Bool = false, @ViewBuilder label: () -> Label) -> some View {
         let selected = menu.selectedID != 0 && row.id == menu.selectedID
         return Button {
-            sendAction?(.init(offerID: menu.offerID, actionID: row.id))
+            sendAction?(.init(offerID: menu.offerID, actionID: row.id,
+                              targetVisible: menu.boundKeys ? requestPresentation.visibleOffer == menu.offerID : nil))
         } label: {
             label()
                 .padding(.horizontal, Spacing.lg)

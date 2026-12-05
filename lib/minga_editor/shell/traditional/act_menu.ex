@@ -23,7 +23,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
           | {:composer, file_source(), MingaEditor.Agent.PromptInput.submission_owner() | nil,
              pos_integer() | nil}
           | {:approval, MingaAgent.ToolApproval.Target.t()}
-          | {:task, String.t(), {pid(), MingaAgent.ToolApproval.Target.t()} | nil}
+          | {:task, String.t(), {pid(), MingaAgent.ToolApproval.Target.t(), pos_integer()} | nil}
   @type action ::
           {:command, atom()}
           | :attach_file_diagnostics
@@ -98,6 +98,14 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
   @spec source(t()) :: source()
   def source(%__MODULE__{source: source}), do: source
 
+  @spec bound_keys?(t()) :: boolean()
+  def bound_keys?(%__MODULE__{source: {:task, _row, {_pid, _target, _offer}}}), do: true
+  def bound_keys?(%__MODULE__{}), do: false
+
+  @spec owns_bound_key?(t(), pos_integer()) :: boolean()
+  def owns_bound_key?(%__MODULE__{id: id} = menu, id), do: bound_keys?(menu)
+  def owns_bound_key?(%__MODULE__{}, _offer), do: false
+
   @spec model(t()) :: Model.t()
   def model(%__MODULE__{} = menu) do
     {lead, rows} = visible(menu)
@@ -107,6 +115,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
       title: menu.title,
       role: menu.role,
       anchor: menu.anchor,
+      bound_keys?: bound_keys?(menu),
       query: menu.query,
       selected: menu.selected,
       lead: Enum.map(lead, &elem(&1, 0)),

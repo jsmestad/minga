@@ -5,7 +5,7 @@
 /// types represent the raw wire format; view model types in `*State.swift`
 /// files add `Identifiable`, computed properties, and Swift-native types.
 ///
-/// Example: `Wire.WorkspaceEntry` is the decoded struct from the binary protocol.
+/// Example: `Wire.ObservatoryNode` is decoded from the binary protocol.
 /// `WorkspacePresentationEntry` is the SwiftUI view model.
 ///
 /// These value types live in the MingaProtocol framework (Metal-free,
@@ -506,10 +506,13 @@ public enum Wire {
             public let age: String
             public let detail: [String]
             public let actions: [Hint]
+            /// Request identity shown by the row, or zero if it offers no approval.
+            public let approvalOffer: UInt64
 
             public init(
                 id: String, depth: UInt8, isLastChild: Bool, isSelected: Bool, state: SpineState?,
-                title: String, words: String, age: String, detail: [String], actions: [Hint]
+                title: String, words: String, age: String, detail: [String], actions: [Hint],
+                approvalOffer: UInt64 = 0
             ) {
                 self.id = id
                 self.depth = depth
@@ -521,6 +524,7 @@ public enum Wire {
                 self.age = age
                 self.detail = detail
                 self.actions = actions
+                self.approvalOffer = approvalOffer
             }
         }
 
@@ -542,12 +546,14 @@ public enum Wire {
         public let prompt: String
         /// The empty-state anatomy when the drawer has no tasks: what happened, why, and the next steps.
         public let empty: EmptyList?
+        /// The decision offer for a key while this drawer owns the keyboard.
+        public let keyOffer: UInt64
 
         public init(
             visible: Bool, focused: Bool, name: String, title: String, note: String,
             counts: [(state: SpineState, count: Int)], hints: [Hint], rows: [Row],
             view: View = .list, viewTitle: String = "", viewLines: [String] = [], viewOffset: Int = 0,
-            prompt: String = "", empty: EmptyList? = nil
+            prompt: String = "", empty: EmptyList? = nil, keyOffer: UInt64 = 0
         ) {
             self.visible = visible
             self.focused = focused
@@ -563,6 +569,7 @@ public enum Wire {
             self.viewOffset = viewOffset
             self.prompt = prompt
             self.empty = empty
+            self.keyOffer = keyOffer
         }
 
         public static let hidden = TasksDrawer(
@@ -574,6 +581,7 @@ public enum Wire {
                 && lhs.title == rhs.title && lhs.note == rhs.note && lhs.hints == rhs.hints && lhs.rows == rhs.rows
                 && lhs.view == rhs.view && lhs.viewTitle == rhs.viewTitle && lhs.viewLines == rhs.viewLines
                 && lhs.viewOffset == rhs.viewOffset && lhs.prompt == rhs.prompt && lhs.empty == rhs.empty
+                && lhs.keyOffer == rhs.keyOffer
                 && lhs.counts.map(\.state) == rhs.counts.map(\.state) && lhs.counts.map(\.count) == rhs.counts.map(\.count)
         }
     }
@@ -797,66 +805,6 @@ public enum Wire {
             self.title = title
             self.empty = empty
             self.items = items
-        }
-    }
-
-    /// A workspace entry decoded from the canonical gui_workspaces protocol message.
-    public struct WorkspaceEntry: Sendable {
-        public let id: UInt16
-        public let kind: WorkspaceKind
-        public let status: AgentStatus
-        public let flags: WorkspaceEntryFlags
-        public let colorR: UInt8
-        public let colorG: UInt8
-        public let colorB: UInt8
-        public let tabCount: UInt16
-        public let draftCount: UInt16
-        public let conflictCount: UInt16
-        public let runningBackgroundCount: UInt16
-        public let label: String
-        public let icon: String
-
-        public var agentStatus: AgentStatus { status }
-
-        public init(id: UInt16, kind: UInt8, status: UInt8, flags: UInt16, colorR: UInt8, colorG: UInt8, colorB: UInt8, tabCount: UInt16, draftCount: UInt16, conflictCount: UInt16, runningBackgroundCount: UInt16, label: String, icon: String) {
-            self.id = id
-            self.kind = WorkspaceKind(rawValue: kind)
-            self.status = AgentStatus(rawValue: status)
-            self.flags = WorkspaceEntryFlags(rawValue: flags)
-            self.colorR = colorR
-            self.colorG = colorG
-            self.colorB = colorB
-            self.tabCount = tabCount
-            self.draftCount = draftCount
-            self.conflictCount = conflictCount
-            self.runningBackgroundCount = runningBackgroundCount
-            self.label = label
-            self.icon = icon
-        }
-    }
-
-    /// A visible file tab decoded from the canonical gui_workspaces protocol message.
-    public struct WorkspaceTabEntry: Sendable {
-        public let id: UInt32
-        public let workspaceId: UInt16
-        public let kind: WorkspaceTabKind
-        public let flags: WorkspaceTabFlags
-        public let pathHash: UInt32
-        public let tintColorRGB: UInt32
-        public let icon: String
-        public let label: String
-        public let path: String
-
-        public init(id: UInt32, workspaceId: UInt16, kind: UInt8, flags: UInt16, pathHash: UInt32, tintColorRGB: UInt32, icon: String, label: String, path: String) {
-            self.id = id
-            self.workspaceId = workspaceId
-            self.kind = WorkspaceTabKind(rawValue: kind)
-            self.flags = WorkspaceTabFlags(rawValue: flags)
-            self.pathHash = pathHash
-            self.tintColorRGB = tintColorRGB
-            self.icon = icon
-            self.label = label
-            self.path = path
         }
     }
 
@@ -1405,7 +1353,7 @@ public enum Wire {
     // MARK: - Split separators
 
     /// A vertical split separator line.
-    public struct VerticalSeparator: Sendable {
+    public struct VerticalSeparator: Equatable, Sendable {
         public let col: UInt16
         public let startRow: UInt16
         public let endRow: UInt16
@@ -2087,14 +2035,31 @@ public enum Wire {
         }
     }
 
-    /// A tool call's one line in the conversation: the sentence the BEAM writes and the shared state byte it is drawn in (`SpineState(wire:)`). Frontends render both as sent and never map a tool status to words.
+    /// The action and opaque identity offered by the BEAM for a tool stopped without a working folder.
+    public struct FolderRecoveryOffer: Equatable, Sendable {
+        public let high: UInt64
+        public let low: UInt64
+        public let label: String
+        public let keyHint: String
+
+        public init(high: UInt64, low: UInt64, label: String, keyHint: String) {
+            self.high = high
+            self.low = low
+            self.label = label
+            self.keyHint = keyHint
+        }
+    }
+
+    /// A tool call's sentence, shared state byte and optional recovery action; frontends render them as sent.
     public struct ToolStep: Equatable, Sendable {
         public let text: String
         public let state: UInt8
+        public let folderRecovery: FolderRecoveryOffer?
 
-        public init(text: String = "", state: UInt8 = 0) {
+        public init(text: String = "", state: UInt8 = 0, folderRecovery: FolderRecoveryOffer? = nil) {
             self.text = text
             self.state = state
+            self.folderRecovery = folderRecovery
         }
     }
 

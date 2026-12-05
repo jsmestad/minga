@@ -20,8 +20,7 @@ defmodule MingaEditor.UI.Picker.LocationSource do
 
   @behaviour MingaEditor.UI.Picker.Source
 
-  alias Minga.Buffer
-  alias MingaEditor.State, as: EditorState
+  alias MingaEditor.LspLocationNavigation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.Source
@@ -46,8 +45,16 @@ defmodule MingaEditor.UI.Picker.LocationSource do
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
+  def on_select(
+        %Item{id: {path, line, col}, meta: %{lsp_encoding: encoding}},
+        state
+      )
+      when encoding in [:utf8, :utf16, :utf32] do
+    LspLocationNavigation.open(state, path, {line, col}, encoding)
+  end
+
   def on_select(%Item{id: {path, line, col}}, state) do
-    jump_to_location(state, path, line, col)
+    LspLocationNavigation.open(state, path, {line, col}, nil)
   end
 
   @impl true
@@ -62,7 +69,14 @@ defmodule MingaEditor.UI.Picker.LocationSource do
           {String.t(), non_neg_integer(), non_neg_integer(), String.t()},
           String.t() | nil
         ) :: Item.t()
-  defp format_location({path, line, col, label}, root) do
+  defp format_location({path, line, col, label}, root),
+    do: format_location({path, line, col, label, %{}}, root)
+
+  @spec format_location(
+          {String.t(), non_neg_integer(), non_neg_integer(), String.t(), map()},
+          String.t() | nil
+        ) :: Item.t()
+  defp format_location({path, line, col, label, meta}, root) do
     display_path = shorten_path(path, root)
     line_num = line + 1
     col_num = col + 1
@@ -70,49 +84,9 @@ defmodule MingaEditor.UI.Picker.LocationSource do
     %Item{
       id: {path, line, col},
       label: "#{display_path}:#{line_num}:#{col_num}",
-      description: String.trim(label)
+      description: String.trim(label),
+      meta: meta
     }
-  end
-
-  @spec jump_to_location(EditorState.t(), String.t(), non_neg_integer(), non_neg_integer()) ::
-          EditorState.t()
-  defp jump_to_location(state, path, line, col) do
-    # Set jump mark before navigating
-    state = MingaEditor.Editing.record_jump_here(state)
-
-    current_path =
-      case state.workspace.buffers.active do
-        nil -> nil
-        buf -> Buffer.file_path(buf)
-      end
-
-    state =
-      if path == current_path do
-        state
-      else
-        open_or_switch_to_file(state, path)
-      end
-
-    case state.workspace.buffers.active do
-      nil -> state
-      buf -> Buffer.move_to(buf, {line, col})
-    end
-
-    state
-  end
-
-  @spec open_or_switch_to_file(EditorState.t(), String.t()) :: EditorState.t()
-  defp open_or_switch_to_file(state, file_path) do
-    case MingaEditor.Handlers.BufferRegistry.open_or_activate_path(state, file_path) do
-      {:ok, new_state, _pid, _status} ->
-        new_state
-
-      {:error, _reason} ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-          state,
-          "Could not open #{file_path}"
-        )
-    end
   end
 
   @spec project_root(Context.t()) :: String.t() | nil

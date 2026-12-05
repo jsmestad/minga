@@ -205,6 +205,18 @@ defmodule Minga.Editing.Motion do
 
   # ── Find-char motions ─────────────────────────────────────────────────────
 
+  @doc "Finds the requested character occurrence and applies the find or till placement."
+  @spec find_char(
+          Readable.t(),
+          position(),
+          Char.direction(),
+          String.t(),
+          pos_integer(),
+          Char.search_kind()
+        ) ::
+          position()
+  defdelegate find_char(buf, pos, direction, char, count, kind), to: Char
+
   @doc """
   Move forward to the next occurrence of `char` on the current line (Vim's `f`).
   Returns the original position if `char` is not found.

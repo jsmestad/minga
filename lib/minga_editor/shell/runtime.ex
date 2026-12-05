@@ -68,15 +68,6 @@ defmodule MingaEditor.Shell.Runtime do
 
   def traditional_tab_bar(%__MODULE__{}), do: nil
 
-  @doc "Tells whether the Traditional shell shows the workspace `workspace_id` in front."
-  @spec active_workspace?(t(), non_neg_integer()) :: boolean()
-  def active_workspace?(%__MODULE__{} = runtime, workspace_id) do
-    case traditional_tab_bar(runtime) do
-      %TabBar{} = tabs -> TabBar.active_workspace_id(tabs) == workspace_id
-      nil -> false
-    end
-  end
-
   @doc "Returns the identity-keyed shell-state stash."
   @spec stash(t()) :: stash()
   def stash(%__MODULE__{stash: stash}), do: stash
@@ -153,6 +144,13 @@ defmodule MingaEditor.Shell.Runtime do
   end
 
   def install_traditional_state(%__MODULE__{} = runtime, %TraditionalState{}), do: runtime
+
+  @doc "Drops a manual quickfix highlight when Traditional owns the active shell."
+  @spec clear_quickfix_selection(t()) :: t()
+  def clear_quickfix_selection(%__MODULE__{state: %TraditionalState{} = state} = runtime),
+    do: install_traditional_state(runtime, TraditionalState.clear_quickfix_selection(state))
+
+  def clear_quickfix_selection(%__MODULE__{} = runtime), do: runtime
 
   @doc "Retires a dead buffer from active and exact-identity stashed Traditional values."
   @spec retire_buffer(t(), pid()) :: t()

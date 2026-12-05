@@ -6,6 +6,8 @@ import Observation
 @Observable
 public final class ActMenuState {
     public private(set) var menu: Wire.ActMenu?
+    @ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()
+    @ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()
     private(set) var presentedCaret: CGRect?
 
     public init() {}

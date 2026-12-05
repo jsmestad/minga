@@ -10,8 +10,8 @@ import SwiftUI
 public struct TasksDrawerView: View {
     public enum Action: Equatable, Sendable {
         /// `select`, an approval key (`y`, `a`, `t`, `n`), or `q` with an empty row id to close the drawer.
-        case rowAction(rowID: String, action: String)
-        case openActMenu(rowID: String)
+        case rowAction(rowID: String, action: String, offer: UInt64 = 0, targetVisible: Bool = false)
+        case openActMenu(rowID: String, offer: UInt64)
         /// An empty state's next step: the command its action names.
         case runCommand(name: String)
     }
@@ -44,8 +44,12 @@ public struct TasksDrawerView: View {
                             emptyBody(empty)
                         } else if drawer.view == .list {
                             ForEach(drawer.rows) { row in
-                                TasksDrawerRowView(row: row, focused: drawer.focused, sendAction: sendAction)
-                                    .id(row.id)
+                                TasksDrawerRowView(
+                                    row: row, focused: drawer.focused, sendAction: sendAction,
+                                    requestPresentation: drawer.prompt.isEmpty && row.approvalOffer != 0
+                                        ? state.requestPresentation : nil
+                                )
+                                .id(row.id)
                             }
                         } else {
                             viewBody(drawer)
@@ -62,15 +66,28 @@ public struct TasksDrawerView: View {
             }
             if !drawer.prompt.isEmpty {
                 Text(drawer.prompt)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(Typography.font(.body, weight: .semibold))
                     .foregroundStyle(theme.stateColor(.needsYou))
                     .padding(.horizontal, Spacing.lg)
                     .frame(maxWidth: .infinity, minHeight: TasksDrawerMetrics.rowPitch, alignment: .leading)
                     .anatomyPart("drawer.prompt", text: drawer.prompt, font: .body)
+                    .background {
+                        if drawer.focused {
+                            ApprovalKeyboardDrawProbe(state: state.requestPresentation, offer: drawer.keyOffer)
+                                .allowsHitTesting(false)
+                        }
+                    }
             }
         }
         .frame(height: max(availableHeight * share, TasksDrawerMetrics.minimumHeight))
         .background(theme.editorBg)
+        .background(alignment: .topLeading) {
+            ApprovalKeyboardDrawProbe(state: state.keyboardPresentation, offer: drawer.focused ? drawer.keyOffer : nil)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+        }
         // A click on empty space gives the drawer the keyboard; rows and actions handle their own clicks first.
         .contentShape(Rectangle())
         .onTapGesture { sendAction?(.rowAction(rowID: "", action: "focus")) }
@@ -104,6 +121,14 @@ public struct TasksDrawerView: View {
         Text(drawer.viewTitle)
             .font(Typography.font(.body, weight: .semibold))
             .foregroundStyle(theme.editorFg)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                if drawer.prompt.isEmpty && drawer.focused && drawer.view == .diff, !drawer.viewTitle.isEmpty {
+                    ApprovalKeyboardDrawProbe(state: state.requestPresentation, offer: drawer.keyOffer)
+                        .allowsHitTesting(false)
+                }
+            }
             .padding(.bottom, Spacing.xs)
         ForEach(Array(drawer.viewLines.dropFirst(drawer.viewOffset).enumerated()), id: \.offset) { _, line in
             Text(line.isEmpty ? " " : line)
@@ -211,6 +236,7 @@ struct TasksDrawerRowView: View {
     let row: Wire.TasksDrawer.Row
     let focused: Bool
     let sendAction: ViewActionHandler<TasksDrawerView.Action>?
+    let requestPresentation: ApprovalKeyboardPresentation?
 
     @Environment(\.themeColors) private var theme
 
@@ -219,6 +245,10 @@ struct TasksDrawerRowView: View {
     }
 
     private var expanded: Bool { row.isSelected && !row.detail.isEmpty }
+
+    private var targetVisible: Bool {
+        row.approvalOffer != 0 && requestPresentation?.visibleOffer == row.approvalOffer
+    }
 
     // Focus changes the fill, not legibility. The mark and selection edge still show the state colour.
     private var barred: Bool { row.isSelected && focused }
@@ -261,10 +291,19 @@ struct TasksDrawerRowView: View {
             .frame(height: TasksDrawerMetrics.rowPitch)
             if expanded {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    ForEach(row.detail, id: \.self) { line in
+                    ForEach(Array(row.detail.enumerated()), id: \.offset) { index, line in
                         Text(line)
                             .font(Typography.font(.small, design: .monospaced))
                             .foregroundStyle(textColor)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background {
+                                if let requestPresentation, index == 0, !line.isEmpty {
+                                    ApprovalKeyboardDrawProbe(state: requestPresentation, offer: row.approvalOffer,
+                                                              ownsKeyboard: focused)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                     }
                     HStack(spacing: Spacing.xl) {
                         ForEach(row.actions, id: \.key) { action in
@@ -289,9 +328,13 @@ struct TasksDrawerRowView: View {
         .contentShape(Rectangle())
         .onTapGesture { sendAction?(.rowAction(rowID: row.id, action: "select")) }
         .overlay {
-            SecondaryClick { sendAction?(.openActMenu(rowID: row.id)) }.accessibilityHidden(true)
+            SecondaryClick { sendAction?(.openActMenu(rowID: row.id, offer: row.approvalOffer)) }
+                .id(row.approvalOffer)
+                .accessibilityHidden(true)
         }
-        .accessibilityAction(named: Text("Show Actions")) { sendAction?(.openActMenu(rowID: row.id)) }
+        .accessibilityAction(named: Text("Show Actions")) {
+            sendAction?(.openActMenu(rowID: row.id, offer: row.approvalOffer))
+        }
         .anatomyPart("listRow")
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(row.title), \(row.words), \(row.age)")
@@ -309,7 +352,7 @@ struct TasksDrawerRowView: View {
 
     private func actionButton(_ action: Wire.TasksDrawer.Hint) -> some View {
         Button {
-            sendAction?(.rowAction(rowID: row.id, action: action.key))
+            sendAction?(.rowAction(rowID: row.id, action: action.key, offer: row.approvalOffer, targetVisible: targetVisible))
         } label: {
             HStack(spacing: Spacing.xs) {
                 Text(action.key)
@@ -322,6 +365,8 @@ struct TasksDrawerRowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(action.label)
+        // A press on a replaced request must not complete on its new button.
+        .id(row.approvalOffer)
     }
 
     @ViewBuilder private var selectionBackground: some View {
@@ -329,6 +374,56 @@ struct TasksDrawerRowView: View {
             RoundedRectangle(cornerRadius: Radius.sm)
                 .fill(focused ? theme.treeSelectionBg : theme.treeSelectionBg.opacity(0.5))
                 .padding(.horizontal, Spacing.xs)
+        }
+    }
+}
+
+/// Publishes the identity captured with the visible request, not a later commit.
+struct ApprovalKeyboardDrawProbe: NSViewRepresentable {
+    let state: ApprovalKeyboardPresentation
+    let offer: UInt64?
+    var ownsKeyboard = true
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.state = state
+        view.offer = offer
+        view.ownsKeyboard = ownsKeyboard
+        view.epoch = state.keyboardPresentationEpoch
+        view.needsDisplay = true
+    }
+
+    final class Probe: NSView {
+        weak var state: ApprovalKeyboardPresentation?
+        var offer: UInt64?
+        var ownsKeyboard = true
+        var epoch: UInt64 = 0
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard let window, !isHiddenOrHasHiddenAncestor, visibleRect.contains(bounds) else { return }
+            state?.keyboardPresentationDidDraw(offer, in: window, probe: self, epoch: epoch,
+                                               ownsKeyboard: ownsKeyboard)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                needsDisplay = true
+            } else {
+                state?.keyboardPresentationDidDisappear(probe: self)
+            }
+        }
+
+        override func viewDidHide() {
+            super.viewDidHide()
+            state?.keyboardPresentationDidDisappear(probe: self)
+        }
+
+        override func viewDidUnhide() {
+            super.viewDidUnhide()
+            needsDisplay = true
         }
     }
 }

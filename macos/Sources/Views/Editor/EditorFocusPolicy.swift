@@ -28,7 +28,6 @@ final class EditorFocusPolicy: EditorFocusControlling {
     private var firstResponderEventCount = 0
     let focusOwnerState: FocusOwnerState
     private(set) var decodedOwner: Wire.FocusOwner?
-    private(set) var localTextEditing: LocalTextEditing?
     private(set) var pendingOwnerApply = false
     private weak var pickerQuery: NSResponder?
     private weak var searchQuery: NSResponder?
@@ -86,22 +85,6 @@ final class EditorFocusPolicy: EditorFocusControlling {
         applyDecodedOwner()
     }
 
-    /// Grants immediate frontend-local focus, without a BEAM round trip.
-    func beginLocalTextEditing(_ editing: LocalTextEditing) {
-        guard nativeModalDepth == 0 else { return }
-        localTextEditing = editing
-        focusOwnerState.publish(localTextEditing: editing)
-    }
-
-    /// Releases only the matching lease, then retries the latest decoded owner.
-    func endLocalTextEditing(_ editing: LocalTextEditing) {
-        guard localTextEditing == editing else { return }
-        localTextEditing = nil
-        focusOwnerState.publish(localTextEditing: nil)
-        applyDecodedOwner()
-        scheduleDeferredReclaim()
-    }
-
     /// Retries after the native field editor has finished its end-editing notification.
     func nativeTextEditingDidEnd() {
         scheduleDeferredReclaim()
@@ -109,7 +92,7 @@ final class EditorFocusPolicy: EditorFocusControlling {
 
     /// Selection is native, but hover navigation and dismissal still go to the editor's committed route.
     func routeHoverSelectionKey(_ event: NSEvent, from document: NSView) -> Bool {
-        guard nativeModalDepth == 0, localTextEditing == nil,
+        guard nativeModalDepth == 0,
               decodedOwner?.retainsNativeHoverSelection == true,
               let window = attachedWindow, window.firstResponder === document,
               document.window === window, event.windowNumber == window.windowNumber,
@@ -303,7 +286,7 @@ final class EditorFocusPolicy: EditorFocusControlling {
 
     /// Verifies the named responder postcondition required by a native open receipt.
     func presentationFocusReady() -> Bool {
-        guard nativeModalDepth == 0, localTextEditing == nil,
+        guard nativeModalDepth == 0,
               let window = attachedWindow,
               window.isVisible, !window.isMiniaturized,
               NSApp.isActive, window.isKeyWindow
@@ -525,8 +508,7 @@ final class EditorFocusPolicy: EditorFocusControlling {
                 // Offscreen hierarchies may prepare their initial responder;
                 // visible non-key windows never steal native input.
                 windowIsKey: window.isKeyWindow || !window.isVisible,
-                nativeTextEditingActive: localTextEditing != nil
-                    || (editorView as? EditorNSView)?.hasMarkedText() == true
+                nativeTextEditingActive: (editorView as? EditorNSView)?.hasMarkedText() == true
                     || (nativeTextEditingIsActive() && !alreadyFocused && !overlayFieldHandsOff && !hoverHandsOff)
             )
         )

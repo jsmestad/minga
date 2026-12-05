@@ -7,28 +7,20 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilder do
   alias Minga.RenderModel.UI.StatusBar.Data, as: SemanticStatusData
   alias Minga.RenderModel.UI.StatusBar.File, as: StatusFile
   alias Minga.RenderModel.UI.StatusBar.Operation, as: StatusOperation
-  alias Minga.RenderModel.UI.StatusBar.Workspace, as: StatusWorkspace
-  alias MingaEditor.Agent.WorkspaceStatus
-  alias MingaEditor.Frontend.Emit.Context
-  alias MingaEditor.Session.ChromeState
-  alias MingaEditor.Session.ChromeState.WorkspaceSummary
   alias MingaEditor.State.Operation, as: EditorOperation
   alias MingaEditor.StatusBar.Data, as: StatusBarData
   alias MingaEditor.StatusBar.Data.Agent, as: EditorStatusAgent
   alias MingaEditor.StatusBar.Data.Buffer, as: EditorStatusBuffer
   alias MingaEditor.StatusBar.Data.Common, as: EditorStatusCommon
 
-  @spec build(StatusBarData.t(), term(), term()) :: StatusBar.t()
-  def build(status_bar_data, theme, ctx) do
+  @spec build(StatusBarData.t(), term()) :: StatusBar.t()
+  def build(status_bar_data, theme) do
     %StatusBarData{common: %EditorStatusCommon{} = common, content: content} =
       StatusBarData.with_modeline_segments(status_bar_data, theme)
-
-    chrome_state = ChromeState.from_editor_state(chrome_state_input(ctx), include_tabs?: false)
 
     %StatusBar{
       content_kind: content_kind(content),
       data: data_model(common, content),
-      workspace: active_workspace_model(chrome_state),
       operation: operation_model(common.selected_operation)
     }
   end
@@ -116,44 +108,4 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilder do
   @spec nested_value(struct() | nil, atom()) :: term() | nil
   defp nested_value(nil, _field), do: nil
   defp nested_value(value, field), do: Map.fetch!(value, field)
-
-  @spec active_workspace_model(ChromeState.t()) :: StatusWorkspace.t() | nil
-  defp active_workspace_model(%ChromeState{} = chrome_state) do
-    chrome_state.workspaces
-    |> Enum.find(&(&1.id == chrome_state.active_workspace_id))
-    |> workspace_model(chrome_state)
-  end
-
-  @spec workspace_model(WorkspaceSummary.t() | nil, ChromeState.t()) :: StatusWorkspace.t() | nil
-  defp workspace_model(nil, _chrome_state), do: nil
-
-  defp workspace_model(%WorkspaceSummary{} = workspace, %ChromeState{} = chrome_state) do
-    %StatusWorkspace{
-      id: workspace.id,
-      kind: workspace.kind,
-      label: workspace.label,
-      icon: workspace.icon,
-      status: workspace.status,
-      attention_count: chrome_state.attention_count,
-      draft_count: workspace.draft_count,
-      conflict_count: workspace.conflict_count,
-      running_background_count: workspace.running_background_count,
-      closeable?: workspace.closeable?,
-      attention?: workspace.attention?
-    }
-  end
-
-  defp chrome_state_input(%Context{} = ctx) do
-    %{
-      tab_bar: ctx.tab_bar,
-      agent: WorkspaceStatus.live_agent(ctx.intent.frame.shell_state),
-      workspace: %{
-        file_tree: ctx.workspace.file_tree,
-        keymap_scope: ctx.workspace.keymap_scope,
-        agent_ui: ctx.workspace.agent_ui
-      }
-    }
-  end
-
-  defp chrome_state_input(ctx), do: ctx
 end

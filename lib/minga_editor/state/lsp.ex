@@ -20,14 +20,12 @@ defmodule MingaEditor.State.LSP do
   @type server_instance :: {atom(), String.t() | nil}
   @type server_status ::
           :starting | :initializing | :ready | {:crashed, term(), reference() | nil}
+  @type navigation_kind :: :definition | :peek_definition | :type_definition | :implementation
   @type current_origin_response_kind ::
-          :definition
-          | :peek_definition
+          {navigation_kind(), Minga.LSP.PositionEncoding.encoding()}
           | :document_highlight
           | :code_action
           | :prepare_rename
-          | :type_definition
-          | :implementation
           | :document_symbol
           | :workspace_symbol
           | :selection_range
@@ -43,6 +41,8 @@ defmodule MingaEditor.State.LSP do
   @type operation_request ::
           {:operation, :references | :rename, MingaEditor.State.Operation.id(),
            MingaEditor.State.Tab.id() | nil}
+          | {:operation, :references | :rename, MingaEditor.State.Operation.id(),
+             MingaEditor.State.Tab.id() | nil, Minga.LSP.PositionEncoding.encoding() | nil}
           | {:workspace_operation, :rename, MingaEditor.State.Operation.id(),
              MingaEditor.State.Tab.id() | nil, Minga.LSP.DocumentContext.t()}
 
@@ -562,9 +562,27 @@ defmodule MingaEditor.State.LSP do
           MingaEditor.State.Operation.id(),
           MingaEditor.State.Tab.id() | nil
         ) :: t()
-  def track_operation_request(%__MODULE__{} = lsp, ref, kind, operation_id, tab_id) do
+  def track_operation_request(%__MODULE__{} = lsp, ref, kind, operation_id, tab_id),
+    do: track_operation_request(lsp, ref, kind, operation_id, tab_id, nil)
+
+  @spec track_operation_request(
+          t(),
+          reference(),
+          :references | :rename,
+          MingaEditor.State.Operation.id(),
+          MingaEditor.State.Tab.id() | nil,
+          Minga.LSP.PositionEncoding.encoding() | nil
+        ) :: t()
+  def track_operation_request(%__MODULE__{} = lsp, ref, kind, operation_id, tab_id, encoding) do
     {:ok, pending_requests} =
-      PendingRequests.track_operation(lsp.pending_requests, ref, kind, operation_id, tab_id)
+      PendingRequests.track_operation(
+        lsp.pending_requests,
+        ref,
+        kind,
+        operation_id,
+        tab_id,
+        encoding
+      )
 
     %{lsp | pending_requests: pending_requests}
   end

@@ -292,14 +292,26 @@ defmodule Minga.Mode.OperatorPending do
   # Build and emit the motion command, with correct repetition.
   @spec execute_with_motion(OPState.t(), atom()) :: Mode.result()
   defp execute_with_motion(%OPState{operator: operator} = state, motion) do
-    cmd = motion_command(operator, motion)
-    cmds = List.duplicate(cmd, OPState.total_count(state))
+    count = OPState.total_count(state)
+
+    cmds =
+      if motion == :line_end and count > 1 and operator in [:delete, :change, :yank] do
+        [counted_motion_command(operator, motion, count)]
+      else
+        List.duplicate(motion_command(operator, motion), count)
+      end
+
     target_mode = if operator == :change, do: :insert, else: :normal
 
     # We compute count ourselves — set count to nil so the dispatcher doesn't
     # double-multiply when processing {:execute_then_transition, ...}.
     {:execute_then_transition, cmds, target_mode, OPState.to_base_state(state)}
   end
+
+  @spec counted_motion_command(OPState.operator(), atom(), pos_integer()) :: Mode.command()
+  defp counted_motion_command(:delete, motion, count), do: {:delete_motion_counted, motion, count}
+  defp counted_motion_command(:change, motion, count), do: {:change_motion_counted, motion, count}
+  defp counted_motion_command(:yank, motion, count), do: {:yank_motion_counted, motion, count}
 
   # Maps (operator, motion) → the command atom/tuple the editor expects.
   @spec motion_command(OPState.operator(), atom()) :: Mode.command()

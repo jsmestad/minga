@@ -66,10 +66,10 @@ def code_lines(n=None, cursor_msg=True):
     return "\n".join(out)
 
 def titlebar(title="chrome_state.ex", path="lib/minga_editor/session"):
+    caption = f'\n  <div style="position:absolute;left:0;right:0;text-align:center;pointer-events:none;font-size:12.5px"><span style="font-weight:600">{title}</span>  <span style="color:#8f8d88">{path}</span></div>' if title or path else ""
     return f'''<div style="height:30px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;background:#222329;border-bottom:1px solid rgba(255,255,255,0.06);position:relative">
   <div style="display:flex;gap:8px"><span style="width:12px;height:12px;border-radius:6px;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:6px;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:6px;background:#28c840"></span></div>
-  <span style="font-family:'Instrument Serif',serif;font-style:italic;font-size:15px;color:#8f8d88">minga</span>
-  <div style="position:absolute;left:0;right:0;text-align:center;pointer-events:none;font-size:12.5px"><span style="font-weight:600">{title}</span>  <span style="color:#8f8d88">{path}</span></div>
+  <span style="font-family:'Instrument Serif',serif;font-style:italic;font-size:15px;color:#8f8d88">minga</span>{caption}
 </div>'''
 
 def seg(html, extra=""): return f'<span style="display:flex;align-items:center;gap:6px;padding:0 10px;height:100%;{extra}">{html}</span>'

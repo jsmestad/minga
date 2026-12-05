@@ -51,7 +51,7 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
              PendingRequests.track_response(
                PendingRequests.new(),
                ref,
-               :definition,
+               {:definition, :utf16},
                client,
                buffer,
                7,
@@ -60,9 +60,9 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
              )
 
     assert PendingRequests.fetch(pending, ref) ==
-             {:ok, {:response, :definition, client, buffer, 7, nil, {3, 4}}}
+             {:ok, {:response, {:definition, :utf16}, client, buffer, 7, nil, {3, 4}}}
 
-    assert {:ok, {:response, :definition, ^client, ^buffer, 7, nil, {3, 4}}, pending} =
+    assert {:ok, {:response, {:definition, :utf16}, ^client, ^buffer, 7, nil, {3, 4}}, pending} =
              PendingRequests.take(pending, ref)
 
     assert PendingRequests.fetch(pending, ref) == :error
@@ -357,7 +357,7 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
       PendingRequests.track_response(
         PendingRequests.new(),
         make_ref(),
-        :definition,
+        {:definition, :utf16},
         client,
         buffer,
         -1,
@@ -370,7 +370,7 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
       PendingRequests.track_response(
         PendingRequests.new(),
         make_ref(),
-        :definition,
+        {:definition, :utf16},
         client,
         buffer,
         0,

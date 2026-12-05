@@ -43,6 +43,37 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= pane)
     }
 
+    @Test("Header paint reaches the native edge but leaves one device pixel for the split",
+          arguments: [(CGFloat(1), CGFloat(7.25)), (2, 7.75)])
+    func conversationHeaderAtViewportEdge(scale: CGFloat, leftFill: CGFloat) {
+        var geometry = EditorGeometry.preview
+        geometry.cellWidth = 8.25
+        geometry.verticalSeparators = [.init(col: 22, startRow: 0, endRow: 25)]
+        let conversation = GUICellRect(row: 0, col: 23, width: 28, height: 26)
+
+        let outsets = geometry.conversationHeaderOutsets(for: conversation, viewportWidth: 427, displayScale: scale)
+
+        #expect(outsets.left == leftFill)
+        #expect(outsets.right == 6.25)
+    }
+
+    @Test("Header paint stops before a neighbor's divider at the conversation's row")
+    func conversationHeaderBesideNeighbor() {
+        var geometry = EditorGeometry.preview
+        let conversation = GUICellRect(row: 15, col: 0, width: 28, height: 20)
+        geometry.verticalSeparators = [
+            .init(col: 28, startRow: 0, endRow: 13),
+            .init(col: 28, startRow: 15, endRow: 34)
+        ]
+
+        let interior = geometry.conversationHeaderOutsets(for: conversation, viewportWidth: 420, displayScale: 2)
+        #expect(interior.left == 0 && interior.right == 0)
+
+        geometry.verticalSeparators?.removeLast()
+        let outer = geometry.conversationHeaderOutsets(for: conversation, viewportWidth: 229, displayScale: 2)
+        #expect(outer.left == 0 && outer.right == 5)
+    }
+
     @Test("The editor regains the search toolbar's height when search closes")
     func editorReclaimsSearchToolbarHeight() {
         let gui = agentWorkspaceGUI()
@@ -62,18 +93,6 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(searchHeight < restingHeight)
         #expect(restoredHeight == restingHeight)
         #expect(chatHeight == restingHeight)
-    }
-
-    @Test("A wide workspace header keeps its ideal width up to 280 points")
-    func workspaceHeaderKeepsIdealWidthWhenRoomy() {
-        let gui = agentWorkspaceGUI()
-        let header = WorkspaceHeaderView(workspaceState: gui.workspaceState, sendAction: nil)
-        let rigid = header.frame(maxWidth: 280).fixedSize(horizontal: true, vertical: false)
-        let compressible = header.compressibleIdealWidth(maximum: 280)
-
-        #expect(width(compressible, offered: 900) == width(rigid, offered: 900))
-        #expect(width(compressible, offered: 200) <= 200)
-        #expect(minimumWidth(compressible) < minimumWidth(rigid))
     }
 
     @Test("With the sidebar open, the shell and its toolbar fit a 420 point window")

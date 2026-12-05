@@ -14,7 +14,6 @@ defmodule MingaEditor.TabWorkflowTest do
   alias MingaEditor.VimState
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
-  alias MingaEditor.WorkspaceWorkflow
 
   import MingaEditor.RenderPipeline.TestHelpers
 
@@ -58,35 +57,6 @@ defmodule MingaEditor.TabWorkflowTest do
     assert Map.has_key?(switched.parser.highlighting.highlights, second_buffer)
   end
 
-  test "restore_context/2 restores parser presentation for an evicted file context", %{
-    manager: manager
-  } do
-    state = base_state(filetype: :elixir, parser_manager: manager)
-
-    second_buffer =
-      start_supervised!(
-        {BufferProcess, content: "defmodule Restored do\nend\n", filetype: :elixir}
-      )
-
-    state = HighlightSync.setup_for_buffer_pid(state, second_buffer)
-
-    assert is_integer(Manager.buffer_id(second_buffer, manager))
-    assert Map.has_key?(state.parser.highlighting.highlights, second_buffer)
-
-    Process.sleep(2)
-
-    evicted = HighlightSync.evict_inactive(state, ttl_ms: 0)
-
-    assert Manager.buffer_id(second_buffer, manager) == nil
-    refute Map.has_key?(evicted.parser.highlighting.highlights, second_buffer)
-
-    restored = TabWorkflow.restore_context(evicted, tab_context(second_buffer))
-
-    assert restored.workspace.buffers.active == second_buffer
-    assert is_integer(Manager.buffer_id(second_buffer, manager))
-    assert Map.has_key?(restored.parser.highlighting.highlights, second_buffer)
-  end
-
   defp install_two_file_tabs(state, second_buffer) do
     tab_bar =
       Tab.new_file(1, "one.ex")
@@ -100,7 +70,7 @@ defmodule MingaEditor.TabWorkflowTest do
       |> TabBar.update_context(tab2.id, tab_context(second_buffer))
       |> TabBar.switch_to(1)
 
-    WorkspaceWorkflow.install_tab_bar(state, tab_bar)
+    put_in(state.shell_runtime.state.tab_bar, tab_bar)
   end
 
   defp tab_context(buffer) do

@@ -2,7 +2,7 @@ defmodule MingaEditor.BufferFileIdentity do
   @moduledoc """
   Focused Editor workflow for logical buffer-to-file identity projection.
 
-  `MingaEditor.State.TabBar` owns the identity-preserving tab and workspace
+  `MingaEditor.State.TabBar` owns the identity-preserving tab
   transition. This module derives a project-aware file reference and installs
   the resulting Traditional shell value into the root.
   """
@@ -17,7 +17,7 @@ defmodule MingaEditor.BufferFileIdentity do
   alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.TabBar
 
-  @doc "Rebinds matching tab and workspace references after a buffer path changes."
+  @doc "Rebinds matching tab references after a buffer path changes."
   @spec rebind(EditorState.t(), pid(), String.t() | nil) :: EditorState.t()
   def rebind(%EditorState{} = state, buffer_pid, path)
       when is_pid(buffer_pid) and (is_binary(path) or is_nil(path)) do
@@ -111,7 +111,8 @@ defmodule MingaEditor.BufferFileIdentity do
   defp traditional_tab_bar(%Runtime{}), do: nil
 
   @spec install_tab_bar(EditorState.t(), TabBar.t()) :: EditorState.t()
-  defp install_tab_bar(%EditorState{} = state, %TabBar{} = tab_bar) do
-    MingaEditor.WorkspaceWorkflow.install_tab_bar(state, tab_bar)
+  defp install_tab_bar(%EditorState{shell_runtime: runtime} = state, %TabBar{} = tab_bar) do
+    shell = TraditionalState.install_tab_bar(runtime.state, tab_bar)
+    %{state | shell_runtime: Runtime.install_traditional_state(runtime, shell)}
   end
 end

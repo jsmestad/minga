@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 77
+  def protocol_version, do: 80
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -234,8 +234,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_config_state, do: 0x97
   @spec gui_menu_bar() :: non_neg_integer()
   def gui_menu_bar, do: 0xAD
-  @spec gui_workspaces() :: non_neg_integer()
-  def gui_workspaces, do: 0x98
   @spec gui_notifications() :: non_neg_integer()
   def gui_notifications, do: 0x99
   @spec gui_observatory() :: non_neg_integer()
@@ -317,12 +315,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_git_commit, do: 0x1D
   @spec gui_action_git_open_file() :: non_neg_integer()
   def gui_action_git_open_file, do: 0x1E
-  @spec gui_action_workspace_rename() :: non_neg_integer()
-  def gui_action_workspace_rename, do: 0x1F
-  @spec gui_action_workspace_set_icon() :: non_neg_integer()
-  def gui_action_workspace_set_icon, do: 0x20
-  @spec gui_action_workspace_close() :: non_neg_integer()
-  def gui_action_workspace_close, do: 0x21
   @spec gui_action_space_leader_chord() :: non_neg_integer()
   def gui_action_space_leader_chord, do: 0x22
   @spec gui_action_space_leader_retract() :: non_neg_integer()
@@ -463,5 +455,7 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_quickfix_drawer_action, do: 0x7D
   @spec gui_action_hover_focus() :: non_neg_integer()
   def gui_action_hover_focus, do: 0x7E
+  @spec gui_action_agent_folder_recovery() :: non_neg_integer()
+  def gui_action_agent_folder_recovery, do: 0x7F
 
 end

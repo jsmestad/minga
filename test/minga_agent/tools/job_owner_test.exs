@@ -36,7 +36,7 @@ defmodule MingaAgent.Tools.JobOwnerTest do
     test "runs the job, returns the shell result, and reports start and end", %{owner: owner} do
       record = record("job-1", "echo hello")
 
-      assert {:ok, output} = JobOwner.start_foreground(owner, record)
+      assert {:settled, {:ok, output}, {:completed, 0}} = JobOwner.start_foreground(owner, record)
       assert output =~ "hello"
 
       assert_received {:job_started, "job-1", @epoch}
@@ -47,7 +47,7 @@ defmodule MingaAgent.Tools.JobOwnerTest do
     test "a nonzero exit settles as failed with the observed exit code", %{owner: owner} do
       record = record("job-1", "echo PASS; exit 42")
 
-      assert {:ok, output} = JobOwner.start_foreground(owner, record)
+      assert {:settled, {:ok, output}, {:failed, 42}} = JobOwner.start_foreground(owner, record)
       assert output =~ "PASS"
       assert_received {:job_settled, "job-1", @epoch, :failed, 42, _output}
     end
@@ -67,7 +67,7 @@ defmodule MingaAgent.Tools.JobOwnerTest do
         end
       ]
 
-      assert {:error, {:incomplete, :timeout, "started"}} =
+      assert {:settled, {:error, {:incomplete, :timeout, "started"}}, {:timeout, nil}} =
                JobOwner.start_foreground(owner, record, opts)
 
       assert_received {:job_settled, "job-1", @epoch, :timeout, nil, _output}
@@ -76,7 +76,7 @@ defmodule MingaAgent.Tools.JobOwnerTest do
     test "a crashed job task settles as crashed and errors the caller", %{owner: owner} do
       record = record("job-1", "ignored")
 
-      assert {:error, message} =
+      assert {:settled, {:error, message}, {:crashed, nil}} =
                JobOwner.start_foreground(owner, record, process_backend: CrashBackend)
 
       assert message =~ "backend_crashed"
@@ -133,7 +133,7 @@ defmodule MingaAgent.Tools.JobOwnerTest do
       assert_receive {:job_started, "job-1", @epoch}, 5_000
 
       assert :ok = JobOwner.cancel(owner, "job-1")
-      assert {:error, "job cancelled"} = Task.await(caller)
+      assert {:settled, {:error, "job cancelled"}, {:cancelled, nil}} = Task.await(caller)
     end
 
     test "returns not found for an ended or unknown job", %{owner: owner} do

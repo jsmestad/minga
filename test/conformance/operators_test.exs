@@ -65,6 +65,46 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare
     },
     %{
+      name: "J places the cursor on the inserted separator",
+      type: :operator,
+      content: "hello\n  world",
+      cursor: %{line: 0, col: 1},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J places the cursor at the byte boundary after multibyte text",
+      type: :operator,
+      content: "é界\n  world",
+      cursor: %{line: 0, col: 0},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J with an empty first line leaves the cursor at the start",
+      type: :operator,
+      content: "\n  world",
+      cursor: %{line: 0, col: 0},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J with an empty next line leaves the cursor on the last character",
+      type: :operator,
+      content: "hello界\n\nnext",
+      cursor: %{line: 0, col: 0},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J on the final line leaves the cursor unchanged",
+      type: :operator,
+      content: "hello\nworld",
+      cursor: %{line: 1, col: 1},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
       name: "dollar delete removes to end of line",
       type: :operator,
       content: "one two",
@@ -139,9 +179,9 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare,
       tags: [:known_divergence],
       known_divergence: %{
-        reason: "Minga still pastes a deleted word back into the wrong span and cursor position.",
+        reason: "The incorrect `dw` register span changes the paste position and text.",
         failures: [:content, :cursor, :register],
-        actual: %{line: 0, content: "wone to", col: 6, register: "one t"}
+        actual: %{line: 0, content: "wone to", col: 5, register: "one t"}
       }
     },
     %{
@@ -153,9 +193,9 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare,
       tags: [:known_divergence],
       known_divergence: %{
-        reason: "Minga still puts the paste cursor one column too far right after `dwP`.",
+        reason: "The incorrect `dw` register span makes `dwP` select a later character.",
         failures: [:cursor, :register],
-        actual: %{line: 0, col: 5, register: "one t"}
+        actual: %{line: 0, col: 4, register: "one t"}
       }
     },
     %{
@@ -171,6 +211,102 @@ defmodule Minga.Conformance.OperatorsTest do
         failures: [:content, :register],
         actual: %{content: "wo", register: "one t"}
       }
+    },
+    %{
+      name: "c2$ changes through the next line end",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "c2$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "2c$ changes through the next line end",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "2c$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes counted lines from column zero",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "y2$ yanks counted lines from column zero",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "y2$",
+      compare: @compare
+    },
+    %{
+      name: "c2$ stops before a blank target line terminator",
+      type: :operator,
+      content: "ab\n\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "c2$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "d2$ clamps a partial-line cursor to the surviving line end",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 1},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes whole lines from indentation",
+      type: :operator,
+      content: "  ab\ncd\nef",
+      cursor: %{line: 0, col: 1},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes whole lines from the first nonblank",
+      type: :operator,
+      content: "  ab\ncd\nef",
+      cursor: %{line: 0, col: 2},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes whole lines from a whitespace-only prefix",
+      type: :operator,
+      content: "  \ncd\nef",
+      cursor: %{line: 0, col: 1},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "c2$ on the final line cancels",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 2, col: 0},
+      keys: "c2$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "d2$ on the final line cancels",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 2, col: 0},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "y2$ on the final line cancels",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 2, col: 0},
+      keys: "y2$",
+      compare: @compare
     },
     %{
       name: "cc changes current line",

@@ -25,6 +25,7 @@ nonisolated public enum FrontendActionComposition {
         case .executeCommand(let name): .executeCommand(name: name)
         case .agentToolToggle(let messageID): .agentToolToggle(messageID: messageID)
         case .agentReadRetainedOutput(let messageID, let offer): .agentReadRetainedOutput(messageID: messageID, offer: offer)
+        case .agentFolderRecovery(let messageID, let offer): .agentFolderRecovery(messageID: messageID, offer: offer)
         case .composerSubmit(let generation, let offer): .agentComposerSubmit(generation: generation, offer: offer)
         case .composerQueue(let generation, let offer, let followUp, let target):
             .agentComposerQueue(generation: generation, offer: offer, followUp: followUp, target: target)
@@ -69,15 +70,6 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: WorkspaceHeaderView.Action) -> OutboundAction {
-        switch action {
-        case .executeCommand(let name): .executeCommand(name: name)
-        case .setIcon(let id, let icon): .workspaceSetIcon(id: id, icon: icon)
-        case .close(let id): .workspaceClose(id: id)
-        case .rename(let id, let name): .workspaceRename(id: id, name: name)
-        }
-    }
-
     public static func outbound(_ action: SearchToolbar.Action) -> OutboundAction {
         switch action {
         case .focus(let replaceMode): .searchFocus(replaceMode: replaceMode)
@@ -104,8 +96,9 @@ nonisolated public enum FrontendActionComposition {
 
     public static func outbound(_ action: TasksDrawerView.Action) -> OutboundAction {
         switch action {
-        case .rowAction(let rowID, let action): .tasksDrawerAction(rowID: rowID, action: action)
-        case .openActMenu(let rowID): .actMenuTarget(.tasksDrawer(rowID: rowID))
+        case .rowAction(let rowID, let action, let offer, let targetVisible):
+            .tasksDrawerAction(rowID: rowID, action: action, offer: offer, targetVisible: targetVisible)
+        case .openActMenu(let rowID, let offer): .actMenuTarget(.tasksDrawer(rowID: rowID, offer: offer))
         case .runCommand(let name): .executeCommand(name: name)
         }
     }

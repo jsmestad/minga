@@ -109,6 +109,9 @@ defmodule Minga.LSP.TextEdit do
 
   @spec byte_column(String.t(), non_neg_integer(), PositionEncoding.encoding()) ::
           {:ok, non_neg_integer()} | {:error, :invalid_edit}
+  defp byte_column(line, character, :utf8) when character > byte_size(line),
+    do: {:ok, byte_size(line)}
+
   defp byte_column(line, character, :utf8) when character <= byte_size(line) do
     prefix = binary_part(line, 0, character)
     if String.valid?(prefix), do: {:ok, character}, else: {:error, :invalid_edit}
@@ -121,7 +124,7 @@ defmodule Minga.LSP.TextEdit do
   @spec walk_units(String.t(), integer(), :utf16 | :utf32, non_neg_integer()) ::
           {:ok, non_neg_integer()} | {:error, :invalid_edit}
   defp walk_units(_line, 0, _encoding, byte_offset), do: {:ok, byte_offset}
-  defp walk_units(<<>>, _remaining, _encoding, _byte_offset), do: {:error, :invalid_edit}
+  defp walk_units(<<>>, _remaining, _encoding, byte_offset), do: {:ok, byte_offset}
 
   defp walk_units(<<codepoint::utf8, rest::binary>>, remaining, encoding, byte_offset) do
     units = units(codepoint, encoding)

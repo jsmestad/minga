@@ -516,55 +516,6 @@ struct GUIStatusBarDecoderTests {
         #expect(update.backgroundSubagentLabel == "session-3: agent tests")
     }
 
-    @Test("Decode gui_status_bar workspace section")
-    func decodeWorkspaceSection() throws {
-        var identity = Data()
-        identity.append(0) // contentKind = buffer
-        identity.append(0) // mode = normal
-        identity.append(0) // flags
-
-        var workspace = Data()
-        appendU16(&workspace, 7) // id
-        workspace.append(1) // kind = agent
-        workspace.append(2) // status = tool_executing
-        appendU16(&workspace, 0x0003) // flags
-        appendU16(&workspace, 4) // draft count
-        appendU16(&workspace, 1) // conflict count
-        appendU16(&workspace, 2) // background count
-        appendU16(&workspace, 3) // attention count
-        appendString8(&workspace, "Review")
-        appendString8(&workspace, "cpu")
-
-        let sections = [
-            buildSection(SECTION_IDENTITY, identity),
-            buildSection(SECTION_WORKSPACE, workspace),
-        ]
-
-        var data = Data()
-        data.append(OP_GUI_STATUS_BAR)
-        data.append(UInt8(sections.count))
-        for section in sections { data.append(section) }
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiStatusBar(let update) = cmd else {
-            Issue.record("Expected .guiStatusBar")
-            return
-        }
-
-        #expect(update.workspace?.id == 7)
-        #expect(update.workspace?.kind == .agent)
-        #expect(update.workspace?.status == .executingTool)
-        #expect(update.workspace?.flags.rawValue == 0x0003)
-        #expect(update.workspace?.draftCount == 4)
-        #expect(update.workspace?.conflictCount == 1)
-        #expect(update.workspace?.backgroundCount == 2)
-        #expect(update.workspace?.attentionCount == 3)
-        #expect(update.workspace?.label == "Review")
-        #expect(update.workspace?.icon == "cpu")
-    }
-
     @Test("Decode gui_status_bar agent variant (sectioned format)")
     func decodeAgentVariant() throws {
         var identity = Data()
@@ -2355,6 +2306,7 @@ struct GUIActMenuDecoderTests {
     @Test("Menu keeps two decisions, ordering, filter and the distinction between keys and consequences")
     func actMenuPayload() throws {
         var payload = Data([1, 1, 2, 3, 4, 5, 6, 7, 8, 1])
+        payload.append(0) // This Review menu does not bind its keyboard to an approval.
         appendU16(&payload, 0xFFFE)
         appendU16(&payload, 0xFFFE)
         appendU16(&payload, 18)
@@ -2380,6 +2332,7 @@ struct GUIActMenuDecoderTests {
         }
         #expect(decoded.offerID == 0x0102_0304_0506_0708)
         #expect(decoded.role == .minga)
+        #expect(!decoded.boundKeys)
         #expect(decoded.anchor == .caret)
         #expect(decoded.selectedID == 18)
         #expect(decoded.title == "Minga’s edit")
@@ -2747,188 +2700,6 @@ struct GUIAgentChatDecoderTests {
 
 }
 
-
-// MARK: - gui_workspaces (0x98)
-
-@Suite("GUI Workspaces Decoder")
-struct GUIWorkspacesDecoderTests {
-    @Test("Decode canonical workspaces with visible tabs")
-    func decodeCanonicalWorkspaces() throws {
-        var payload = Data()
-        payload.append(2) // version
-        appendU16(&payload, 1) // active_workspace_id
-        payload.append(1) // mode = agent
-        payload.append(1) // flags = has attention
-        payload.append(2) // workspace_count
-
-        appendWorkspace(&payload, id: 0, kind: 0, status: 0, flags: 0, r: 0x51, g: 0xAF, b: 0xEF, tabCount: 2, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "minga", icon: "folder")
-        appendWorkspace(&payload, id: 1, kind: 1, status: 2, flags: 0x0003, r: 0xC6, g: 0x78, b: 0xDD, tabCount: 1, draftCount: 4, conflictCount: 2, runningBackgroundCount: 1, label: "Review", icon: "cpu")
-
-        appendU16(&payload, 1) // visible_tab_count
-        appendVisibleTab(&payload, id: 42, workspaceId: 1, kind: 0, flags: 0x0013, pathHash: 0x12345678, icon: "", label: "agent.ex", path: "/tmp/agent.ex")
-
-        var data = Data([OP_GUI_WORKSPACES])
-        appendU16(&data, UInt16(payload.count))
-        data.append(payload)
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiWorkspaces(let version, let activeId, let mode, let flags, let workspaces, let visibleTabs) = cmd else {
-            Issue.record("Expected .guiWorkspaces, got \(String(describing: cmd))")
-            return
-        }
-
-        #expect(version == 2)
-        #expect(activeId == 1)
-        #expect(mode == .agent)
-        #expect(flags == [.hasAttention])
-        #expect(workspaces.count == 2)
-        #expect(workspaces[0].kind == .manual)
-        #expect(workspaces[0].label == "minga")
-        #expect(workspaces[1].id == 1)
-        #expect(workspaces[1].kind == .agent)
-        #expect(workspaces[1].agentStatus == .executingTool)
-        #expect(workspaces[1].flags == [.attention, .closeable])
-        #expect(workspaces[1].draftCount == 4)
-        #expect(workspaces[1].conflictCount == 2)
-        #expect(workspaces[1].runningBackgroundCount == 1)
-        #expect(workspaces[1].icon == "cpu")
-        #expect(visibleTabs.count == 1)
-        #expect(visibleTabs[0].id == 42)
-        #expect(visibleTabs[0].workspaceId == 1)
-        #expect(visibleTabs[0].flags.rawValue == 0x0013)
-        #expect(visibleTabs[0].pathHash == 0x12345678)
-        #expect(visibleTabs[0].tintColorRGB == 0x7AA2F7)
-        #expect(visibleTabs[0].label == "agent.ex")
-        #expect(visibleTabs[0].path == "/tmp/agent.ex")
-    }
-
-    @Test("Decode legacy version 1 workspaces without tint color")
-    func decodeLegacyVersion1() throws {
-        var payload = Data()
-        payload.append(1) // version
-        appendU16(&payload, 1) // active_workspace_id
-        payload.append(0) // mode = editor
-        payload.append(0) // flags
-        payload.append(1) // workspace_count
-
-        appendWorkspace(&payload, id: 1, kind: 0, status: 0, flags: 0, r: 0x51, g: 0xAF, b: 0xEF, tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "minga", icon: "folder")
-
-        appendU16(&payload, 1) // visible_tab_count
-        appendVisibleTab(&payload, id: 42, workspaceId: 1, kind: 0, flags: 0x0013, pathHash: 0x12345678, icon: "", label: "agent.ex", path: "/tmp/agent.ex", tintColorRGB: nil)
-
-        var data = Data([OP_GUI_WORKSPACES])
-        appendU16(&data, UInt16(payload.count))
-        data.append(payload)
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiWorkspaces(let version, _, _, _, _, let visibleTabs) = cmd else {
-            Issue.record("Expected .guiWorkspaces, got \(String(describing: cmd))")
-            return
-        }
-
-        #expect(version == 1)
-        #expect(visibleTabs.count == 1)
-        #expect(visibleTabs[0].id == 42)
-        #expect(visibleTabs[0].tintColorRGB == 0)
-    }
-
-    @Test("Decode canonical workspaces with zero workspaces and tabs")
-    func decodeEmpty() throws {
-        var payload = Data()
-        payload.append(2) // version
-        appendU16(&payload, 0) // active_workspace_id
-        payload.append(0) // mode = editor
-        payload.append(0) // flags
-        payload.append(0) // workspace_count
-        appendU16(&payload, 0) // visible_tab_count
-
-        var data = Data([OP_GUI_WORKSPACES])
-        appendU16(&data, UInt16(payload.count))
-        data.append(payload)
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiWorkspaces(_, _, _, _, let workspaces, let visibleTabs) = cmd else {
-            Issue.record("Expected .guiWorkspaces")
-            return
-        }
-        #expect(workspaces.isEmpty)
-        #expect(visibleTabs.isEmpty)
-    }
-
-    @Test("Truncated canonical workspace payload throws malformed")
-    func truncatedPayloadThrows() {
-        let data = Data([OP_GUI_WORKSPACES, 0, 8, 1, 0, 0, 0])
-
-        #expect(throws: ProtocolDecodeError.self) {
-            try decodeCommand(data: data, offset: 0)
-        }
-    }
-
-    @Test("Invalid UTF-8 in canonical workspace payload throws malformed")
-    func invalidUTF8Throws() {
-        var payload = Data()
-        payload.append(2) // version
-        appendU16(&payload, 1) // active_workspace_id
-        payload.append(1) // mode = agent
-        payload.append(0) // flags
-        payload.append(1) // workspace_count
-        appendU16(&payload, 1) // id
-        payload.append(1) // kind = agent
-        payload.append(0) // status = idle
-        appendU16(&payload, 0) // flags
-        appendRGB(&payload, 0xC6, 0x78, 0xDD)
-        appendU16(&payload, 1) // tab_count
-        appendU16(&payload, 0) // draft_count
-        appendU16(&payload, 0) // conflict_count
-        appendU16(&payload, 0) // running_background_count
-        payload.append(1) // label_len
-        payload.append(0xFF) // invalid UTF-8 label
-        payload.append(0) // icon_len
-        appendU16(&payload, 0) // visible_tab_count
-
-        var data = Data([OP_GUI_WORKSPACES])
-        appendU16(&data, UInt16(payload.count))
-        data.append(payload)
-
-        #expect(throws: ProtocolDecodeError.self) {
-            try decodeCommand(data: data, offset: 0)
-        }
-    }
-
-    private func appendWorkspace(_ data: inout Data, id: UInt16, kind: UInt8, status: UInt8, flags: UInt16, r: UInt8, g: UInt8, b: UInt8, tabCount: UInt16, draftCount: UInt16, conflictCount: UInt16, runningBackgroundCount: UInt16, label: String, icon: String) {
-        appendU16(&data, id)
-        data.append(kind)
-        data.append(status)
-        appendU16(&data, flags)
-        appendRGB(&data, r, g, b)
-        appendU16(&data, tabCount)
-        appendU16(&data, draftCount)
-        appendU16(&data, conflictCount)
-        appendU16(&data, runningBackgroundCount)
-        appendString8(&data, label)
-        appendString8(&data, icon)
-    }
-
-    private func appendVisibleTab(_ data: inout Data, id: UInt32, workspaceId: UInt16, kind: UInt8, flags: UInt16, pathHash: UInt32, icon: String, label: String, path: String, tintColorRGB: UInt32? = 0x7AA2F7) {
-        appendU32(&data, id)
-        appendU16(&data, workspaceId)
-        data.append(kind)
-        appendU16(&data, flags)
-        appendU32(&data, pathHash)
-        appendString8(&data, icon)
-        appendString16(&data, label)
-        appendString16(&data, path)
-        if let tintColorRGB {
-            appendU32(&data, tintColorRGB)
-        }
-    }
-}
 
 // MARK: - gui_hover_popup (0x81)
 
@@ -3735,6 +3506,53 @@ struct AgentTranscriptDecoderTests {
         #expect(messages[0].retainedOutputOffer == offer)
         #expect(messages[1].retainedOutputOffer == offer)
         #expect(messages[2].retainedOutputOffer == nil)
+    }
+
+    @Test("Folder recovery preserves the offer, displayed copy and plain tool payload", arguments: ["SPC a f", ""])
+    func folderRecoveryBody(keyHint: String) throws {
+        let label = "New conversation in folder…"
+        let stepText = "Stopped: no working folder."
+        let result = "The shell command did not run."
+        let id: UInt32 = 0xA1020304
+        var body = Data([0x0D])
+        body.append(contentsOf: UInt8(1)...UInt8(16))
+        appendString16(&body, label)
+        appendString16(&body, keyHint)
+        body.append(contentsOf: [4, 1, 1]) // status, error, collapsed
+        appendU32(&body, 42)
+        appendString16(&body, "shell")
+        appendString16(&body, "pwd")
+        body.append(4) // stopped
+        appendString16(&body, stepText)
+        appendU32(&body, UInt32(result.utf8.count))
+        body.append(contentsOf: result.utf8)
+        body.append(contentsOf: [1, 3]) // approval scope, preview kind
+        appendU16(&body, 1)
+        appendString16(&body, "preview")
+
+        let frame = buildFullReplace(epoch: 9, entries: [(id: id, body: body)])
+        let (command, _) = try decodeCommand(data: frame, offset: 0)
+        guard case .guiAgentTranscript(_, _, _, _, _, let messages) = command,
+              let message = messages.first,
+              case .toolCall("shell", "pwd", 4, true, true, 1, 42, let output, 3, let preview, let step) = message.content else {
+            Issue.record("Expected a plain tool with folder recovery")
+            return
+        }
+        #expect(message.beamId == id)
+        #expect(message.retainedOutputOffer == nil)
+        #expect(step == Wire.ToolStep(text: stepText, state: 4, folderRecovery: .init(
+            high: 0x0102030405060708, low: 0x090A0B0C0D0E0F10, label: label, keyHint: keyHint
+        )))
+        #expect(output == result && preview == ["preview"])
+
+        var zeroOffer = body
+        zeroOffer.replaceSubrange(1..<17, with: Data(count: 16))
+        for entry in [(id: UInt32(0), body: body), (id: id, body: zeroOffer)] {
+            let invalid = buildFullReplace(epoch: 9, entries: [entry])
+            #expect(throws: ProtocolDecodeError.self) {
+                try decodeCommand(data: invalid, offset: 0)
+            }
+        }
     }
 
     @Test("approval rejects every truncated body instead of accepting an ID-less payload")

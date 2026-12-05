@@ -8,6 +8,8 @@ Traffic lights, the small `minga` wordmark, and the centred file name followed b
 
 The title names the focused window, which is what macOS shows in the Window menu, Mission Control and ``⌘` `` switching. There is one modeline, and it follows focus as the title does: its file segment names the focused window's buffer ([ADR-0009](../adr/0009-one-modeline-and-window-labels.md)). While two or more buffer windows are visible, each one shows a one-row label at its top edge with its buffer's name, so a window you are not in is still named; with a single window there is no label. Terminal windows show the buffer and its working directory: `*terminal 2*  ~/code/minga`. The TUI has no title bar; the terminal tab title (OSC 2) carries `retry.ex · minga`.
 
+When the conversation has focus and no file of its own, leave the title bar's centre and the modeline's file slot empty. The wordmark, mode and task status stay.
+
 ## Modeline
 
 The modeline is the spine. It is the one place state is always visible.
@@ -186,6 +188,8 @@ Files never need closing; only unsaved or unreviewed work is called out. Back an
 - **Minga's tasks are not part of the window session.** They keep running across windows and restarts, and show on the home buffer and in the modeline. The session restores only what the window held: open files, cursors, scroll and the active buffer.
 - **`minga` with no arguments** behaves like `minga .` inside a project. Outside any project, the home lists recent projects, numbered.
 - **macOS routes** (dragging a folder onto the Dock icon, File › Open Folder) take the same path. The TUI and macOS draw the same picture.
+
+A conversation can start without a working folder. If a tool needs files, its stopped step explains why and offers **New conversation in folder…** in that row. There is no warning banner. Folder choice confirms the effective root and opens a separate conversation with only the original request as an unsent draft. The first conversation keeps its history and its original access.
 
 ## Empty states and notices with actions
 

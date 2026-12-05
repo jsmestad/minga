@@ -833,6 +833,8 @@ defmodule MingaAgent.Tools do
               capture_key: context.capture_key
             ]
 
+            shell_opts = put_pinned_shell_check(shell_opts, context)
+
             run_shell_job(job_session, spec,
               shell_opts: shell_opts,
               on_output: shell_output_callback,
@@ -845,6 +847,17 @@ defmodule MingaAgent.Tools do
       end
     )
   end
+
+  @spec put_pinned_shell_check(keyword(), Context.t()) :: keyword()
+  defp put_pinned_shell_check(opts, %Context{
+         router_context: %{project_view: %ProjectView{launch_folder: {_, _}} = view}
+       }) do
+    Keyword.put(opts, :working_directory_check, fn ->
+      if ProjectView.active?(view), do: :ok, else: {:error, "The launch folder changed."}
+    end)
+  end
+
+  defp put_pinned_shell_check(opts, _context), do: opts
 
   # The owning Session runs jobs only when it started this provider; nothing else may stand in for it.
   @spec job_session(Context.t()) :: GenServer.server() | nil
@@ -898,11 +911,14 @@ defmodule MingaAgent.Tools do
     shell_opts = Keyword.put(Keyword.fetch!(opts, :shell_opts), :on_output, opts[:on_output])
 
     case JobOwner.start_foreground(owner, record, shell_opts) do
-      {:error, reason} when reason in [:stale_epoch, :already_running, :cancelled] ->
+      {:error, reason} ->
         {:error, "Failed to start shell job: #{inspect(reason)}"}
 
-      result ->
-        retained_process_result(result, Keyword.fetch!(opts, :context))
+      {:settled, result, verdict} ->
+        case retained_process_result(result, Keyword.fetch!(opts, :context)) do
+          {tag, %Output{} = output} -> {tag, Output.with_job_verdict(output, verdict)}
+          {:error, reason} -> {:error, reason}
+        end
     end
   catch
     :exit, reason -> {:error, "Shell job owner is unavailable: #{inspect(reason)}"}

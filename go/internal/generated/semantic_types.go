@@ -505,15 +505,16 @@ type TasksDrawerLine struct {
 }
 
 type TasksDrawerRow struct {
-	ID      string
-	Depth   uint8
-	Flags   uint8
-	State   uint8
-	Title   string
-	Words   string
-	Age     string
-	Detail  []TasksDrawerLine
-	Actions []TasksDrawerHint
+	ID            string
+	Depth         uint8
+	Flags         uint8
+	State         uint8
+	Title         string
+	Words         string
+	Age           string
+	Detail        []TasksDrawerLine
+	Actions       []TasksDrawerHint
+	ApprovalOffer uint64
 }
 
 type AgentQueueHint struct {
@@ -742,19 +743,6 @@ type GuiStatusBarModeline struct {
 type GuiStatusBarSelection struct {
 	SelectionMode uint8
 	SelectionSize uint32
-}
-
-type GuiStatusBarWorkspace struct {
-	WorkspaceID            uint16
-	Kind                   uint8
-	Status                 uint8
-	Flags                  uint16
-	DraftCount             uint16
-	ConflictCount          uint16
-	RunningBackgroundCount uint16
-	AttentionCount         uint16
-	Label                  string
-	Icon                   string
 }
 
 type GuiStatusBarPendingKeys struct {
@@ -1051,6 +1039,7 @@ type GuiTasksDrawerFields struct {
 	Prompt     string
 	HasEmpty   uint8
 	Empty      EmptyList
+	KeyOffer   uint64
 }
 
 type GuiDiagnosticsDrawerFields struct {
@@ -1119,6 +1108,7 @@ type GuiActMenuFields struct {
 	Visible      uint8
 	OfferID      uint64
 	Role         uint8
+	BoundKeys    uint8
 	AnchorRow    uint16
 	AnchorColumn uint16
 	Selected     uint16
@@ -1133,14 +1123,6 @@ type GuiEditTimelineFields struct {
 	ViewingIndex uint16
 	Entries      []EditTimelineEntry
 	Files        []EditTimelineFile
-}
-
-type GuiWorkspacesFields struct {
-	Visible           uint8
-	ActiveWorkspaceID uint16
-	Mode              uint8
-	Flags             uint8
-	WorkspaceCount    uint8
 }
 
 type GuiNotificationsFields struct {

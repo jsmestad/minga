@@ -317,7 +317,7 @@ defmodule MingaEditor.Session.RecoveryTest do
       swap_enabled?: true,
       session_enabled?: false,
       swap_scope: swap_scope,
-      startup_identity: {:traditional, nil, nil, buffers, List.first(buffers)},
+      startup_identity: {:traditional, nil, buffers, List.first(buffers)},
       events_registry: ctx.events
     }
   end

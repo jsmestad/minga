@@ -7,7 +7,6 @@ defmodule MingaEditor.BufferActivation do
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.BufferLifecycle
-  alias MingaEditor.WorkspaceWorkflow
 
   @type state :: EditorState.t()
   @type option ::
@@ -64,11 +63,9 @@ defmodule MingaEditor.BufferActivation do
         %{state | buffer_lifecycle: BufferLifecycle.expect_buffer(state.buffer_lifecycle, :open)}
 
       :open ->
-        previous = state
         {runtime, workspace} = Runtime.route_buffer_switched(state.shell_runtime, state.workspace)
 
-        state = %{state | shell_runtime: runtime, workspace: workspace}
-        WorkspaceWorkflow.persist_changes(previous, state)
+        %{state | shell_runtime: runtime, workspace: workspace}
     end
   end
 end

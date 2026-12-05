@@ -24,6 +24,7 @@ defmodule Minga.Buffer.Process do
     ConflictIndex,
     Cursor,
     CursorContext,
+    CursorShift,
     Document,
     DraftOrigins,
     FileMutation,
@@ -52,6 +53,7 @@ defmodule Minga.Buffer.Process do
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.KeptReview.{GitEvidence, Ledger, Observation}
+  alias Minga.Buffer.Persistence.LocalWriter
   alias Minga.Buffer.Persistence.SystemFileSystem
   alias Minga.Buffer.Provenance
   alias Minga.Buffer.State.LocalPersistence
@@ -209,6 +211,10 @@ defmodule Minga.Buffer.Process do
   def insert_text(server, text, source \\ EditSource.user()) do
     GenServer.call(server, {:insert_text, text, source})
   end
+
+  @doc "Inserts newline-terminated text as complete lines above the cursor."
+  @spec insert_lines_above(GenServer.server(), String.t()) :: :ok | {:error, :read_only}
+  def insert_lines_above(server, lines), do: GenServer.call(server, {:insert_lines_above, lines})
 
   @doc """
   Replaces a characterwise inclusive range with new text, as one undo entry.
@@ -575,6 +581,11 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:move_to, pos})
   end
 
+  @doc "Restores a saved cursor, following intervening line edits before placing it."
+  @spec restore_cursor(GenServer.server(), Cursor.checkpoint()) :: :ok
+  def restore_cursor(server, checkpoint),
+    do: GenServer.call(server, {:restore_cursor, checkpoint})
+
   @doc "Moves to an exact byte position only while the expected content revision is current."
   @spec move_to_if_version(GenServer.server(), non_neg_integer(), Document.position()) ::
           {:ok, Document.position()} | {:error, :stale | :position_out_of_range}
@@ -671,6 +682,13 @@ defmodule Minga.Buffer.Process do
   @spec reload(GenServer.server()) :: :ok | {:error, term()}
   def reload(server) do
     GenServer.call(server, :reload, @file_io_call_timeout)
+  end
+
+  @doc "Reconciles one external disk hint against current buffer state."
+  @spec reconcile_disk_change(GenServer.server(), String.t(), :native | :bulk) ::
+          :ignored | :unchanged | :reloaded | :conflict | {:error, term()}
+  def reconcile_disk_change(server, path, source) when source in [:native, :bulk] do
+    GenServer.call(server, {:external_change, path, source}, @file_io_call_timeout)
   end
 
   @doc "Saves the buffer content to a specific file path."
@@ -965,6 +983,10 @@ defmodule Minga.Buffer.Process do
   def cursor(server) do
     GenServer.call(server, :cursor)
   end
+
+  @doc "Returns the cursor and the change sequence it belongs to in one observation."
+  @spec cursor_checkpoint(GenServer.server()) :: Cursor.checkpoint()
+  def cursor_checkpoint(server), do: GenServer.call(server, :cursor_checkpoint)
 
   @doc "Returns one coherent cursor-local snapshot for completion and movement work."
   @spec cursor_context(GenServer.server()) :: CursorContext.t()
@@ -1457,6 +1479,7 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:bounded_append, text, max_lines, max_bytes})
   end
 
+  alias Minga.Buffer.RenderRevision
   alias Minga.Buffer.RenderSnapshot
   alias Minga.Buffer.RendererConsume
   alias Minga.Buffer.SyncSnapshot
@@ -1971,6 +1994,7 @@ defmodule Minga.Buffer.Process do
         state = %BufState{
           document: document,
           undo_history: UndoHistory.new(document, history_options(opts)),
+          render_revision: RenderRevision.new(),
           file_path: path,
           filetype: filetype,
           options_server: options_server,
@@ -2034,15 +2058,16 @@ defmodule Minga.Buffer.Process do
 
           document = Document.new(text)
 
-          new_state = %{
-            BufState.open_saved_content(state, file_path, {mtime, size}, text)
-            | document: document,
-              filetype: filetype,
-              options: reseed_options(state, filetype),
-              decorations: Decorations.new(),
-              undo_history: UndoHistory.reset(state.undo_history, document),
-              change_log: ChangeLog.clear(state.change_log)
-          }
+          new_state =
+            %{
+              BufState.open_saved_content(state, file_path, {mtime, size}, text)
+              | document: document,
+                filetype: filetype,
+                options: reseed_options(state, filetype),
+                decorations: Decorations.new(),
+                undo_history: UndoHistory.reset(state.undo_history, document)
+            }
+            |> publish_change_log(ChangeLog.clear(state.change_log))
 
           new_state =
             new_state |> take_kept_swap() |> rebuild_conflict_index() |> reconcile_kept()
@@ -2080,6 +2105,20 @@ defmodule Minga.Buffer.Process do
   def handle_call({:insert_text, text, source}, _from, state) do
     result = Operation.insert_at_cursor(state.document, text)
     {:reply, :ok, record_operation(state, result, source)}
+  end
+
+  def handle_call({:insert_lines_above, _lines}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:insert_lines_above, lines}, _from, state) do
+    {line, _} = Document.cursor(state.document)
+    start = {line, 0}
+    original = Cursor.place(state.document, start)
+    {:edited, inserted, delta} = Operation.insert_at_cursor(original, lines)
+
+    result = {:edited, Cursor.place(inserted, start), EditDelta.mark_whole_line_splice(delta)}
+
+    {:reply, :ok, record_operation(%{state | document: original}, result, EditSource.user())}
   end
 
   def handle_call(
@@ -2429,6 +2468,12 @@ defmodule Minga.Buffer.Process do
     {:reply, :ok, %{state | document: new_buf}}
   end
 
+  def handle_call({:restore_cursor, {position, sequence}}, _from, state) do
+    position = ChangeLog.restore_cursor(state.change_log, position, sequence)
+
+    {:reply, :ok, %{state | document: Cursor.place(state.document, position)}}
+  end
+
   def handle_call({:move_to_review_unit, unit}, _from, state),
     do: move_to_pending_review_unit(state, unit)
 
@@ -2544,6 +2589,27 @@ defmodule Minga.Buffer.Process do
     case Persistence.read_content(state, state.file_path) do
       {:ok, text} -> {:reply, :ok, reload_text(state, text), {:continue, :retry_minga_waits}}
       {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:external_change, path, source}, _from, state) do
+    if not is_binary(state.file_path) or Path.expand(state.file_path) != Path.expand(path) or
+         BufState.mtime(state) == nil do
+      {:reply, :ignored, state}
+    else
+      baseline_metadata = {BufState.mtime(state), BufState.file_size(state)}
+      disk_metadata = Persistence.file_metadata(state, state.file_path)
+
+      cond do
+        disk_metadata == {nil, nil} ->
+          {:reply, :ignored, state}
+
+        source == :bulk and disk_metadata == baseline_metadata ->
+          {:reply, :unchanged, state}
+
+        true ->
+          external_change_reply(state, disk_metadata)
+      end
     end
   end
 
@@ -2918,6 +2984,10 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:cursor, _from, state) do
     {:reply, Document.cursor(state.document), state}
+  end
+
+  def handle_call(:cursor_checkpoint, _from, state) do
+    {:reply, {Document.cursor(state.document), ChangeLog.sequence(state.change_log)}, state}
   end
 
   def handle_call(:cursor_with_review_position, _from, state) do
@@ -3865,8 +3935,45 @@ defmodule Minga.Buffer.Process do
 
   # Takes the file's text as the new saved text.
   # The difference is a history edit, never a reset (ADR-0012, decision 10).
+  defp external_change_reply(state, disk_metadata) do
+    case Persistence.read_content(state, state.file_path) do
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
+
+      {:ok, content} ->
+        external_change_content_reply(state, disk_metadata, content)
+    end
+  end
+
+  defp external_change_content_reply(state, disk_metadata, content) do
+    case Persistence.file_metadata(state, state.file_path) do
+      metadata when metadata != disk_metadata ->
+        {:reply, {:error, :stale}, state}
+
+      _ ->
+        unchanged? =
+          is_binary(BufState.file_hash(state)) and
+            Persistence.content_fingerprint(content) == BufState.file_hash(state)
+
+        cond do
+          unchanged? ->
+            {:reply, :unchanged, BufState.acknowledge_disk_metadata(state, disk_metadata)}
+
+          BufState.dirty?(state) ->
+            {:reply, :conflict, state}
+
+          true ->
+            {:reply, :reloaded, reload_text(state, content, disk_metadata),
+             {:continue, :retry_minga_waits}}
+        end
+    end
+  end
+
   @spec reload_text(state(), binary()) :: state()
-  defp reload_text(state, text) do
+  defp reload_text(state, text), do: reload_text(state, text, nil)
+
+  @spec reload_text(state(), binary(), {integer(), non_neg_integer()} | nil) :: state()
+  defp reload_text(state, text, metadata) do
     {line, col} = Document.cursor(state.document)
     new_buf = Document.new(text)
     line_count = Document.line_count(new_buf)
@@ -3886,7 +3993,7 @@ defmodule Minga.Buffer.Process do
     first_line = text |> String.split("\n", parts: 2) |> List.first("")
     filetype = Language.detect_filetype_from_content(state.file_path, first_line)
 
-    {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
+    {new_mtime, new_size} = metadata || Persistence.file_metadata(state, state.file_path)
 
     new_state = %{
       BufState.accept_saved_content(state, {new_mtime, new_size}, text)
@@ -3927,7 +4034,7 @@ defmodule Minga.Buffer.Process do
     read = buffer_source(state)
     generation = mutation_generation(identity, state)
 
-    with :ok <- check_minga_target(state, target, :admit),
+    with :ok <- check_minga_target(state.file_path, target, :admit),
          :ok <- writable_by_minga(state),
          {:ok, new, geometry} <-
            FileMutation.prepare(read, generation, identity, expected, operation) do
@@ -3939,11 +4046,15 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec check_minga_target(state(), FileMutation.target() | nil, FileMutation.target_phase()) ::
+  @spec check_minga_target(
+          String.t() | nil,
+          FileMutation.target() | nil,
+          FileMutation.target_phase()
+        ) ::
           :ok | {:error, :write_target_changed | :ambiguous_file_owner}
-  defp check_minga_target(_state, nil, _phase), do: :ok
+  defp check_minga_target(_path, nil, _phase), do: :ok
 
-  defp check_minga_target(%{file_path: path}, {original, resolve}, phase) do
+  defp check_minga_target(path, {original, resolve}, phase) do
     case resolve.(path, phase) do
       {:ok, ^original} -> :ok
       {:error, :ambiguous_file_owner} = error -> error
@@ -3999,7 +4110,7 @@ defmodule Minga.Buffer.Process do
 
     {target, _admission} = wait.checked
 
-    with :ok <- check_minga_target(state, target, :recheck),
+    with :ok <- check_minga_target(state.file_path, target, :recheck),
          {:ok, new, geometry} <- FileMutation.rebase(wait.read, now, wait.operation),
          {{:ok, receipt}, state} <-
            write_checked(
@@ -4069,9 +4180,19 @@ defmodule Minga.Buffer.Process do
 
     case disk_state(state, backing) do
       :same ->
-        case check_minga_target(state, target, :recheck) do
-          :ok -> commit_minga_write(state, read, prepared, source, {entry, backing}, admission)
-          {:error, _reason} = error -> {error, state}
+        case check_minga_target(state.file_path, target, :recheck) do
+          :ok ->
+            commit_minga_write(
+              state,
+              read,
+              prepared,
+              source,
+              {entry, backing},
+              {target, admission}
+            )
+
+          {:error, _reason} = error ->
+            {error, state}
         end
 
       {:changed, disk} ->
@@ -4146,7 +4267,7 @@ defmodule Minga.Buffer.Process do
           {binary() | :deleted, FileMutation.geometry()},
           BufState.edit_source(),
           FileMutation.destination(),
-          Admission.t() | nil
+          checked_write()
         ) :: {minga_reply(), state()}
   defp commit_minga_write(
          state,
@@ -4154,7 +4275,7 @@ defmodule Minga.Buffer.Process do
          {new, geometry},
          source,
          target,
-         admission
+         {checked, admission}
        ) do
     receipt = FileMutation.Receipt.committed(read, new)
 
@@ -4167,7 +4288,13 @@ defmodule Minga.Buffer.Process do
         case EffectAdmission.claim(admission) do
           :ok ->
             state
-            |> write_admitted_minga_edit(target, disk_edit, source, geometry)
+            |> write_admitted_minga_edit(
+              target,
+              disk_edit,
+              source,
+              geometry,
+              disk_check(state, checked)
+            )
             |> report_minga_write(target, source, admission, receipt)
 
           {:error, :stopped} = error ->
@@ -4201,23 +4328,44 @@ defmodule Minga.Buffer.Process do
           FileMutation.destination(),
           {binary(), disk_operation()},
           BufState.edit_source(),
-          FileMutation.geometry()
+          FileMutation.geometry(),
+          keyword()
         ) :: {:ok, state()} | {:error, term(), state()}
-  defp write_admitted_minga_edit(state, {entry, backing}, {_content, :delete}, _source, _geometry)
+  defp write_admitted_minga_edit(
+         state,
+         {entry, backing},
+         {_content, :delete},
+         _source,
+         _geometry,
+         opts
+       )
        when entry != backing do
     # Unlinking an alias changes the directory entry, not the document owned by this buffer.
-    case write_disk(state, entry, "", :delete) do
+    case write_disk(state, {entry, "", :delete}, opts) do
       {:ok, :deleted} -> {:ok, state}
       {:error, reason} -> {:error, reason, state}
     end
   end
 
-  defp write_admitted_minga_edit(state, {entry, entry}, {content, operation}, source, geometry) do
+  defp write_admitted_minga_edit(
+         state,
+         {entry, entry},
+         {content, operation},
+         source,
+         geometry,
+         opts
+       ) do
     base = revoke_swap_writes(state)
     staged = stage_minga_edit(base, {content, operation}, source, geometry)
 
-    write_minga_file(staged, base, {entry, content, operation}, source)
+    write_minga_file(staged, base, {entry, content, operation}, source, opts)
   end
+
+  @spec disk_check(state(), FileMutation.target() | nil) :: keyword()
+  defp disk_check(_state, nil), do: []
+
+  defp disk_check(%{file_path: path}, target),
+    do: [before_commit: fn -> check_minga_target(path, target, :recheck) end]
 
   @spec disk_operation(FileMutation.source(), binary() | :deleted) ::
           {binary(), disk_operation()}
@@ -4279,15 +4427,16 @@ defmodule Minga.Buffer.Process do
           state(),
           state(),
           {String.t(), binary(), disk_operation()},
-          BufState.edit_source()
+          BufState.edit_source(),
+          keyword()
         ) ::
           {:ok, state()} | {:error, term(), state()}
-  defp write_minga_file(staged, base, {entry, content, operation}, source) do
+  defp write_minga_file(staged, base, {_entry, content, _operation} = edit, source, opts) do
     if review_swap?(staged) do
       {next, _saved} = capture_saved_review(staged, content)
 
       with :ok <- write_pending_minga_record(base, next),
-           {:ok, disk} <- write_disk(base, entry, content, operation) do
+           {:ok, disk} <- write_disk(base, edit, opts) do
         {:ok, settle_minga_write(next, base, {disk, content}, source, :promote)}
       else
         {:error, {:pending_checkpoint_failed, _reason} = reason} ->
@@ -4297,7 +4446,7 @@ defmodule Minga.Buffer.Process do
           {:error, reason, drop_pending_checkpoint(base)}
       end
     else
-      case write_disk(base, entry, content, operation) do
+      case write_disk(base, edit, opts) do
         {:ok, disk} ->
           {:ok, settle_minga_write(staged, base, {disk, content}, source, :checkpoint)}
 
@@ -4317,22 +4466,24 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec write_disk(state(), String.t(), binary(), disk_operation()) ::
+  @spec write_disk(state(), {String.t(), binary(), disk_operation()}, keyword()) ::
           {:ok, disk_result()} | {:error, term()}
-  defp write_disk(state, entry, content, :replace),
-    do: written(state, entry, Persistence.write_content(state, entry, content))
+  defp write_disk(state, {entry, content, :replace}, opts),
+    do: written(state, entry, Persistence.write_content(state, entry, content, :replace, opts))
 
   # A file made outside Minga after the disk check is never replaced: the exclusive create fails, as a create
   # into an existing file does.
-  defp write_disk(state, entry, content, :create) do
-    case Persistence.write_content(state, entry, content, :exclusive_create) do
+  defp write_disk(state, {entry, content, :create}, opts) do
+    case Persistence.write_content(state, entry, content, :exclusive_create, opts) do
       {:error, :eexist} -> {:error, :already_exists}
       result -> written(state, entry, result)
     end
   end
 
-  defp write_disk(state, entry, _content, :delete) do
-    with :ok <- Persistence.delete_content(state, entry), do: {:ok, :deleted}
+  defp write_disk(state, {entry, _content, :delete}, opts) do
+    with :ok <- LocalWriter.check_commit(opts),
+         :ok <- Persistence.delete_content(state, entry),
+         do: {:ok, :deleted}
   end
 
   @spec written(state(), String.t(), :ok | {:error, term()}) ::
@@ -4438,7 +4589,7 @@ defmodule Minga.Buffer.Process do
     content = Document.content(staged.document)
     operation = reject_disk_operation(base, staged, content)
 
-    case write_minga_file(staged, base, {base.file_path, content, operation}, restore.source) do
+    case write_minga_file(staged, base, {base.file_path, content, operation}, restore.source, []) do
       {:ok, next} ->
         broadcast_buffer_saved(next, next.file_path)
         publish_review_changed(next)
@@ -6014,15 +6165,17 @@ defmodule Minga.Buffer.Process do
           state(),
           EditDelta.t() | nil,
           EditSource.t(),
-          ChangeLog.sequence()
+          ChangeLog.sequence(),
+          CursorShift.t() | nil
         ) :: :ok
-  defp defer_buffer_changed(state, delta, source, sequence) do
+  defp defer_buffer_changed(state, delta, source, sequence, shift \\ nil) do
     send(
       self(),
       {:deferred_broadcast, :buffer_changed,
        %Events.BufferChangedEvent{
          buffer: self(),
          delta: delta,
+         cursor_shift: shift,
          source: source,
          version: BufState.version(state),
          sequence: sequence
@@ -6366,7 +6519,7 @@ defmodule Minga.Buffer.Process do
           edit_wall_time(undo_source)
         )
       )
-      |> Map.put(:change_log, ChangeLog.record_changes(state.change_log, deltas))
+      |> publish_change_log(ChangeLog.record_changes(state.change_log, deltas))
 
     deltas
     |> Enum.with_index(first_sequence)
@@ -6966,6 +7119,7 @@ defmodule Minga.Buffer.Process do
   defp record_installed(state, previous, source) do
     case DocumentChange.describe(previous.document, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
+      {:cursor_only, shift} -> clear_edits(state, source, shift)
       :unchanged -> record_unchanged(state, previous, source)
       :too_large -> clear_edits(state, source)
     end
@@ -7001,13 +7155,14 @@ defmodule Minga.Buffer.Process do
   defp record_described(state, deltas, source) do
     first_sequence = ChangeLog.sequence(state.change_log) + 1
 
-    state = %{
-      state
-      | change_log: ChangeLog.record_changes(state.change_log, deltas),
-        review_damage: nil,
-        review_position_index: nil,
-        conflict_index: ConflictIndex.new(state.document)
-    }
+    state =
+      %{
+        state
+        | review_damage: nil,
+          review_position_index: nil,
+          conflict_index: ConflictIndex.new(state.document)
+      }
+      |> publish_change_log(ChangeLog.record_changes(state.change_log, deltas))
 
     deltas
     |> Enum.with_index(first_sequence)
@@ -8188,9 +8343,15 @@ defmodule Minga.Buffer.Process do
   defp record_review_edit(state, _previous, _deltas, _source),
     do: %{state | review_damage: nil, review_position_index: nil}
 
+  @spec publish_change_log(state(), ChangeLog.t()) :: state()
+  defp publish_change_log(state, change_log) do
+    :ok = RenderRevision.publish(state.render_revision, ChangeLog.sequence(change_log))
+    %{state | change_log: change_log}
+  end
+
   @spec record_edit(state(), EditDelta.t(), EditSource.t()) :: state()
   defp record_edit(state, delta, source) do
-    state = %{state | change_log: ChangeLog.record_change(state.change_log, delta)}
+    state = publish_change_log(state, ChangeLog.record_change(state.change_log, delta))
     track_edit(state, delta, source, ChangeLog.sequence(state.change_log))
   end
 
@@ -8229,17 +8390,18 @@ defmodule Minga.Buffer.Process do
   # Clear pending edits to force HighlightSync into full content sync.
   # Used for operations that publish no description of their change (a swap takeover, a committed snapshot, a
   # review decision), and for any other change too large to describe.
-  @spec clear_edits(state(), EditSource.t()) :: state()
-  defp clear_edits(state, source) do
-    state = %{
-      state
-      | change_log: ChangeLog.clear(state.change_log),
-        review_damage: nil,
-        review_position_index: nil,
-        conflict_index: ConflictIndex.new(state.document)
-    }
+  @spec clear_edits(state(), EditSource.t(), CursorShift.t() | nil) :: state()
+  defp clear_edits(state, source, shift \\ nil) do
+    state =
+      %{
+        state
+        | review_damage: nil,
+          review_position_index: nil,
+          conflict_index: ConflictIndex.new(state.document)
+      }
+      |> publish_change_log(ChangeLog.clear(state.change_log, shift))
 
-    defer_buffer_changed(state, nil, source)
+    defer_buffer_changed(state, nil, source, ChangeLog.sequence(state.change_log), shift)
     state
   end
 
@@ -8344,6 +8506,7 @@ defmodule Minga.Buffer.Process do
       options: resolved_buffer_local_options(state),
       decorations: state.decorations,
       change_sequence: ChangeLog.sequence(state.change_log),
+      revision_handle: state.render_revision,
       ends_with_newline: Document.ends_with_newline?(document)
     }
   end

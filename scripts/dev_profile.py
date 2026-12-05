@@ -25,6 +25,7 @@ INHERITED = {
     "GOPATH", "GOROOT", "GOTOOLCHAIN", "ZIG_GLOBAL_CACHE_DIR", "ERL_FLAGS",
     "MINGA_TTY", "MINGA_SKIP_NATIVE_LAUNCH_BUILD", "MINGA_DISABLE_LAUNCH_STDIO_REDIRECT",
     "MINGA_TERMINAL_FEATURES",
+    "MINGA_TASK_MCP",
 }
 
 
@@ -67,9 +68,19 @@ def launch(profile, name, args, lock=None):
     env["MIX_ENV"] = "dev"
     env["MINGA_DEV_PROFILE"] = str(profile)
     command = [ROOT / "bin" / "lib" / name, *args]
+    if env.get("MINGA_TASK_MCP") == "1":
+        # AF_UNIX paths are short; the launch profile might be deep in a worktree.
+        with tempfile.TemporaryDirectory(prefix="minga-task-", dir="/tmp") as runtime:
+            env["MINGA_TASK_MCP_RUNTIME"] = str(Path(runtime).resolve())
+            env["MINGA_TASK_MCP_UID"] = str(os.geteuid())
+            return run(command, env)
     if lock is not None:
         os.set_inheritable(lock.fileno(), True)
         os.execve(command[0], command, env)
+    return run(command, env)
+
+
+def run(command, env):
     with subprocess.Popen(command, env=env) as child:
         signal.signal(signal.SIGTERM, lambda signum, _: child.send_signal(signum))
         try:

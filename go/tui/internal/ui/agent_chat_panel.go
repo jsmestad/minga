@@ -730,16 +730,21 @@ func agentThinkingBodyLines(collapsed bool) int {
 }
 
 // renderAgentToolMessage draws a tool call as one calm line: the state's glyph in
-// its colour role and the sentence the BEAM wrote ("Read native.ex"). A retained
-// output adds its reader below; an expanded call shows its preview and output.
+// its colour role and the sentence the BEAM wrote ("Read native.ex"). Folder
+// recovery wraps the reason and offers an action even when the tool is collapsed.
 func (m Model) renderAgentToolMessage(msg protocol.AgentChatMessage, width int) []string {
 	p := m.palette()
 	surface := p.AgentPanel()
 	glyph, glyphColor := m.agentToolStepMark(msg)
 	mark := lipgloss.NewStyle().Foreground(glyphColor).Background(surface).Render(gap(agentTranscriptInset) + glyph)
 	lead := mark + gap(spaceXS)
-	text := lipgloss.NewStyle().Foreground(p.AgentText()).Background(surface).Render(firstCompactLine(agentToolStepText(msg), agentTranscriptTextWidth(width, lead)))
-	lines := []string{lipgloss.NewStyle().Background(surface).Width(width).Render(fitStyled(lead+text, width))}
+	var lines []string
+	if msg.FolderRecovery != nil {
+		lines = m.renderAgentFolderRecovery(msg, lead, width)
+	} else {
+		text := lipgloss.NewStyle().Foreground(p.AgentText()).Background(surface).Render(firstCompactLine(agentToolStepText(msg), agentTranscriptTextWidth(width, lead)))
+		lines = []string{lipgloss.NewStyle().Background(surface).Width(width).Render(fitStyled(lead+text, width))}
+	}
 
 	if agentToolOffersRetainedOutput(msg) {
 		labelText := "[Read retained output]"
@@ -768,6 +773,70 @@ func (m Model) renderAgentToolMessage(msg protocol.AgentChatMessage, width int) 
 		if hasAgentToolResult(msg) {
 			lines = append(lines, m.renderAgentToolResultLines(agentToolPresentationFor(msg.Name).ResultLabel, msg, width, glyphColor)...)
 		}
+	}
+	return lines
+}
+
+type agentFolderRecoveryLayout struct {
+	reason, label, hint        string
+	reasonIndent, actionIndent int
+}
+
+func layoutAgentFolderRecovery(msg protocol.AgentChatMessage, width int) agentFolderRecoveryLayout {
+	recovery := msg.FolderRecovery
+	reason := strings.Join(strings.Fields(sanitizeTerminalText(agentToolStepText(msg))), " ")
+	label := strings.TrimSpace(sanitizeTerminalText(recovery.Label))
+	hint := strings.TrimSpace(sanitizeTerminalText(recovery.KeyHint))
+	reasonIndent := min(agentProseRailWidth, max(width-1, 0))
+	labelWidth := displayWidth(label)
+	actionIndent := min(reasonIndent, max(width-labelWidth, 0))
+	if hint != "" && actionIndent+labelWidth+spaceXL.cols()+displayWidth(hint) > width {
+		hint = ""
+	}
+	return agentFolderRecoveryLayout{
+		reason:       ansi.Wrap(reason, max(width-reasonIndent-agentTranscriptInset.cols(), 1), ""),
+		label:        ansi.Wrap(label, max(width-actionIndent, 1), ""),
+		hint:         hint,
+		reasonIndent: reasonIndent,
+		actionIndent: actionIndent,
+	}
+}
+
+func (l agentFolderRecoveryLayout) rows() int {
+	return 2 + strings.Count(l.reason, "\n") + strings.Count(l.label, "\n")
+}
+
+func (m Model) renderAgentFolderRecovery(msg protocol.AgentChatMessage, lead string, width int) []string {
+	layout := layoutAgentFolderRecovery(msg, width)
+	p := m.palette()
+	base := lipgloss.NewStyle().Background(p.AgentPanel())
+	text := base.Foreground(p.AgentText())
+	row := base.Width(width)
+	lines := make([]string, 0, layout.rows())
+	indent := strings.Repeat(" ", layout.reasonIndent)
+	head := indent
+	if lipgloss.Width(lead) <= layout.reasonIndent {
+		head = fitStyled(lead, layout.reasonIndent)
+	}
+	for reason := range strings.SplitSeq(layout.reason, "\n") {
+		lines = append(lines, row.Render(fitStyled(head+text.Render(reason), width)))
+		head = indent
+	}
+	indent = strings.Repeat(" ", layout.actionIndent)
+	action := text.Underline(true)
+	keyHint := base.Foreground(p.Muted())
+	for index, part := range strings.Split(layout.label, "\n") {
+		// The mark surrounds only the drawn label cells, not its indent or hint.
+		label := ansi.TruncateWc(part, width-layout.actionIndent, "")
+		label = action.Render(label)
+		if m.zones != nil && label != "" {
+			zone := fmt.Sprintf("%s%d:%d:%x", zonePrefixAgentFolderRecovery, index, msg.ID, msg.FolderRecovery.Offer)
+			label = m.zones.markCachedTranscriptControl(zone, label)
+		}
+		if layout.hint != "" {
+			label += keyHint.Render(gap(spaceXL) + layout.hint)
+		}
+		lines = append(lines, row.Render(fitStyled(indent+label, width)))
 	}
 	return lines
 }

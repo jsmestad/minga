@@ -234,7 +234,7 @@ func applyRecoveryWheel(t *testing.T, model *Model, i int, step conformanceStep)
 	}
 	// Use the same production wheel packet and presentation transform seam as
 	// the input corpus, with a cell-unit local offset (there are no TUI pixels).
-	_, ok = model.mousePacket(tea.MouseWheelMsg(tea.Mouse{X: int(window.Geometry.TextRect.Col), Y: model.layout.header.Height + int(window.Geometry.ContentRect.Row), Button: button}))
+	_, ok = model.mousePacket(tea.MouseWheelMsg(tea.Mouse{X: int(window.Geometry.TextRect.Col), Y: int(window.Geometry.ContentRect.Row), Button: button}))
 	if !ok {
 		t.Fatalf("step %d: wheel was not encoded", i)
 	}

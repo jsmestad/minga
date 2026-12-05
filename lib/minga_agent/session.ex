@@ -76,6 +76,7 @@ defmodule MingaAgent.Session do
   alias MingaAgent.Session.Persistence
   alias MingaAgent.Session.SubscriberAttachment
   alias MingaAgent.Session.SubscriberLifecycle
+  alias MingaAgent.Session.TaskTurn
   alias MingaAgent.Session.Transcript
   alias MingaAgent.Session.QueuedInputSummary
   alias MingaAgent.Session.TurnExecution
@@ -155,8 +156,10 @@ defmodule MingaAgent.Session do
           credential_readiness: Credentials.readiness(),
           connection: Connection.t(),
           turn_execution: TurnExecution.t(),
+          request_authored_text: {String.t(), String.t()} | nil,
           stopped_request_id: String.t() | nil,
           admission: admission() | nil,
+          task_turn: TaskTurn.t() | nil,
           subagent_handback:
             {pid(), reference(), String.t() | nil}
             | {pid(), reference(), String.t() | :dispatching | nil, [binary()]}
@@ -312,13 +315,18 @@ defmodule MingaAgent.Session do
   `send` names the send: `{:idle, record_id}` sends only while no turn is active, `:prompt` sends or steers, `:follow_up` queues, and `{:attached, record_id, shown}` sends a draft with attachments. The reply is the answer of the matching synchronous send, except that a prompt that started a turn answers `{:sent, queue_target}` instead of `:ok`, so the caller knows the turn's queue target without waiting for its event.
 
   The Session never waits for the provider's prefix on this path. A send whose prefix is still being counted is admitted when the count ends, and the reply arrives then; meanwhile the Session reports the turn as working, and Stop ends the admission. The request monitors the Session, so a Session that exits answers with its exit.
+
+  `authored_text` is the original composer text before resolving any attached material. When the caller cannot prove it, omit it.
   """
   @spec request_composer_send(pid(), composer_send(), TurnExecution.content()) ::
           :gen_server.request_id()
-  def request_composer_send(session, send, content)
+  @spec request_composer_send(pid(), composer_send(), TurnExecution.content(), String.t() | nil) ::
+          :gen_server.request_id()
+  def request_composer_send(session, send, content, authored_text \\ nil)
       when is_pid(session) and node(session) == node() and
-             (is_binary(content) or is_list(content)),
-      do: :gen_server.send_request(session, {:composer_send, send, content})
+             (is_binary(content) or is_list(content)) and
+             (is_binary(authored_text) or is_nil(authored_text)),
+      do: :gen_server.send_request(session, {:composer_send, send, content, authored_text})
 
   @doc "Aborts only when the Session still has the expected identity."
   @spec abort_for_id(GenServer.server(), String.t()) :: :ok | {:error, :session_id_changed}
@@ -409,6 +417,17 @@ defmodule MingaAgent.Session do
   @spec request_send_prompt(pid(), String.t()) :: :gen_server.request_id()
   def request_send_prompt(session, content) when is_pid(session) and is_binary(content),
     do: :gen_server.send_request(session, {:send_prompt, content})
+
+  @doc "Starts a local task's first turn without waiting for the provider."
+  @spec request_task_prompt(
+          pid(),
+          String.t(),
+          String.t(),
+          MingaAgent.WorkingFolder.launch_selection()
+        ) ::
+          :gen_server.request_id()
+  def request_task_prompt(session, goal, handle, launch) when node(session) == node(),
+    do: :gen_server.send_request(session, {:task_prompt, goal, handle, launch})
 
   @doc "Returns the current session status."
   @spec status(GenServer.server()) :: status()
@@ -1422,9 +1441,12 @@ defmodule MingaAgent.Session do
           token: reference(),
           from: GenServer.from(),
           request_id: String.t(),
-          content: TurnExecution.content(),
-          draft_revision: draft_admission()
+          input: prompt_input(),
+          draft_revision: draft_admission(),
+          task_target: TaskTurn.target() | nil
         }
+
+  @typep prompt_input :: {TurnExecution.content(), String.t() | nil}
 
   @typedoc "Which composer send `request_composer_send/3` starts."
   @type composer_send ::
@@ -1644,11 +1666,24 @@ defmodule MingaAgent.Session do
   @impl GenServer
   @dialyzer {:no_contracts, init: 1}
   @dialyzer {:no_opaque, init: 1}
-  @spec init(keyword()) :: {:ok, state()}
+  @spec init(keyword()) :: {:ok, state()} | {:stop, :launch_folder_changed}
   def init(opts) do
     Minga.Telemetry.span([:minga, :agent, :session_init], %{}, fn ->
-      do_init(opts)
+      with :ok <- admit_launch_folder(Keyword.get(opts, :launch_folder)) do
+        do_init(opts)
+      end
     end)
+  end
+
+  @spec admit_launch_folder(MingaAgent.WorkingFolder.launch_selection() | nil) ::
+          :ok | {:stop, :launch_folder_changed}
+  defp admit_launch_folder(nil), do: :ok
+
+  defp admit_launch_folder(selection) do
+    case MingaAgent.WorkingFolder.validate_launch(selection) do
+      {:ok, _folder} -> :ok
+      :folder_changed -> {:stop, :launch_folder_changed}
+    end
   end
 
   @spec do_init(keyword()) :: {:ok, state()}
@@ -1660,6 +1695,12 @@ defmodule MingaAgent.Session do
         [subscriber: self()],
         Keyword.get(opts, :provider_opts, [])
       )
+
+    provider_opts =
+      case Keyword.get(opts, :launch_folder) do
+        nil -> provider_opts
+        selection -> Keyword.put(provider_opts, :launch_folder, selection)
+      end
 
     credentials_configured_fn = Keyword.get(opts, :credentials_configured_fn)
     credential_opts = Keyword.get(provider_opts, :credential_opts, [])
@@ -1760,8 +1801,10 @@ defmodule MingaAgent.Session do
       credential_readiness: credential_readiness,
       connection: Connection.new(resolution_problem),
       turn_execution: TurnExecution.new(),
+      request_authored_text: nil,
       stopped_request_id: nil,
       admission: nil,
+      task_turn: nil,
       subagent_handback: Keyword.get(opts, :subagent_handback),
       foreground_subagent?: Keyword.get(opts, :foreground_subagent?, false),
       transcript:
@@ -1851,7 +1894,11 @@ defmodule MingaAgent.Session do
   # provider's prefix: a send whose prefix is still being counted is admitted when the count
   # ends, and `from` is answered then. A send that went answers `{:sent, queue_target}`, so
   # the caller knows the turn's queue target without waiting for its event.
-  def handle_call({:composer_send, {:idle, record_id}, content}, {caller, _tag} = from, state)
+  def handle_call(
+        {:composer_send, {:idle, record_id}, content, authored_text},
+        {caller, _tag} = from,
+        state
+      )
       when node(caller) == node() and (is_binary(content) or is_list(content)) do
     cond do
       state.session_id != record_id ->
@@ -1861,36 +1908,59 @@ defmodule MingaAgent.Session do
         {:reply, {:error, :queue_target_unavailable}, state}
 
       true ->
-        content |> handle_prompt(:steering, state, :preserve, from) |> reply_to_composer_send()
+        {content, authored_text}
+        |> handle_prompt(:steering, state, :preserve, from)
+        |> reply_to_composer_send()
     end
   end
 
-  def handle_call({:composer_send, :prompt, content}, from, state)
+  def handle_call({:composer_send, :prompt, content, authored_text}, from, state)
       when is_binary(content) or is_list(content),
-      do: content |> handle_prompt(:steering, state, :preserve, from) |> reply_to_composer_send()
+      do:
+        {content, authored_text}
+        |> handle_prompt(:steering, state, :preserve, from)
+        |> reply_to_composer_send()
 
-  def handle_call({:composer_send, :follow_up, content}, from, state)
+  def handle_call({:composer_send, :follow_up, content, authored_text}, from, state)
       when is_binary(content) or is_list(content),
-      do: content |> handle_prompt(:follow_up, state, :preserve, from) |> reply_to_composer_send()
+      do:
+        {content, authored_text}
+        |> handle_prompt(:follow_up, state, :preserve, from)
+        |> reply_to_composer_send()
 
   def handle_call(
-        {:composer_send, {:attached, record_id, shown}, content},
+        {:composer_send, {:attached, record_id, shown}, content, authored_text},
         {caller, _tag} = from,
         state
       )
       when node(caller) == node(),
-      do: handle_attached_prompt(state, record_id, shown, content, from)
+      do: handle_attached_prompt(state, record_id, shown, {content, authored_text}, from)
 
   def handle_call({:send_prompt_as, client_pid, content}, _from, state) do
     if driver_allowed?(state, client_pid) do
-      handle_prompt(content, :steering, state)
+      handle_prompt(prompt_input(content), :steering, state)
     else
       {:reply, {:error, :not_driver}, state}
     end
   end
 
+  def handle_call({:send_prompt, content}, _from, %{subagent_handback: {_, _, nil}} = state) do
+    handle_prompt({content, nil}, :steering, state)
+  end
+
   def handle_call({:send_prompt, content}, _from, state) do
-    handle_prompt(content, :steering, state)
+    handle_prompt(prompt_input(content), :steering, state)
+  end
+
+  def handle_call({:task_prompt, goal, handle, launch}, {editor, _} = from, state)
+      when node(editor) == node() do
+    handle_prompt(
+      prompt_input(goal),
+      :steering,
+      state,
+      :preserve,
+      {from, {editor, handle, launch}}
+    )
   end
 
   def handle_call(
@@ -1903,7 +1973,7 @@ defmodule MingaAgent.Session do
     if TurnExecution.active?(state.turn_execution) do
       {:reply, {:error, :queue_target_unavailable}, state}
     else
-      handle_prompt(content, :steering, state)
+      handle_prompt({content, nil}, :steering, state)
     end
   end
 
@@ -1925,7 +1995,7 @@ defmodule MingaAgent.Session do
         %{session_id: session_id, foreground_subagent?: true, session_manager: manager} = state
       ) do
     case SessionManager.authorize_foreground_prompt(manager, session_id) do
-      :ok -> handle_prompt(content, :steering, state)
+      :ok -> handle_prompt(prompt_input(content), :steering, state)
       {:error, _reason} = error -> {:reply, error, state}
     end
   end
@@ -1935,7 +2005,7 @@ defmodule MingaAgent.Session do
         _from,
         %{session_id: session_id} = state
       ) do
-    handle_prompt(content, :steering, state)
+    handle_prompt(prompt_input(content), :steering, state)
   end
 
   def handle_call(
@@ -1945,7 +2015,7 @@ defmodule MingaAgent.Session do
       ) do
     state = %{state | subagent_handback: {manager, ref, :dispatching, []}}
 
-    case handle_prompt(content, :steering, state) do
+    case handle_prompt({content, nil}, :steering, state) do
       {:reply, {:error, reason}, next}
       when reason in [:provider_not_ready, :credentials_pending] ->
         {:reply, {:error, reason}, %{next | subagent_handback: {manager, ref, nil, []}}}
@@ -1960,7 +2030,7 @@ defmodule MingaAgent.Session do
 
   def handle_call({:send_attached_prompt, record_id, shown, content}, {caller, _tag}, state)
       when node(caller) == node() do
-    handle_attached_prompt(state, record_id, shown, content)
+    handle_attached_prompt(state, record_id, shown, prompt_input(content))
   end
 
   def handle_call({:send_attached_prompt, _record_id, _shown, _content}, _from, state),
@@ -2136,7 +2206,7 @@ defmodule MingaAgent.Session do
     do: {:reply, {:error, :not_driver}, state}
 
   def handle_call({:send_follow_up, content}, _from, state) do
-    handle_prompt(content, :follow_up, state)
+    handle_prompt(prompt_input(content), :follow_up, state)
   end
 
   def handle_call(:recall_queues, _from, state) do
@@ -3413,10 +3483,11 @@ defmodule MingaAgent.Session do
     transcript =
       Transcript.update_tool_call(state.transcript, tool_call_id, fn tool ->
         {:tool_call, reconciled} =
-          reconcile_transcript_tool_call(tool, %{
-            status: :completed,
-            result_message: result_message
-          })
+          reconcile_transcript_tool_call(
+            tool,
+            %{status: :completed, result_message: result_message},
+            active_request_authored_text(state)
+          )
 
         reconciled
       end)
@@ -4139,8 +4210,12 @@ defmodule MingaAgent.Session do
   @spec copy_legacy_session(state(), String.t()) ::
           {:ok, SessionStore.session_data()} | {:error, term()}
   defp copy_legacy_session(state, source_id) do
-    with {:ok, legacy_data} <- SessionStore.load_legacy(source_id, state.session_store_dir) do
-      imported = prepare_legacy_import(legacy_data, legacy_import_id(source_id))
+    notice =
+      "Imported legacy display history. Continuation is reconstructed and may omit provider signatures, tool groups, or attachments; the original record was preserved."
+
+    with {:ok, legacy_data} <-
+           SessionStore.load_legacy(source_id, state.session_store_dir, notice) do
+      imported = %{legacy_data | id: legacy_import_id(source_id)}
 
       case SessionStore.save(imported, state.session_store_dir, artifact_store_opts(state)) do
         :ok -> {:ok, imported}
@@ -4293,6 +4368,7 @@ defmodule MingaAgent.Session do
     state =
       state
       |> cancel_admission({:error, admission_replaced_message()})
+      |> settle_active_task_turn(:stopped, "The conversation was replaced.")
       |> interrupt_question()
 
     source_execution = state.turn_execution
@@ -4549,12 +4625,37 @@ defmodule MingaAgent.Session do
 
   def handle_info({:start_provider, token}, state) do
     case ProviderLifecycle.retry_due(state.provider, token) do
-      {:start, lifecycle} ->
+      {:ready, lifecycle} ->
         state = %{state | provider: lifecycle}
-        {state, _result} = refresh_credentials_state_result(state)
-        {:noreply, state}
+
+        case refresh_credentials_state_result(state) do
+          {%{credentials_configured: false} = state, {:error, message}} ->
+            {:noreply, put_provider_retry_blocked_error(state, message)}
+
+          {%{credentials_configured: true} = state, _result} ->
+            {:noreply, state}
+        end
 
       {:stale, _lifecycle} ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:timeout, timer_ref, :provider_health}, state) do
+    case ProviderLifecycle.health_check_due(state.provider, timer_ref) do
+      {:check, pid, lifecycle} ->
+        # A queued DOWN carries no uptime. The matching process must still be alive at the check.
+        lifecycle =
+          if Process.alive?(pid) do
+            {:reset, healthy, nil} = ProviderLifecycle.reset_retry(lifecycle)
+            healthy
+          else
+            lifecycle
+          end
+
+        {:noreply, %{state | provider: lifecycle}}
+
+      :stale ->
         {:noreply, state}
     end
   end
@@ -4832,7 +4933,13 @@ defmodule MingaAgent.Session do
   @spec continue_provider_request(state(), TurnExecution.t() | nil, String.t()) ::
           {:reply, term(), state()}
   defp continue_provider_request(state, proposed_execution, content) do
-    case begin_provider_request(state, content) do
+    authored_text =
+      case continue_target(state) do
+        {_session_id, request_id} -> request_authored_text(state, request_id)
+        nil -> nil
+      end
+
+    case begin_provider_request(state, {content, authored_text}) do
       {:ok, request, request_state} ->
         dispatch_continue_request(state, request_state, request, proposed_execution)
 
@@ -4908,11 +5015,10 @@ defmodule MingaAgent.Session do
     state =
       state
       |> interrupt_live_effects(cause)
+      |> settle_active_task_turn(:stopped, "The task was #{cause}.")
       |> fail_subagent_handback("Subagent's initial request was #{cause}.")
       |> remember_stopped_request(cause)
-      |> cancel_admission(
-        {:error, "Stopped before the message was sent. Your draft is preserved."}
-      )
+      |> cancel_admission(interrupted_admission(state.admission, cause))
       |> cancel_waiting_tool(source_execution)
       |> stop_save_waits()
       |> interrupt_execution_approval(source_execution)
@@ -4927,6 +5033,13 @@ defmodule MingaAgent.Session do
 
     %{state | turn_execution: execution}
   end
+
+  @spec interrupted_admission(admission() | nil, interruption()) :: {:error, term()}
+  defp interrupted_admission(%{task_target: {_, _, _}}, :stopped),
+    do: {:error, :task_stopped}
+
+  defp interrupted_admission(_admission, _cause),
+    do: {:error, "Stopped before the message was sent. Your draft is preserved."}
 
   # A turn stopped before request admission has no model response to continue.
   @spec remember_stopped_request(state(), interruption()) :: state()
@@ -5033,30 +5146,51 @@ defmodule MingaAgent.Session do
             lift_usage_limit(state)
 
             state
+            |> settle_task_turn(source_request, :done, nil)
             |> settle_subagent_handback(source_request)
             |> finish_provider_turn(completing)
 
           {:accepted, {:error, _reason}} ->
-            fail_completed_turn(
-              state,
-              completing,
+            message =
               "The turn finished in memory but could not be saved. Its result is not yet durable."
-            )
+
+            state
+            |> settle_task_turn(source_request, :failed, message)
+            |> fail_completed_turn(completing, message)
 
           {{:reported, message}, _boundary_result} ->
-            settle_reported_failure(state, completing, message)
+            state
+            |> settle_task_turn(source_request, :failed, message)
+            |> settle_reported_failure(completing, message)
 
-          {{:interrupted, message}, _boundary_result} ->
-            fail_completed_turn(state, completing, message)
-
-          {{:rejected, message}, _boundary_result} ->
-            fail_completed_turn(state, completing, message)
+          {{kind, message}, _boundary_result} when kind in [:interrupted, :rejected] ->
+            state
+            |> settle_task_turn(source_request, :failed, message)
+            |> fail_completed_turn(completing, message)
         end
 
       {:error, :invalid_phase} ->
         state
     end
   end
+
+  @spec settle_active_task_turn(state(), :failed | :stopped, String.t()) :: state()
+  defp settle_active_task_turn(state, status, message),
+    do: settle_task_turn(state, state.continuation.active_request, status, message)
+
+  @spec settle_task_turn(state(), Request.t() | nil, :done | :failed | :stopped, String.t() | nil) ::
+          state()
+  defp settle_task_turn(
+         %{task_turn: %TaskTurn{request_id: id} = task} = state,
+         %Request{request_id: id},
+         status,
+         message
+       ) do
+    TaskTurn.settle(task, status, message)
+    %{state | task_turn: nil}
+  end
+
+  defp settle_task_turn(state, _request, _status, _message), do: state
 
   @spec settle_subagent_handback(state(), Request.t() | nil) :: state()
   defp settle_subagent_handback(
@@ -5308,13 +5442,16 @@ defmodule MingaAgent.Session do
 
   defp keep_stopped(reconciled, _tool_call, _cause), do: reconciled
 
-  @spec reconcile_transcript_tool_call(ToolCall.t(), map() | nil) :: Message.t()
+  @spec reconcile_transcript_tool_call(ToolCall.t(), map() | nil, String.t() | nil) :: Message.t()
+  defp reconcile_transcript_tool_call(tool_call, result, authored_text \\ nil)
+
   defp reconcile_transcript_tool_call(
          tool_call,
          %{
            status: status,
            result_message: %ReqLLM.Message{metadata: metadata} = result_message
-         }
+         },
+         authored_text
        )
        when status in [:completed, :indeterminate, :not_executed] do
     result = result_message_text(result_message)
@@ -5332,14 +5469,16 @@ defmodule MingaAgent.Session do
         {:tool_call, ToolCall.reconcile_not_executed(tool_call, result, output)}
 
       {:ok, outcome, reason} ->
-        {:tool_call, ToolCall.reconcile(tool_call, outcome, reason, result, output)}
+        {:tool_call,
+         ToolCall.reconcile(tool_call, outcome, reason, result, output, authored_text)}
 
       {:error, :invalid_tool_outcome} ->
         {:tool_call, ToolCall.reconcile(tool_call, :error, nil, result, output)}
     end
   end
 
-  defp reconcile_transcript_tool_call(tool_call, _unrelated), do: {:tool_call, tool_call}
+  defp reconcile_transcript_tool_call(tool_call, _unrelated, _authored_text),
+    do: {:tool_call, tool_call}
 
   @spec reconciliation_outputs(state()) ::
           {:ok, %{optional(String.t()) => Output.t()}} | {:error, term()}
@@ -5552,7 +5691,8 @@ defmodule MingaAgent.Session do
 
       {:send_next, contents, execution} ->
         dispatch_notification(state, :complete, completion_notification(state))
-        state |> dispatch_stop() |> send_queued_turn(contents, execution)
+        authored_text = TurnExecution.queued_authored_text(completing, :next_turn)
+        state |> dispatch_stop() |> send_queued_turn(contents, authored_text, execution)
     end
   end
 
@@ -5583,6 +5723,7 @@ defmodule MingaAgent.Session do
 
     state =
       state
+      |> settle_active_task_turn(:failed, message)
       |> fail_subagent_handback(message)
       |> interrupt_execution_approval(source_execution)
       |> interrupt_question()
@@ -5601,6 +5742,7 @@ defmodule MingaAgent.Session do
     state =
       if TurnExecution.active?(source_execution) do
         state
+        |> settle_active_task_turn(:stopped, "The conversation was replaced.")
         |> interrupt_execution_approval(source_execution)
         |> interrupt_question()
         |> abort_provider()
@@ -5840,23 +5982,35 @@ defmodule MingaAgent.Session do
     |> notify_messages_changed()
   end
 
-  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :complete} = event),
+  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :complete} = event, _authored_text),
     do: ToolCall.complete(tool, event.result, event.output)
 
-  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :denied} = event),
+  defp record_tool_terminal(
+         tool,
+         %Event.ToolEnd{outcome: :denied, reason: :no_working_folder} = event,
+         authored_text
+       ),
+       do: ToolCall.refuse_without_folder(tool, event.result, event.output, authored_text)
+
+  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :denied} = event, _authored_text),
     do: ToolCall.deny(tool, event.result, event.output)
 
-  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :cancelled} = event),
+  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :cancelled} = event, _authored_text),
     do: ToolCall.cancel(tool, event.result, event.output)
 
   defp record_tool_terminal(
          tool,
-         %Event.ToolEnd{outcome: :error, reason: :approval_timeout} = event
+         %Event.ToolEnd{outcome: :error, reason: :approval_timeout} = event,
+         _authored_text
        ),
        do: ToolCall.expire_approval(tool, event.result, event.output)
 
-  defp record_tool_terminal(tool, %Event.ToolEnd{outcome: :error, reason: nil} = event),
-    do: ToolCall.error(tool, event.result, event.output)
+  defp record_tool_terminal(
+         tool,
+         %Event.ToolEnd{outcome: :error, reason: nil} = event,
+         _authored_text
+       ),
+       do: ToolCall.error(tool, event.result, event.output)
 
   @spec encode_output(Output.t() | nil) :: map() | nil
   defp encode_output(nil), do: nil
@@ -5924,14 +6078,20 @@ defmodule MingaAgent.Session do
     |> notify_messages_changed()
   end
 
-  @spec send_queued_turn(state(), [TurnExecution.content(), ...], TurnExecution.t()) :: state()
-  defp send_queued_turn(state, contents, execution) do
+  @spec send_queued_turn(
+          state(),
+          [TurnExecution.content(), ...],
+          String.t() | nil,
+          TurnExecution.t()
+        ) :: state()
+  defp send_queued_turn(state, contents, authored_text, execution) do
     combined = combine_queued_prompts(contents)
     {user_message, send_content} = build_user_message(combined)
 
     with {:ok, prepared} <- prepare_provider_request(state),
          candidate = append_msg(%{prepared | turn_execution: execution}, user_message),
-         {:ok, request, admitted} <- admit_provider_request(prepared, candidate, send_content) do
+         {:ok, request, admitted} <-
+           admit_provider_request(prepared, candidate, {send_content, authored_text}) do
       # The queue left with this request: an open queue view must hear it, as it hears an edit.
       admitted =
         admitted
@@ -6035,10 +6195,10 @@ defmodule MingaAgent.Session do
           state(),
           String.t(),
           [DraftAttachment.identity()],
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           GenServer.from() | nil
         ) :: {:reply, term(), state()} | {:noreply, state()} | {:stop, term(), term(), state()}
-  defp handle_attached_prompt(state, record_id, shown, content, reply_to \\ nil) do
+  defp handle_attached_prompt(state, record_id, shown, {content, authored_text}, reply_to \\ nil) do
     with :ok <- validate_composer_record(state, record_id),
          false <- TurnExecution.active?(state.turn_execution),
          {:ok, revision, retained} <-
@@ -6050,7 +6210,7 @@ defmodule MingaAgent.Session do
            ),
          {:ok, prompt} <-
            DraftAttachment.append_to_prompt(content, retained, state.model_selection) do
-      handle_draft_prompt(state, prompt, revision, reply_to)
+      handle_draft_prompt(state, {prompt, authored_text}, revision, reply_to)
     else
       true -> {:reply, {:error, :attachment_send_busy}, state}
       {:error, _reason} = error -> {:reply, error, state}
@@ -6059,7 +6219,7 @@ defmodule MingaAgent.Session do
 
   @spec handle_draft_prompt(
           state(),
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           SessionStore.draft_admission(),
           GenServer.from() | nil
         ) ::
@@ -6077,14 +6237,22 @@ defmodule MingaAgent.Session do
     end
   end
 
+  # At plain prompt entry points a binary is the whole user input. A list of
+  # already-prepared parts doesn't say which text the user wrote.
+  @spec prompt_input(TurnExecution.content()) :: prompt_input()
+  defp prompt_input(content) when is_binary(content), do: {content, content}
+  defp prompt_input(parts) when is_list(parts), do: {parts, nil}
+
   @spec handle_prompt(
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           TurnExecution.prompt_kind(),
           state(),
           draft_admission(),
-          GenServer.from() | nil
+          prompt_reply()
         ) :: {:reply, term(), state()} | {:noreply, state()}
   defp handle_prompt(content, kind, state, draft_revision \\ :preserve, reply_to \\ nil)
+
+  @typep prompt_reply :: GenServer.from() | {GenServer.from(), TaskTurn.target()} | nil
 
   defp handle_prompt(_content, _kind, %{subagent_handback: {_, _, nil, _}} = state, _draft, _to) do
     {:reply, {:error, :subagent_initial_request_active}, state}
@@ -6122,10 +6290,15 @@ defmodule MingaAgent.Session do
   end
 
   defp handle_prompt(content, kind, state, draft_revision, reply_to) do
-    if MingaAgent.WorkingFolder.read_only?(state.working_folder) do
-      refuse_read_only(state)
-    else
-      admit_prompt(content, kind, state, draft_revision, reply_to)
+    cond do
+      not task_turn_scope?(state, task_target(reply_to)) ->
+        {:reply, {:error, :project_mismatch}, state}
+
+      MingaAgent.WorkingFolder.read_only?(state.working_folder) ->
+        refuse_read_only(state)
+
+      true ->
+        admit_prompt(content, kind, state, draft_revision, reply_to)
     end
   end
 
@@ -6186,10 +6359,13 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec admit_prompt(term(), atom(), state(), term(), GenServer.from() | nil) ::
+  @spec admit_prompt(prompt_input(), atom(), state(), draft_admission(), prompt_reply()) ::
           {:reply, term(), state()} | {:noreply, state()}
-  defp admit_prompt(content, kind, state, draft_revision, reply_to) do
-    case TurnExecution.admit_prompt(state.turn_execution, kind, content) do
+  defp admit_prompt({content, authored_text} = input, kind, state, draft_revision, reply_to) do
+    case TurnExecution.admit_prompt(state.turn_execution, kind, content, authored_text) do
+      {:queued, _execution} when is_tuple(reply_to) and is_tuple(elem(reply_to, 0)) ->
+        {:reply, {:error, :task_session_busy}, state}
+
       {:queued, _execution} when draft_revision != :preserve ->
         {:reply, {:error, :attachment_send_busy}, state}
 
@@ -6200,7 +6376,7 @@ defmodule MingaAgent.Session do
         {:reply, {:error, :effect_reconciliation_required}, state}
 
       {:send_now, execution} ->
-        send_new_turn(content, state, execution, draft_revision, reply_to)
+        send_new_turn(input, state, execution, draft_revision, reply_to)
 
       {:error, :prompt_queue_full} = error ->
         {:reply, error, state}
@@ -6518,15 +6694,21 @@ defmodule MingaAgent.Session do
   defp match_recalled_attachments(_prior, _current), do: {:error, :draft_attachments_changed}
 
   @spec send_new_turn(
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           state(),
           TurnExecution.t(),
           draft_admission(),
-          GenServer.from() | nil
+          prompt_reply()
         ) :: {:reply, term(), state()} | {:noreply, state()}
-  defp send_new_turn(content, state, execution, draft_revision, reply_to) do
+  defp send_new_turn(
+         {content, _authored_text} = input,
+         state,
+         execution,
+         draft_revision,
+         reply_to
+       ) do
     case dispatch_user_prompt_submit(state, content) do
-      :ok -> begin_new_turn(content, state, execution, draft_revision, reply_to)
+      :ok -> begin_new_turn(input, state, execution, draft_revision, reply_to)
       {:error, %HookResult{} = result} -> reply_to_prompt_veto(state, result)
     end
   end
@@ -6534,21 +6716,21 @@ defmodule MingaAgent.Session do
   # A caller that can be answered later (`reply_to`) never makes the Session wait for the
   # provider's prefix: the send is admitted when the provider reports it (`finish_admission/3`).
   @spec begin_new_turn(
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           state(),
           TurnExecution.t(),
           draft_admission(),
-          GenServer.from() | nil
+          prompt_reply()
         ) :: {:reply, term(), state()} | {:noreply, state()}
-  defp begin_new_turn(content, state, execution, draft_revision, reply_to) do
+  defp begin_new_turn(input, state, execution, draft_revision, reply_to) do
     wait = if reply_to, do: :defer, else: :wait
 
     case prepare_provider_request(state, wait) do
       {:ok, prepared} ->
-        admit_new_turn(content, prepared, execution, draft_revision)
+        admit_new_turn(input, prepared, execution, draft_revision, {nil, task_target(reply_to)})
 
       {:pending, token} ->
-        {:noreply, begin_admission(state, token, reply_to, content, draft_revision)}
+        {:noreply, begin_admission(state, token, reply_to, input, draft_revision)}
 
       {:error, reason} ->
         reply_to_prompt_admission_failure(state, reason)
@@ -6558,24 +6740,33 @@ defmodule MingaAgent.Session do
   @spec begin_admission(
           state(),
           reference(),
-          GenServer.from(),
-          TurnExecution.content(),
+          prompt_reply(),
+          prompt_input(),
           draft_admission()
         ) :: state()
-  defp begin_admission(state, token, from, content, draft_revision) do
+  defp begin_admission(state, token, reply_to, input, draft_revision) do
     {:ok, admitting} = TurnExecution.begin_admission(state.turn_execution)
 
     admission = %{
       token: token,
-      from: from,
+      from: reply_to_caller(reply_to),
       request_id: new_request_id(),
-      content: content,
-      draft_revision: draft_revision
+      input: input,
+      draft_revision: draft_revision,
+      task_target: task_target(reply_to)
     }
 
     state = announce_turn_status(%{state | admission: admission}, admitting)
     %{state | turn_execution: admitting}
   end
+
+  @spec reply_to_caller(prompt_reply()) :: GenServer.from() | nil
+  defp reply_to_caller({{_pid, _tag} = from, _target}), do: from
+  defp reply_to_caller(from), do: from
+
+  @spec task_target(prompt_reply()) :: TaskTurn.target() | nil
+  defp task_target({{_pid, _tag}, target}), do: target
+  defp task_target(_from), do: nil
 
   # The provider reported the prefix an admission waited for. The execution leaves `:admitting`
   # first, so the turn then starts, or its refusal is reported, exactly as for a send whose
@@ -6605,11 +6796,11 @@ defmodule MingaAgent.Session do
          {:ok, prepared} <- compact_request_continuation(prepared),
          {:ok, started} <- TurnExecution.begin_turn(prepared.turn_execution) do
       admit_new_turn(
-        admission.content,
+        admission.input,
         prepared,
         started,
         admission.draft_revision,
-        admission.request_id
+        {admission.request_id, admission.task_target}
       )
     else
       {:error, reason} -> reply_to_prompt_admission_failure(state, reason)
@@ -6676,18 +6867,62 @@ defmodule MingaAgent.Session do
   defp reply_to_composer_send(other), do: other
 
   @spec admit_new_turn(
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           state(),
           TurnExecution.t(),
           draft_admission(),
-          String.t() | nil
+          {String.t() | nil, TaskTurn.target() | nil}
         ) :: {:reply, term(), state()}
-  defp admit_new_turn(content, state, execution, draft_revision, request_id \\ nil) do
+  defp admit_new_turn(input, state, execution, draft_revision, {request_id, target}) do
+    if task_turn_scope?(state, target),
+      do: admit_scoped_turn(input, state, execution, draft_revision, request_id, target),
+      else: {:reply, {:error, :project_mismatch}, state}
+  end
+
+  @spec task_turn_scope?(state(), TaskTurn.target() | nil) :: boolean()
+  defp task_turn_scope?(_state, nil), do: true
+
+  defp task_turn_scope?(state, {_recipient, _handle, launch}) do
+    alias MingaAgent.{ProjectView, WorkingFolder}
+
+    with {:ok, {:project, root} = folder} <- WorkingFolder.validate_launch(launch),
+         ^folder <- state.working_folder,
+         %ProjectView{project_root: ^root, launch_folder: ^launch} = view <-
+           Keyword.get(state.provider.opts, :project_view) do
+      ProjectView.active?(view)
+    else
+      _changed -> false
+    end
+  end
+
+  @spec admit_scoped_turn(
+          prompt_input(),
+          state(),
+          TurnExecution.t(),
+          draft_admission(),
+          String.t() | nil,
+          TaskTurn.target() | nil
+        ) ::
+          {:reply, term(), state()}
+  defp admit_scoped_turn(
+         {content, authored_text},
+         state,
+         execution,
+         draft_revision,
+         request_id,
+         target
+       ) do
     {user_message, send_content} = build_user_message(content)
     first_goal = first_goal(state, user_message)
     candidate = append_msg(state, user_message)
 
-    case admit_provider_request(state, candidate, send_content, draft_revision, request_id) do
+    case admit_provider_request(
+           state,
+           candidate,
+           {send_content, authored_text},
+           draft_revision,
+           request_id
+         ) do
       {:ok, request, admitted} ->
         admitted =
           admitted
@@ -6695,14 +6930,32 @@ defmodule MingaAgent.Session do
           |> announce_first_goal(first_goal)
           |> notify_messages_changed()
           |> bind_subagent_handback(request)
+          |> bind_task_turn(request, target)
 
-        dispatch_new_turn_request(admitted, request, execution)
+        dispatch_new_turn_request(admitted, request, execution, target)
+        |> settle_task_dispatch_failure(request)
         |> acknowledge_consumed_draft(draft_revision)
 
       {:error, reason, failed_state} ->
         reply_to_prompt_admission_failure(failed_state, reason)
     end
   end
+
+  @spec bind_task_turn(state(), Request.t(), TaskTurn.target() | nil) :: state()
+  defp bind_task_turn(state, _request, nil), do: state
+
+  defp bind_task_turn(state, request, target),
+    do: %{state | task_turn: TaskTurn.accepted(target, request.request_id)}
+
+  @spec settle_task_dispatch_failure({:reply, term(), state()}, Request.t()) ::
+          {:reply, term(), state()}
+  defp settle_task_dispatch_failure(
+         {:reply, {:error, reason} = reply, %{task_turn: %TaskTurn{}} = state},
+         request
+       ),
+       do: {:reply, reply, settle_task_turn(state, request, :failed, format_error(reason))}
+
+  defp settle_task_dispatch_failure(reply, _request), do: reply
 
   @spec bind_subagent_handback(state(), Request.t()) :: state()
   defp bind_subagent_handback(
@@ -6748,10 +7001,20 @@ defmodule MingaAgent.Session do
   defp acknowledge_consumed_draft({:reply, {:error, reason}, state}, revision),
     do: {:reply, {:accepted, revision + 1, reason}, state}
 
-  @spec dispatch_new_turn_request(state(), Request.t(), TurnExecution.t()) ::
+  @spec dispatch_new_turn_request(
+          state(),
+          Request.t(),
+          TurnExecution.t(),
+          TaskTurn.target() | nil
+        ) ::
           {:reply, :ok | {:error, term()}, state()}
-  defp dispatch_new_turn_request(state, request, execution) do
-    case send_admitted_prompt(state, request, execution) do
+  defp dispatch_new_turn_request(state, request, execution, target) do
+    result =
+      if task_turn_scope?(state, target),
+        do: send_admitted_prompt(state, request, execution),
+        else: persist_provider_dispatch_failure(state, :project_mismatch)
+
+    case result do
       {:ok, started} -> {:reply, :ok, started}
       {:error, reason, failed_state} -> reply_to_prompt_admission_failure(failed_state, reason)
     end
@@ -6823,6 +7086,18 @@ defmodule MingaAgent.Session do
 
   defp retain_subagent_delta(state, _delta), do: state
 
+  @spec retain_task_delta(state(), binary()) :: state()
+  defp retain_task_delta(%{task_turn: %TaskTurn{} = task} = state, delta),
+    do: %{state | task_turn: TaskTurn.append(task, delta)}
+
+  defp retain_task_delta(state, _delta), do: state
+  @spec retain_task_tool_result(state(), Event.ToolEnd.t()) :: state()
+  defp retain_task_tool_result(%{task_turn: %TaskTurn{} = task} = state, event) do
+    %{state | task_turn: TaskTurn.observe_tool(task, event)}
+  end
+
+  defp retain_task_tool_result(state, _event), do: state
+
   @spec handle_provider_event(Event.t(), state()) :: state()
   defp handle_provider_event(%Event.AgentStart{}, state) do
     case TurnExecution.provider_started(state.turn_execution) do
@@ -6841,6 +7116,7 @@ defmodule MingaAgent.Session do
   defp handle_provider_event(%Event.TextDelta{delta: delta}, state) do
     state
     |> retain_subagent_delta(delta)
+    |> retain_task_delta(delta)
     |> Map.update!(:transcript, &Transcript.append_stream_tail(&1, :assistant, [delta]))
     |> broadcast({:text_delta, delta})
   end
@@ -6926,7 +7202,8 @@ defmodule MingaAgent.Session do
 
     case Transcript.current_tool_call(state.transcript, event.tool_call_id) do
       %ToolCall{} = tool ->
-        complete_provider_tool(state, event, record_tool_terminal(tool, event))
+        completed = record_tool_terminal(tool, event, active_request_authored_text(state))
+        complete_provider_tool(state, event, completed)
 
       nil ->
         state
@@ -6984,7 +7261,7 @@ defmodule MingaAgent.Session do
        ) do
     case TurnExecution.tool_completed(state.turn_execution, event) do
       {:ok, execution} ->
-        state = finish_tool(state, event, tool)
+        state = state |> retain_task_tool_result(event) |> finish_tool(event, tool)
         state = announce_display_status(state, execution)
         %{state | turn_execution: execution}
 
@@ -7264,10 +7541,10 @@ defmodule MingaAgent.Session do
   end
 
   @spec seeded_reason(map(), ToolCall.t()) :: map()
-  defp seeded_reason(meta, %ToolCall{terminal_reason: :approval_timeout}),
-    do: Map.put(meta, :tool_outcome_reason, :approval_timeout)
+  defp seeded_reason(meta, %ToolCall{terminal_reason: nil}), do: meta
 
-  defp seeded_reason(meta, %ToolCall{}), do: meta
+  defp seeded_reason(meta, %ToolCall{terminal_reason: reason}),
+    do: Map.put(meta, :tool_outcome_reason, reason)
 
   @spec model_seed_messages([Message.t()]) ::
           {:ok, [ReqLLM.Message.t()]} | {:error, {:unsupported_seed_message, term()}}
@@ -8320,7 +8597,7 @@ defmodule MingaAgent.Session do
   @spec restart_provider_workflow(state()) :: {:reply, term(), state()}
   defp restart_provider_workflow(state) do
     {:reset, lifecycle, retry_timer} = ProviderLifecycle.reset_retry(state.provider)
-    cancel_provider_retry_timer(retry_timer)
+    cancel_provider_timer(retry_timer)
     connection = Connection.provider_recovered(state.connection)
 
     {state, result} =
@@ -8943,7 +9220,7 @@ defmodule MingaAgent.Session do
 
   @spec begin_provider_request(
           state(),
-          String.t() | [ReqLLM.Message.ContentPart.t()]
+          prompt_input()
         ) :: {:ok, Request.t(), state()} | {:error, term(), state()}
   defp begin_provider_request(state, content) do
     case prepare_provider_request(state) do
@@ -8963,14 +9240,14 @@ defmodule MingaAgent.Session do
   @spec admit_provider_request(
           state(),
           state(),
-          String.t() | [ReqLLM.Message.ContentPart.t()],
+          prompt_input(),
           draft_admission(),
           String.t() | nil
         ) :: {:ok, Request.t(), state()} | {:error, term(), state()}
   defp admit_provider_request(
          previous,
          candidate,
-         content,
+         {content, authored_text},
          draft_revision \\ :preserve,
          request_id \\ nil
        ) do
@@ -8982,6 +9259,7 @@ defmodule MingaAgent.Session do
              turn_id,
              content
            ) do
+      candidate = put_request_authored_text(candidate, request.request_id, authored_text)
       commit_admitted_request(previous, candidate, request, continuation, draft_revision)
     else
       {:error, reason} -> {:error, reason, previous}
@@ -9000,12 +9278,32 @@ defmodule MingaAgent.Session do
            notice
          ) do
       {:ok, request, continuation} ->
+        candidate = put_request_authored_text(candidate, request.request_id, nil)
         commit_admitted_request(previous, candidate, request, continuation, :preserve)
 
       {:error, reason} ->
         {:error, reason, previous}
     end
   end
+
+  @spec put_request_authored_text(state(), String.t(), String.t() | nil) :: state()
+  defp put_request_authored_text(state, _request_id, nil),
+    do: %{state | request_authored_text: nil}
+
+  defp put_request_authored_text(state, request_id, text) when is_binary(text),
+    do: %{state | request_authored_text: {request_id, text}}
+
+  @spec active_request_authored_text(state()) :: String.t() | nil
+  defp active_request_authored_text(
+         %{continuation: %Continuation{active_request: %Request{request_id: request_id}}} = state
+       ),
+       do: request_authored_text(state, request_id)
+
+  defp active_request_authored_text(_state), do: nil
+
+  @spec request_authored_text(state(), String.t()) :: String.t() | nil
+  defp request_authored_text(%{request_authored_text: {request_id, text}}, request_id), do: text
+  defp request_authored_text(_state, _request_id), do: nil
 
   @spec new_request_id() :: String.t()
   defp new_request_id, do: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
@@ -9284,8 +9582,22 @@ defmodule MingaAgent.Session do
           state.provider.opts
       end
 
-    case state.provider.module.start_link(provider_opts) do
-      {:ok, pid} -> {:ok, pid, state}
+    {selection, provider_opts} = Keyword.pop(provider_opts, :launch_folder)
+
+    {admission, provider_opts} =
+      case {state.provider.module, selection} do
+        {MingaAgent.Providers.Native, {_folder, _identity} = selected} ->
+          {:ok, Keyword.put(provider_opts, :launch_folder, selected)}
+
+        _provider ->
+          {admit_launch_folder(selection), provider_opts}
+      end
+
+    with :ok <- admission,
+         {:ok, pid} <- state.provider.module.start_link(provider_opts) do
+      {:ok, pid, state}
+    else
+      {:stop, :launch_folder_changed} -> {:error, :launch_folder_changed, state}
       {:error, reason} -> {:error, reason, state}
     end
   end
@@ -9920,24 +10232,11 @@ defmodule MingaAgent.Session do
   end
 
   @spec maybe_start_provider_result(state()) :: {state(), :ok | {:error, term()}}
-  defp maybe_start_provider_result(%{provider: provider, credentials_configured: true} = state)
-       when ProviderLifecycle.is_detached(provider) do
-    lifecycle = state.provider
-
-    if provider_startable?(lifecycle.module, lifecycle.opts, lifecycle.model_name) do
-      {:start, lifecycle, retry_timer} = ProviderLifecycle.start(lifecycle)
-      cancel_provider_retry_timer(retry_timer)
-      state = %{state | provider: lifecycle}
-
-      case measured_start_provider(state) do
-        {:ok, pid, state} ->
-          {attach_provider(state, pid), :ok}
-
-        {:error, reason, state} ->
-          state = report_provider_start_error(state, reason)
-          state = maybe_schedule_provider_restart(state, reason)
-          broadcast(state, {:error, TurnExecution.error(state.turn_execution)})
-          {state, {:error, TurnExecution.error(state.turn_execution)}}
+  defp maybe_start_provider_result(%{provider: provider, credentials_configured: true} = state) do
+    if provider_startable?(provider.module, provider.opts, provider.model_name) do
+      case ProviderLifecycle.start(provider) do
+        {:start, lifecycle} -> attempt_provider_start(%{state | provider: lifecycle})
+        :unchanged -> {state, :ok}
       end
     else
       {state, :ok}
@@ -9945,6 +10244,22 @@ defmodule MingaAgent.Session do
   end
 
   defp maybe_start_provider_result(state), do: {state, :ok}
+
+  @spec attempt_provider_start(state()) :: {state(), :ok | {:error, term()}}
+  defp attempt_provider_start(state) do
+    case measured_start_provider(state) do
+      {:ok, pid, state} ->
+        {attach_provider(state, pid), :ok}
+
+      {:error, reason, state} ->
+        state = report_provider_start_error(state, reason)
+
+        state = maybe_schedule_provider_restart(state)
+
+        broadcast(state, {:error, TurnExecution.error(state.turn_execution)})
+        {state, {:error, TurnExecution.error(state.turn_execution)}}
+    end
+  end
 
   @spec attach_provider(state(), pid()) :: state()
   defp attach_provider(state, pid) do
@@ -10028,7 +10343,18 @@ defmodule MingaAgent.Session do
 
     Process.unlink(pid)
     monitor_ref = Process.monitor(pid)
+
     {:ok, lifecycle} = ProviderLifecycle.attach(state.provider, pid, monitor_ref)
+
+    lifecycle =
+      case ProviderLifecycle.health_check_delay(lifecycle) do
+        nil ->
+          lifecycle
+
+        delay_ms ->
+          timer_ref = :erlang.start_timer(delay_ms, self(), :provider_health)
+          ProviderLifecycle.install_health_timer(lifecycle, timer_ref)
+      end
 
     %{state | provider: lifecycle}
   end
@@ -10090,6 +10416,7 @@ defmodule MingaAgent.Session do
 
   @spec handle_provider_death(state(), term()) :: state()
   defp handle_provider_death(state, reason) do
+    cancel_provider_timer(ProviderLifecycle.health_timer(state.provider))
     Minga.Log.warning(:agent, "[Agent.Session] provider process died: #{inspect(reason)}")
     state = end_admission_without_provider(state)
     {:failed, lifecycle, lease} = ProviderLifecycle.failure(state.provider, reason)
@@ -10102,7 +10429,7 @@ defmodule MingaAgent.Session do
       |> mark_provider_failed("Agent provider crashed")
       |> recover_interrupted_request()
 
-    state = maybe_schedule_provider_restart(state, reason)
+    state = maybe_schedule_provider_restart(state)
     broadcast(state, {:error, TurnExecution.error(state.turn_execution)})
     state
   end
@@ -10126,18 +10453,13 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec maybe_schedule_provider_restart(state(), term()) :: state()
-  defp maybe_schedule_provider_restart(state, reason) do
-    case ProviderLifecycle.retry(
-           state.provider,
-           reason,
-           System.monotonic_time(:millisecond)
-         ) do
+  @spec maybe_schedule_provider_restart(state()) :: state()
+  defp maybe_schedule_provider_restart(state) do
+    case ProviderLifecycle.retry(state.provider) do
       {:retry, lifecycle, delay_ms} ->
-        state = %{state | provider: lifecycle}
         token = make_ref()
         timer_ref = Process.send_after(self(), {:start_provider, token}, delay_ms)
-        {:ok, lifecycle} = ProviderLifecycle.install_retry_timer(state.provider, timer_ref, token)
+        {:ok, lifecycle} = ProviderLifecycle.install_retry_timer(lifecycle, timer_ref, token)
 
         %{state | provider: lifecycle}
         |> put_provider_retrying_error(delay_ms)
@@ -10166,10 +10488,11 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec cancel_provider_retry_timer(ProviderLifecycle.retry_timer() | nil) :: :ok
-  defp cancel_provider_retry_timer(nil), do: :ok
+  @spec cancel_provider_timer(ProviderLifecycle.retry_timer() | reference() | nil) :: :ok
+  defp cancel_provider_timer(nil), do: :ok
+  defp cancel_provider_timer({timer_ref, _token}), do: cancel_provider_timer(timer_ref)
 
-  defp cancel_provider_retry_timer({timer_ref, _token}) do
+  defp cancel_provider_timer(timer_ref) when is_reference(timer_ref) do
     _cancelled? = Process.cancel_timer(timer_ref)
     :ok
   end
@@ -10178,12 +10501,13 @@ defmodule MingaAgent.Session do
   defp stop_provider_lifecycle(state) do
     case ProviderLifecycle.stop(state.provider) do
       {:stop_provider, lifecycle, pid, monitor_ref, lease} ->
+        cancel_provider_timer(ProviderLifecycle.health_timer(state.provider))
         await_provider_stop(pid, monitor_ref)
         release_provider_lease(lease)
         %{state | provider: lifecycle}
 
       {:stop_detached, lifecycle, lease, retry_timer} ->
-        cancel_provider_retry_timer(retry_timer)
+        cancel_provider_timer(retry_timer)
         release_provider_lease(lease)
         %{state | provider: lifecycle}
     end
@@ -10201,6 +10525,12 @@ defmodule MingaAgent.Session do
 
     {:ok, execution} = TurnExecution.update_failure(state.turn_execution, message)
     %{state | turn_execution: execution}
+  end
+
+  @spec put_provider_retry_blocked_error(state(), String.t()) :: state()
+  defp put_provider_retry_blocked_error(state, message) do
+    execution = TurnExecution.fail(state.turn_execution, message)
+    broadcast(%{state | turn_execution: execution}, {:error, message})
   end
 
   @spec put_provider_restart_exhausted_error(state()) :: state()
@@ -10971,7 +11301,8 @@ defmodule MingaAgent.Session do
          candidate =
            state
            |> deliver_job_notices(notices)
-           |> install_dispatch_source(continuation, execution, display),
+           |> install_dispatch_source(continuation, execution, display)
+           |> replace_request_authored_text(state.turn_execution, request_id, steering),
          {:ok, committed} <- persist_dispatch_source(state, candidate) do
       committed =
         committed
@@ -10993,6 +11324,22 @@ defmodule MingaAgent.Session do
     %{state | continuation: continuation, turn_execution: execution}
     |> append_msgs(display)
     |> Map.update!(:transcript, &Transcript.touch(&1, DateTime.utc_now()))
+  end
+
+  @spec replace_request_authored_text(
+          state(),
+          TurnExecution.t(),
+          String.t(),
+          [TurnExecution.content()]
+        ) :: state()
+  defp replace_request_authored_text(state, _execution, _request_id, []), do: state
+
+  defp replace_request_authored_text(state, execution, request_id, [_ | _]) do
+    put_request_authored_text(
+      state,
+      request_id,
+      TurnExecution.queued_authored_text(execution, :steering)
+    )
   end
 
   # The initial request and a retry's frozen source are already committed. Only new steering alters storage.
@@ -11214,9 +11561,14 @@ defmodule MingaAgent.Session do
               byte_size(submission_id) == 24 and is_list(shown) and
               (is_binary(content) or is_list(content)) do
     case remote_draft_prompt(state, record_id, shown, content) do
-      {:ok, ^revision, prompt} -> handle_draft_prompt(state, prompt, {revision, submission_id})
-      {:ok, current, _prompt} -> {:reply, {:error, {:stale_draft_revision, current}}, state}
-      {:error, _reason} = error -> {:reply, error, state}
+      {:ok, ^revision, prompt} ->
+        handle_draft_prompt(state, {prompt, nil}, {revision, submission_id})
+
+      {:ok, current, _prompt} ->
+        {:reply, {:error, {:stale_draft_revision, current}}, state}
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
     end
   end
 
@@ -11916,7 +12268,7 @@ defmodule MingaAgent.Session do
   defp finish_loaded_provider_attachment(state, previous)
        when ProviderLifecycle.is_detached(previous) do
     {:reset, _lifecycle, retry_timer} = ProviderLifecycle.reset_retry(previous)
-    cancel_provider_retry_timer(retry_timer)
+    cancel_provider_timer(retry_timer)
     finish_provider_attachment(state)
   end
 
@@ -12089,8 +12441,7 @@ defmodule MingaAgent.Session do
 
     if provider_startable?(lifecycle.module, lifecycle.opts, lifecycle.model_name) do
       {:reset, lifecycle, _previous_retry_timer} = ProviderLifecycle.reset_retry(lifecycle)
-      {:start, lifecycle, retry_timer} = ProviderLifecycle.start(lifecycle)
-      cancel_provider_retry_timer(retry_timer)
+      {:start, lifecycle} = ProviderLifecycle.start(lifecycle)
       candidate = %{state | provider: lifecycle}
 
       case start_provider(candidate) do
@@ -12230,21 +12581,6 @@ defmodule MingaAgent.Session do
   defp legacy_import_id(source_id) do
     suffix = Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)
     "#{source_id}-portable-#{suffix}"
-  end
-
-  @spec prepare_legacy_import(SessionStore.session_data(), String.t()) ::
-          SessionStore.session_data()
-  defp prepare_legacy_import(data, imported_id) do
-    imported_notice =
-      "Imported legacy display history. Continuation is reconstructed and may omit provider signatures, tool groups, or attachments; the original record was preserved."
-
-    message_ids = Map.fetch!(data, :message_ids)
-    next_message_id = Enum.reduce(message_ids, 0, &max/2) + 1
-
-    data
-    |> Map.put(:id, imported_id)
-    |> Map.put(:messages, Enum.concat(data.messages, [{:system, imported_notice, :info}]))
-    |> Map.put(:message_ids, Enum.concat(message_ids, [next_message_id]))
   end
 
   defp generate_session_id do

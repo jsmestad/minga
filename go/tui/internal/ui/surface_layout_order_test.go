@@ -192,13 +192,13 @@ func TestPromotedFooterOverlaysRenderAtPlacementRect(t *testing.T) {
 			if layer == nil {
 				t.Fatalf("%s should produce an overlay layer when placed", tc.name)
 			}
-			rectBottom := 16 + 8
+			rectBottom := 15 + 8
 			layerBottom := layer.GetY() + layer.Height()
 			if layerBottom != rectBottom {
 				t.Fatalf("%s layer bottom edge %d != rect bottom %d (content must hug the band bottom)", tc.name, layerBottom, rectBottom)
 			}
-			if layer.GetY() < 16 {
-				t.Fatalf("%s layer top %d escaped above the band top 16", tc.name, layer.GetY())
+			if layer.GetY() < 15 {
+				t.Fatalf("%s layer top %d escaped above the band top 15", tc.name, layer.GetY())
 			}
 		})
 	}
@@ -223,7 +223,7 @@ func TestShortNotificationsHugBandBottom(t *testing.T) {
 	// bottom-anchored band is the lowest 3 rows of the screen (rows 21..23).
 	const bandRow, bandHeight = 21, 3
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDNotifications, Rect: generated.Rect{Row: bandRow - 1, Col: 0, Width: 80, Height: bandHeight}, Z: 160, HitKind: 8},
+		{SurfaceID: surfaceIDNotifications, Rect: generated.Rect{Row: bandRow, Col: 0, Width: 80, Height: bandHeight}, Z: 160, HitKind: 8},
 	}
 
 	layer := model.overlayLayer()
@@ -256,7 +256,7 @@ func TestWrapDependentOverlayBottomAlignsInMaxBand(t *testing.T) {
 	// :max band for a 24-row terminal clamps to 8 rows, bottom-anchored at 16..23.
 	const bandRow, bandHeight = 16, 8
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDFloatPopup, Rect: generated.Rect{Row: bandRow - 1, Col: 0, Width: 80, Height: bandHeight}, Z: 270, HitKind: 8},
+		{SurfaceID: surfaceIDFloatPopup, Rect: generated.Rect{Row: bandRow, Col: 0, Width: 80, Height: bandHeight}, Z: 270, HitKind: 8},
 	}
 
 	layer := model.overlayLayer()

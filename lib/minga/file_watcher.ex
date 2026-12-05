@@ -209,7 +209,7 @@ defmodule Minga.FileWatcher do
         {:noreply, state}
 
       {_ref, pending} ->
-        notify_subscriber(state.subscriber, path)
+        notify_subscriber(state.subscriber, path, :native)
         {:noreply, %__MODULE__{state | pending: pending}}
     end
   end
@@ -360,11 +360,19 @@ defmodule Minga.FileWatcher do
     %__MODULE__{state | pending: Map.put(state.pending, path, ref)}
   end
 
-  @spec notify_subscriber(pid() | nil, String.t()) :: :ok
-  defp notify_subscriber(nil, _path), do: :ok
+  @spec notify_subscriber(pid() | nil, String.t(), :native | :bulk) :: :ok
+  defp notify_subscriber(nil, _path, _source), do: :ok
 
-  defp notify_subscriber(pid, path) do
-    send(pid, {:file_changed_on_disk, path})
+  defp notify_subscriber(pid, path, :native) do
+    send_change_notification(pid, path, {:file_changed_on_disk, path})
+  end
+
+  defp notify_subscriber(pid, path, :bulk) do
+    send_change_notification(pid, path, {:file_changed_on_disk, path, :bulk})
+  end
+
+  defp send_change_notification(pid, path, message) do
+    send(pid, message)
 
     Minga.Events.broadcast(:file_written, %Minga.Events.FileWrittenEvent{
       path: path,
@@ -377,14 +385,14 @@ defmodule Minga.FileWatcher do
   @spec notify_all_watched(state()) :: :ok
   defp notify_all_watched(%__MODULE__{} = state) do
     Enum.each(state.intent.files, fn path ->
-      notify_subscriber(state.subscriber, path)
+      notify_subscriber(state.subscriber, path, :bulk)
     end)
   end
 
   @spec notify_all_watched_project_dirs(state()) :: :ok
   defp notify_all_watched_project_dirs(%__MODULE__{} = state) do
     Enum.each(state.intent.project_dirs, fn path ->
-      notify_subscriber(state.subscriber, path)
+      notify_subscriber(state.subscriber, path, :bulk)
     end)
   end
 end

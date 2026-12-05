@@ -46,7 +46,7 @@ public final class GUIState {
     @ObservationIgnored public lazy private(set) var shellInput = ShellHostInput(
         theme: themeBacking,
         emptyStateState: emptyStateState,
-        workspaceState: workspaceState, sidebarHostState: sidebarHostState,
+        sidebarHostState: sidebarHostState,
         fileTreeState: fileTreeState, gitStatusState: gitStatusState,
         observatoryState: observatoryState,
         statusBarState: statusBarState, feedbackState: feedbackState,
@@ -102,7 +102,6 @@ public final class GUIState {
         settingsState.replaceConnection()
         notificationCenterState.update(rawNotifications: [])
         emptyStateState.hide()
-        workspaceState.hide()
         sidebarHostState.update(activeId: "", sidebars: [])
         fileTreeState.hide()
         gitStatusState.hide()
@@ -144,7 +143,6 @@ public final class GUIState {
     public let emptyStateState = EmptyStateState()
 
     /// Workspace header and active-workspace file tab state.
-    public let workspaceState = WorkspaceState()
 
     /// Native sidebar host state.
     public let sidebarHostState = SidebarHostState()
@@ -259,7 +257,6 @@ public final class GUIState {
 public final class ShellHostInput {
     fileprivate let theme: GUIThemeBacking
     public let emptyStateState: EmptyStateState
-    public let workspaceState: WorkspaceState
     public let sidebarHostState: SidebarHostState
     public let fileTreeState: FileTreeState
     public let gitStatusState: GitStatusState
@@ -281,7 +278,7 @@ public final class ShellHostInput {
     fileprivate init(
         theme: GUIThemeBacking,
         emptyStateState: EmptyStateState,
-        workspaceState: WorkspaceState, sidebarHostState: SidebarHostState,
+        sidebarHostState: SidebarHostState,
         fileTreeState: FileTreeState, gitStatusState: GitStatusState,
         observatoryState: ObservatoryState,
         statusBarState: StatusBarState, feedbackState: FeedbackState,
@@ -293,7 +290,6 @@ public final class ShellHostInput {
     ) {
         self.theme = theme
         self.emptyStateState = emptyStateState
-        self.workspaceState = workspaceState
         self.sidebarHostState = sidebarHostState
         self.fileTreeState = fileTreeState
         self.gitStatusState = gitStatusState

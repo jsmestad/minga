@@ -348,7 +348,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
           | {:fold, Window.id(), pos_integer(), non_neg_integer()}
           | {:file_tree, non_neg_integer(), String.t()}
           | {:approval, ApprovalTarget.t()}
-          | {:task, String.t()}
+          | {:task, String.t(), non_neg_integer()}
 
   @spec open_target(State.t(), chrome_target()) :: State.t()
   def open_target(state, target) do
@@ -359,7 +359,8 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   defp open_chrome(state, {:picker, generation, id}),
     do: PickerUI.open_act_menu(state, generation, id)
 
-  defp open_chrome(state, {:task, id}), do: TasksDrawerWorkflow.open_act_menu(state, id)
+  defp open_chrome(state, {:task, id, offer}),
+    do: TasksDrawerWorkflow.open_act_menu(state, id, offer)
 
   defp open_chrome(state, {:approval, target}) do
     case AgentState.approval_for(ShellState.agent(state.shell_runtime.state), target) do
@@ -454,8 +455,8 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
     {lead, entry ++ common ++ native}
   end
 
-  @spec click(State.t(), non_neg_integer(), non_neg_integer()) :: State.t()
-  def click(state, offer, action) do
+  @spec click(State.t(), non_neg_integer(), non_neg_integer(), boolean()) :: State.t()
+  def click(state, offer, action, visible? \\ false) do
     case current(state) do
       nil ->
         state
@@ -469,9 +470,14 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
           else: state
 
       menu ->
-        choose(state, menu, ActMenu.action(menu, offer, action))
+        choose_presented(state, menu, ActMenu.action(menu, offer, action), visible?)
     end
   end
+
+  @doc "Chooses a presented menu action only if the request it would answer was visible."
+  @spec choose_presented(State.t(), ActMenu.t(), ActMenu.action() | nil, boolean()) :: State.t()
+  def choose_presented(state, _menu, {:task_approval, _}, false), do: state
+  def choose_presented(state, menu, action, _visible?), do: choose(state, menu, action)
 
   @spec choose(State.t(), ActMenu.t(), ActMenu.action() | nil) :: State.t()
   def choose(state, _menu, nil), do: state
@@ -521,10 +527,13 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   defp choose_source(state, {:approval, target}, {:approval, action}),
     do: AgentSubStates.respond_to_tool_approval(state, target, action)
 
-  defp choose_source(state, {:task, _row, {session, target}}, {:task_approval, action}),
+  defp choose_source(state, {:task, _row, {session, target, _offer}}, {:task_approval, action}),
     do: TaskWorkflow.answer_presented(state, session, target, action)
 
-  defp choose_source(state, {:task, row, _approval}, {:task, action}),
+  defp choose_source(state, {:task, row, {_session, _target, offer}}, {:task, action}),
+    do: TasksDrawerWorkflow.click(state, row, action, {offer, false})
+
+  defp choose_source(state, {:task, row, nil}, {:task, action}),
     do: TasksDrawerWorkflow.click(state, row, action)
 
   defp choose_source(state, {:result_list, source}, {:result_list, action}),

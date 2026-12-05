@@ -205,9 +205,6 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiStatusBarSelection":
 		v, n, err := DecodeGuiStatusBarSelection(payload, 0, len(payload))
 		return v, n, err
-	case "GuiStatusBarWorkspace":
-		v, n, err := DecodeGuiStatusBarWorkspace(payload, 0, len(payload))
-		return v, n, err
 	case "GuiSubagentPeekFields":
 		v, n, err := DecodeGuiSubagentPeekFields(payload, 0, len(payload))
 		return v, n, err
@@ -291,9 +288,6 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiWindowViewportDeltaRows":
 		v, n, err := DecodeGuiWindowViewportDeltaRows(payload, 0, len(payload))
-		return v, n, err
-	case "GuiWorkspacesFields":
-		v, n, err := DecodeGuiWorkspacesFields(payload, 0, len(payload))
 		return v, n, err
 	default:
 		return nil, 0, fmt.Errorf("unknown golden decoder %q", name)

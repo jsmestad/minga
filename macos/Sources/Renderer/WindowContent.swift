@@ -100,7 +100,8 @@ public struct GUIDisplayColumnMap: Sendable {
         return entry.displayRange.lowerBound
     }
 
-    private static func width(of character: Character) -> Int {
+    /// Width of one grapheme in the BEAM's display columns, without building a map.
+    public static func width(of character: Character) -> Int {
         guard let scalar = character.unicodeScalars.first else { return 0 }
         let value = scalar.value
         if value <= 0x001F || value == 0x007F || (value >= 0x0300 && value <= 0x036F)

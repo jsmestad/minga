@@ -5,7 +5,12 @@
       strict: true,
       files: %{
         included: ["lib/", "mix/", "test/", "sdk/lib/declarations/"],
-        excluded: [~r"/_build/", ~r"/deps/", ~r"/test/support/", ~r"/test/fixtures/storyboard/project/"]
+        excluded: [
+          ~r"/_build/",
+          ~r"/deps/",
+          ~r"/test/support/",
+          ~r"/test/fixtures/storyboard/project/"
+        ]
       },
       plugins: [{ExSlop, []}],
       requires: ["credo/checks/*.exs"],
@@ -37,12 +42,6 @@
           {Minga.Credo.ExplicitTargetCheck,
            [
              identity_opcodes: [
-               gui_action_workspace_rename:
-                 "ws_id is a stable 16-bit workspace identity, not a row index.",
-               gui_action_workspace_set_icon:
-                 "ws_id is a stable 16-bit workspace identity, not a row index.",
-               gui_action_workspace_close:
-                 "ws_id is a stable 16-bit workspace identity, not a row index.",
                gui_action_scroll_to_line:
                  "window_id and generation address a committed editor window.",
                gui_action_fold_toggle_at_line:

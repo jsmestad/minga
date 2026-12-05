@@ -12,10 +12,10 @@ defmodule MingaAgent.Session.ProviderLifecycle do
   @default_max_attempts 5
   @default_window_ms 60_000
 
-  @typedoc "Provider restart backoff policy."
+  @typedoc "Provider restart policy; the window is how long an attached provider must stay up to restore the retry budget."
   @type restart_policy :: %{
           base_delay_ms: pos_integer(),
-          max_attempts: pos_integer(),
+          max_attempts: non_neg_integer(),
           max_delay_ms: pos_integer(),
           window_ms: non_neg_integer()
         }
@@ -23,7 +23,8 @@ defmodule MingaAgent.Session.ProviderLifecycle do
   @typedoc "Provider retry history retained across process replacements."
   @type retry_state :: %{
           attempts: non_neg_integer(),
-          window_started_at_ms: integer() | nil,
+          last_delay_ms: pos_integer() | nil,
+          health_timer: reference() | nil,
           failure_reason: term()
         }
 
@@ -114,14 +115,9 @@ defmodule MingaAgent.Session.ProviderLifecycle do
   def retry_timer(%__MODULE__{phase: {:retrying, _retry, timer}}), do: timer
   def retry_timer(%__MODULE__{}), do: nil
 
-  @doc "Returns the number of retries attempted in the current backoff window."
+  @doc "Returns the number of retries spent in the current failure sequence."
   @spec retry_attempts(t()) :: non_neg_integer()
   def retry_attempts(%__MODULE__{} = lifecycle), do: retry_state(lifecycle).attempts
-
-  @doc "Returns the start of the current retry window."
-  @spec retry_window_started_at_ms(t()) :: integer() | nil
-  def retry_window_started_at_ms(%__MODULE__{} = lifecycle),
-    do: retry_state(lifecycle).window_started_at_ms
 
   @doc "Returns the current lifecycle phase name."
   @spec phase(t()) :: :stopped | :starting | :running | :retrying | :terminal_failure
@@ -133,15 +129,12 @@ defmodule MingaAgent.Session.ProviderLifecycle do
   @spec failure_reason(t()) :: term()
   def failure_reason(%__MODULE__{} = lifecycle), do: retry_state(lifecycle).failure_reason
 
-  @doc "Begins provider startup unless a provider is already attached."
-  @spec start(t()) :: {:start, t(), retry_timer() | nil} | {:active, t()}
-  def start(%__MODULE__{phase: {:running, _pid, _monitor_ref, _lease, _retry}} = lifecycle),
-    do: {:active, lifecycle}
+  @doc "Begins startup when no provider is attached and no retry decision is outstanding."
+  @spec start(t()) :: {:start, t()} | :unchanged
+  def start(%__MODULE__{phase: {:stopped, lease, retry}} = lifecycle),
+    do: {:start, %{lifecycle | phase: {:starting, lease, retry}}}
 
-  def start(%__MODULE__{} = lifecycle) do
-    next = %{lifecycle | phase: {:starting, lease(lifecycle), retry_state(lifecycle)}}
-    {:start, next, retry_timer(lifecycle)}
-  end
+  def start(%__MODULE__{}), do: :unchanged
 
   @doc "Installs a source-code lease acquired while provider startup is in progress."
   @spec install_lease(t(), CodeLease.t()) :: {:ok, t()} | {:invalid_phase, t()}
@@ -182,37 +175,70 @@ defmodule MingaAgent.Session.ProviderLifecycle do
         %__MODULE__{phase: {:running, _pid, _monitor_ref, lease, current_retry}} = lifecycle,
         reason
       ) do
-    retry = %{current_retry | failure_reason: reason}
+    retry = %{current_retry | failure_reason: reason, health_timer: nil}
     next = %{lifecycle | phase: {:stopped, nil, retry}}
     {:failed, next, lease}
   end
 
   def failure(%__MODULE__{} = lifecycle, _reason), do: {:invalid_phase, lifecycle}
 
-  @doc "Calculates the next retry or records terminal retry exhaustion."
-  @spec retry(t(), term(), integer()) ::
+  @doc "Plans the next retry without replenishing budget during downtime."
+  @spec retry(t()) ::
           {:retry, t(), pos_integer()} | {:terminal_failure, t()} | {:invalid_phase, t()}
-  def retry(%__MODULE__{phase: {:stopped, _lease, current_retry}} = lifecycle, reason, now_ms)
-      when is_integer(now_ms) do
-    retry = %{current_retry | failure_reason: reason}
-    {attempts, window_started_at_ms} = next_retry_window(retry, lifecycle.restart_policy, now_ms)
+  def retry(%__MODULE__{phase: {:stopped, _lease, retry}} = lifecycle) do
+    policy = lifecycle.restart_policy
 
-    if attempts > lifecycle.restart_policy.max_attempts do
+    if retry.attempts >= policy.max_attempts do
       {:terminal_failure, %{lifecycle | phase: {:terminal_failure, retry}}}
     else
-      next_retry = %{
-        retry
-        | attempts: attempts,
-          window_started_at_ms: window_started_at_ms
-      }
-
-      next = %{lifecycle | phase: {:retrying, next_retry, nil}}
-      {:retry, next, retry_delay_ms(lifecycle.restart_policy, attempts)}
+      delay_ms = next_delay_ms(policy, retry.last_delay_ms)
+      retry = %{retry | attempts: retry.attempts + 1, last_delay_ms: delay_ms}
+      {:retry, %{lifecycle | phase: {:retrying, retry, nil}}, delay_ms}
     end
   end
 
-  def retry(%__MODULE__{} = lifecycle, _reason, now_ms) when is_integer(now_ms),
-    do: {:invalid_phase, lifecycle}
+  def retry(%__MODULE__{} = lifecycle), do: {:invalid_phase, lifecycle}
+
+  @doc "Returns when a replacement with a spent retry budget should be checked for health."
+  @spec health_check_delay(t()) :: pos_integer() | nil
+  def health_check_delay(
+        %__MODULE__{phase: {:running, _, _, _, %{attempts: attempts}}} = lifecycle
+      )
+      when attempts > 0,
+      do: lifecycle.restart_policy.window_ms + 1
+
+  def health_check_delay(%__MODULE__{}), do: nil
+
+  @doc "Installs the one-shot health timer for the current attachment."
+  @spec install_health_timer(t(), reference()) :: t()
+  def install_health_timer(
+        %__MODULE__{phase: {:running, pid, monitor_ref, lease, retry}} = lifecycle,
+        timer_ref
+      )
+      when is_reference(timer_ref) do
+    %{lifecycle | phase: {:running, pid, monitor_ref, lease, %{retry | health_timer: timer_ref}}}
+  end
+
+  @doc "Returns the current attachment's health timer for cancellation."
+  @spec health_timer(t()) :: reference() | nil
+  def health_timer(%__MODULE__{phase: {:running, _, _, _, retry}}), do: retry.health_timer
+  def health_timer(%__MODULE__{}), do: nil
+
+  @doc "Consumes the current health timer and identifies the process whose liveness must be verified."
+  @spec health_check_due(t(), reference()) :: {:check, pid(), t()} | :stale
+  def health_check_due(
+        %__MODULE__{
+          phase: {:running, pid, monitor_ref, lease, %{health_timer: timer_ref} = retry}
+        } =
+          lifecycle,
+        timer_ref
+      )
+      when is_reference(timer_ref) do
+    next = %{lifecycle | phase: {:running, pid, monitor_ref, lease, %{retry | health_timer: nil}}}
+    {:check, pid, next}
+  end
+
+  def health_check_due(%__MODULE__{}, _timer_ref), do: :stale
 
   @doc "Installs the timer identity created by the Session process for a scheduled retry."
   @spec install_retry_timer(t(), reference(), reference()) :: {:ok, t()} | {:invalid_phase, t()}
@@ -228,22 +254,22 @@ defmodule MingaAgent.Session.ProviderLifecycle do
   def install_retry_timer(%__MODULE__{} = lifecycle, _timer_ref, _token),
     do: {:invalid_phase, lifecycle}
 
-  @doc "Consumes a matching retry timer token and rejects stale timer messages."
-  @spec retry_due(t(), reference()) :: {:start, t()} | {:stale, t()}
+  @doc "Authorizes startup after the matching timer expires, even if credentials must wait."
+  @spec retry_due(t(), reference()) :: {:ready, t()} | {:stale, t()}
   def retry_due(
         %__MODULE__{phase: {:retrying, retry, {_timer_ref, token}}} = lifecycle,
         token
       ) do
-    {:start, %{lifecycle | phase: {:starting, nil, retry}}}
+    {:ready, %{lifecycle | phase: {:stopped, nil, retry}}}
   end
 
   def retry_due(%__MODULE__{} = lifecycle, _token), do: {:stale, lifecycle}
 
-  @doc "Clears retry history for an explicit provider restart."
-  @spec reset_retry(t()) :: {:reset, t(), retry_timer() | nil}
-  def reset_retry(%__MODULE__{phase: {:running, pid, monitor_ref, lease, _retry}} = lifecycle) do
+  @doc "Clears the failure sequence on explicit Retry or after a verified health milestone."
+  @spec reset_retry(t()) :: {:reset, t(), retry_timer() | reference() | nil}
+  def reset_retry(%__MODULE__{phase: {:running, pid, monitor_ref, lease, retry}} = lifecycle) do
     next = %{lifecycle | phase: {:running, pid, monitor_ref, lease, initial_retry_state()}}
-    {:reset, next, nil}
+    {:reset, next, retry.health_timer}
   end
 
   def reset_retry(%__MODULE__{} = lifecycle) do
@@ -284,7 +310,7 @@ defmodule MingaAgent.Session.ProviderLifecycle do
 
   @spec initial_retry_state() :: retry_state()
   defp initial_retry_state do
-    %{attempts: 0, window_started_at_ms: nil, failure_reason: nil}
+    %{attempts: 0, last_delay_ms: nil, health_timer: nil, failure_reason: nil}
   end
 
   @spec retry_state(t()) :: retry_state()
@@ -304,22 +330,8 @@ defmodule MingaAgent.Session.ProviderLifecycle do
     }
   end
 
-  @spec next_retry_window(retry_state(), restart_policy(), integer()) ::
-          {pos_integer(), integer()}
-  defp next_retry_window(
-         %{window_started_at_ms: window_started_at_ms, attempts: attempts},
-         %{window_ms: window_ms},
-         now_ms
-       )
-       when is_integer(window_started_at_ms) and now_ms - window_started_at_ms <= window_ms do
-    {attempts + 1, window_started_at_ms}
-  end
-
-  defp next_retry_window(_retry, _policy, now_ms), do: {1, now_ms}
-
-  @spec retry_delay_ms(restart_policy(), pos_integer()) :: pos_integer()
-  defp retry_delay_ms(%{base_delay_ms: base_delay_ms, max_delay_ms: max_delay_ms}, attempts) do
-    exponential = base_delay_ms * round(:math.pow(2, attempts - 1))
-    min(exponential, max_delay_ms)
-  end
+  @spec next_delay_ms(restart_policy(), pos_integer() | nil) :: pos_integer()
+  defp next_delay_ms(%{base_delay_ms: base, max_delay_ms: cap}, nil), do: min(base, cap)
+  defp next_delay_ms(%{max_delay_ms: cap}, previous) when previous == cap, do: cap
+  defp next_delay_ms(%{max_delay_ms: cap}, previous), do: min(previous * 2, cap)
 end

@@ -9,6 +9,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   alias Minga.RenderModel.UI.EmptyList
   alias Minga.RenderModel.UI.TasksDrawer
   alias Minga.RenderModel.UI.TasksDrawer.Row
+  alias MingaEditor.Agent.PendingApproval
   alias MingaEditor.Agent.Tasks
   alias MingaEditor.Agent.Tasks.Entry
   alias MingaEditor.Agent.Tasks.Starting
@@ -59,6 +60,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   # Titles and words come from goals, tool names and provider errors, so their length is the user's or the
   # provider's. A row shows at most this many characters, then "…"; the conversation keeps the whole text.
   @max_text 400
+  @max_request_bytes 65_535
 
   # A diff or output view shows at most this many lines, then says how many more there are, and each line at most
   # this many bytes; provider errors are not bounded upstream.
@@ -72,7 +74,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
     if Drawers.showing?(drawers, :tasks) do
       nodes = Tasks.tree(tasks)
       selected = selected_id(nodes, drawers.selected)
-
+      view = current_view(tasks, drawers.view)
       empty = if nodes == [], do: empty_list(drawers.empty_selected)
 
       %TasksDrawer{
@@ -81,11 +83,12 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
         note: note(covered_title),
         counts: counts(tasks),
         rows: rows(nodes, selected, now),
-        hints: if(focused?, do: hints(drawers.view, empty), else: []),
+        hints: if(focused?, do: hints(view, empty), else: []),
         prompt: prompt(tasks, drawers.pending),
         empty: empty
       }
-      |> with_view(tasks, drawers, now)
+      |> with_view(tasks, view, drawers.offset, now)
+      |> with_key_offer(drawers.pending)
     else
       TasksDrawer.hidden()
     end
@@ -101,6 +104,27 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   end
 
   def entry_for(%Tasks{}, nil), do: nil
+
+  @doc "Finds a row's approval only when it still matches the displayed offer."
+  @spec approval_for(Tasks.t(), String.t() | nil, non_neg_integer()) :: Entry.t() | nil
+  def approval_for(%Tasks{} = tasks, row, offer) when offer > 0 do
+    case entry_for(tasks, row) do
+      %Entry{approval: %PendingApproval{offer: ^offer}} = entry -> entry
+      _changed -> nil
+    end
+  end
+
+  def approval_for(%Tasks{}, _row, 0), do: nil
+
+  @doc "A stale diff or output no longer owns the drawer's presentation."
+  @spec current_view(Tasks.t(), Drawers.view()) :: Drawers.view()
+  def current_view(tasks, {:diff, row, offer} = view),
+    do: if(approval_for(tasks, row, offer), do: view, else: :list)
+
+  def current_view(tasks, {:output, row} = view),
+    do: if(entry_for(tasks, row), do: view, else: :list)
+
+  def current_view(_tasks, :list), do: :list
 
   @doc "The task a row belongs to: the row's own task, or a foreground subagent's parent task."
   @spec owner_for(Tasks.t(), String.t() | nil) :: Entry.t() | nil
@@ -149,7 +173,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @spec diff_lines(Entry.t()) :: [String.t()]
   def diff_lines(%Entry{} = entry) do
     case entry.approval do
-      %MingaEditor.Agent.PendingApproval{approval: %{preview: preview}} -> bound(preview.lines)
+      %PendingApproval{approval: %{preview: preview}} -> bound(preview.lines)
       nil -> []
     end
   end
@@ -219,7 +243,9 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
       words: fit(Entry.words(entry, now)),
       age: age(now - entry.changed_at),
       detail: detail(state, entry, selected?),
-      actions: actions(state, entry),
+      actions: actions(state, entry, selected?),
+      approval_offer:
+        if(selected? and request_fits?(entry), do: PendingApproval.offer(entry.approval), else: 0),
       selected?: selected?
     }
   end
@@ -264,18 +290,35 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @spec detail(Entry.state() | nil, Entry.t(), boolean()) :: [String.t()]
   defp detail(:needs_you, entry, true) do
     case Entry.request(entry) do
-      nil -> []
-      request -> [fit(request)]
+      nil ->
+        []
+
+      request ->
+        if request_fits?(entry),
+          do: [request],
+          else: ["Open the task to inspect its request."]
     end
   end
 
   defp detail(_state, _entry, _selected?), do: []
 
+  @spec request_fits?(Entry.t()) :: boolean()
+  defp request_fits?(entry) do
+    case Entry.request(entry) do
+      request when is_binary(request) -> byte_size(request) in 1..@max_request_bytes
+      nil -> false
+    end
+  end
+
   # A task that waits for you to save a file asks nothing to answer here: you save the file, or stop the task.
-  @spec actions(Entry.state() | nil, Entry.t()) :: [TasksDrawer.hint()]
-  defp actions(:needs_you, %Entry{approval: nil, question: nil}), do: @save_wait_actions
-  defp actions(:needs_you, _entry), do: @approval_actions
-  defp actions(state, _entry), do: Map.get(@state_actions, state, [])
+  @spec actions(Entry.state() | nil, Entry.t(), boolean()) :: [TasksDrawer.hint()]
+  defp actions(:needs_you, %Entry{approval: %PendingApproval{}} = entry, true) do
+    if request_fits?(entry), do: @approval_actions, else: [{"↩", "Open conversation"}]
+  end
+
+  defp actions(:needs_you, %Entry{approval: %PendingApproval{}}, false), do: []
+  defp actions(:needs_you, %Entry{approval: nil}, _selected?), do: @save_wait_actions
+  defp actions(state, _entry, _selected?), do: Map.get(@state_actions, state, [])
 
   @spec counts(Tasks.t()) :: [TasksDrawer.count()]
   # Needs-you first, like the rows, then the design tokens' state order.
@@ -289,7 +332,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @spec hints(Drawers.view(), EmptyList.t() | nil) :: [TasksDrawer.hint()]
   defp hints(:list, %EmptyList{}), do: @empty_hints
   defp hints(:list, nil), do: @list_hints
-  defp hints({:diff, _row}, _empty), do: @diff_hints
+  defp hints({:diff, _row, _offer}, _empty), do: @diff_hints
   defp hints({:output, _row}, _empty), do: @output_hints
 
   @doc "The empty state of a drawer with no tasks, with the next step at `selected` preselected."
@@ -304,41 +347,72 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @spec empty_commands() :: [atom()]
   def empty_commands, do: Enum.map(@empty_steps, &elem(&1, 0))
 
-  @spec prompt(Tasks.t(), {:stop, String.t(), {String.t(), String.t()}} | nil) :: String.t()
+  @spec prompt(Tasks.t(), Drawers.pending_stop() | nil) :: String.t()
   defp prompt(_tasks, nil), do: ""
 
-  defp prompt(tasks, {:stop, row_id, _target}) do
+  defp prompt(tasks, {:stop, row_id, _target, _offer}) do
     case entry_for(tasks, row_id) do
       %Entry{} = entry -> "Stop “#{fit(Entry.title(entry))}”? y stop · n keep it running"
       nil -> ""
     end
   end
 
-  # A diff or output view whose task is gone falls back to the list.
-  @spec with_view(TasksDrawer.t(), Tasks.t(), Drawers.t(), integer()) :: TasksDrawer.t()
-  defp with_view(drawer, tasks, %Drawers{view: {kind, row_id}, offset: offset}, now) do
-    case entry_for(tasks, row_id) do
-      %Entry{} = entry ->
-        lines = if kind == :diff, do: diff_lines(entry), else: output_lines(entry)
+  @spec with_view(TasksDrawer.t(), Tasks.t(), Drawers.view(), non_neg_integer(), integer()) ::
+          TasksDrawer.t()
+  defp with_view(drawer, tasks, {:diff, row, offer}, offset, now) do
+    entry = entry_for(tasks, row)
+    set_view(%{drawer | key_offer: offer}, :diff, entry, diff_lines(entry), offset, now)
+  end
 
-        %{
-          drawer
-          | view: kind,
-            view_title: view_title(kind, entry, now),
-            view_lines: lines,
-            view_offset: min(offset, max(length(lines) - 1, 0))
-        }
+  defp with_view(drawer, tasks, {:output, row}, offset, now) do
+    entry = entry_for(tasks, row)
+    set_view(drawer, :output, entry, output_lines(entry), offset, now)
+  end
 
-      nil ->
-        %{drawer | hints: if(drawer.focused?, do: @list_hints, else: [])}
+  defp with_view(drawer, _tasks, :list, _offset, _now), do: drawer
+
+  @spec set_view(
+          TasksDrawer.t(),
+          :diff | :output,
+          Entry.t(),
+          [String.t()],
+          non_neg_integer(),
+          integer()
+        ) ::
+          TasksDrawer.t()
+  defp set_view(drawer, kind, entry, lines, offset, now) do
+    %{
+      drawer
+      | view: kind,
+        view_title: view_title(kind, entry, now),
+        view_lines: lines,
+        view_offset: min(offset, max(length(lines) - 1, 0))
+    }
+  end
+
+  @spec with_key_offer(TasksDrawer.t(), Drawers.pending_stop() | nil) :: TasksDrawer.t()
+  defp with_key_offer(%TasksDrawer{focused?: false} = drawer, _pending),
+    do: %{drawer | key_offer: 0}
+
+  defp with_key_offer(%TasksDrawer{prompt: prompt} = drawer, {:stop, _row, _target, offer})
+       when prompt != "",
+       do: %{drawer | key_offer: offer}
+
+  defp with_key_offer(%TasksDrawer{view: :list} = drawer, _pending) do
+    case TasksDrawer.selected(drawer) do
+      %Row{approval_offer: offer} -> %{drawer | key_offer: offer}
+      nil -> drawer
     end
   end
 
-  defp with_view(drawer, _tasks, %Drawers{}, _now), do: drawer
+  defp with_key_offer(drawer, _pending), do: drawer
 
   @spec view_title(:diff | :output, Entry.t(), integer()) :: String.t()
-  defp view_title(:diff, entry, _now),
-    do: "#{fit(Entry.title(entry))} · #{fit(Entry.request(entry) || Entry.words(entry, 0))}"
+  defp view_title(:diff, entry, _now) do
+    request = Entry.request(entry) || Entry.words(entry, 0)
+    title = "#{fit(Entry.title(entry))} · #{request}"
+    if byte_size(title) <= @max_request_bytes, do: title, else: request
+  end
 
   defp view_title(:output, entry, now),
     do: "#{fit(Entry.title(entry))} · #{fit(Entry.words(entry, now))}"

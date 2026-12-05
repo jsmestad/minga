@@ -14,10 +14,9 @@ defmodule MingaEditor.UI.Picker.Context do
   - `file_tree` — file tree state (if available)
   - `search` — search state (buffer search, project search results)
   - `viewport` — viewport dimensions
-  - `tab_bar` — tab bar state (tabs, active tab, workspaces)
   - `agent_session` — agent session PID (if available)
-  - `live_agent` — live Agent presentation cache of the active workspace (if any)
-  - `live_agent_ui` — live Agent UI state of the active workspace (if any)
+  - `live_agent` — live Agent presentation cache of the displayed conversation (if any)
+  - `live_agent_ui` — live Agent UI state of the displayed conversation (if any)
   - `picker_ui` — picker UI state (context map for sources)
   - `capabilities` — frontend capabilities (GUI detection, etc.)
   - `keymap_server` — keymap server used by this editor instance
@@ -37,7 +36,6 @@ defmodule MingaEditor.UI.Picker.Context do
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.Picker, as: PickerState
   alias MingaEditor.State.Search
-  alias MingaEditor.State.TabBar
   alias MingaEditor.Viewport
   alias MingaEditor.VimState
   alias MingaEditor.UI.Theme
@@ -48,7 +46,6 @@ defmodule MingaEditor.UI.Picker.Context do
     :editing,
     :search,
     :viewport,
-    :tab_bar,
     :picker_ui,
     :capabilities,
     :theme
@@ -60,7 +57,6 @@ defmodule MingaEditor.UI.Picker.Context do
     :file_tree,
     :search,
     :viewport,
-    :tab_bar,
     :agent_session,
     :live_agent,
     :live_agent_ui,
@@ -88,7 +84,6 @@ defmodule MingaEditor.UI.Picker.Context do
           file_tree: FileTree.t() | nil,
           search: Search.t(),
           viewport: Viewport.t(),
-          tab_bar: TabBar.t(),
           agent_session: pid() | nil,
           conversations: MingaEditor.State.Conversations.t(),
           live_agent: AgentState.t() | nil,
@@ -135,7 +130,6 @@ defmodule MingaEditor.UI.Picker.Context do
       file_tree: state.workspace.file_tree,
       search: state.workspace.search,
       viewport: state.frontend.terminal_viewport,
-      tab_bar: state.shell_runtime.state.tab_bar,
       agent_session: agent_session,
       conversations: state.conversations,
       live_agent: WorkspaceStatus.live_agent(state.shell_runtime.state),

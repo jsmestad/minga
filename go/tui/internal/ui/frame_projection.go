@@ -128,7 +128,11 @@ func (m *Model) commitFrame(candidate *renderframe.Candidate) {
 	if resetOutput {
 		m.output = outputDrawerState{}
 	}
-	if pending := m.pickerPendingInputSeq; pending != 0 && candidate.InputSeq != 0 && int32(candidate.InputSeq-pending) >= 0 {
+	if inputSeqCovers(candidate.InputSeq, m.completionPendingInputSeq) {
+		m.completionPendingInputSeq = 0
+		m.localPresentation.discardIdentity(presentationCompletion)
+	}
+	if inputSeqCovers(candidate.InputSeq, m.pickerPendingInputSeq) {
 		m.pickerPendingInputSeq = 0
 		m.localPresentation.discardIdentity(presentationPicker)
 	}

@@ -337,15 +337,14 @@ defmodule Minga.Test.Storyboard.Render do
   @doc """
   The target with the editor grid its frontend reports for the chrome open in `model`.
 
-  The Go frontend fits the grid beside its left pane and below its header. On macOS, native chrome around the editor requires a measured entry in `test/storyboard/macos_geometry.json`.
+  The Go frontend fits the grid beside its left pane and uses the full terminal height. On macOS, native chrome around the editor requires a measured entry in `test/storyboard/macos_geometry.json`.
   """
   @spec fitted_target(target(), Model.t()) :: target()
   def fitted_target(%{frontend: :tui, cols: cols, rows: rows} = target, %Model{ui: ui}) do
     %{
       target
       | grid_cols: cols - tui_left_cols(ui, cols),
-        # Go's headerChrome is always one row: the workspace bar or the title.
-        grid_rows: max(rows - 1, 1)
+        grid_rows: rows
     }
   end
 
@@ -525,7 +524,7 @@ defmodule Minga.Test.Storyboard.Render do
           cols: cols,
           rows: rows,
           grid_cols: cols,
-          grid_rows: rows - 1,
+          grid_rows: rows,
           window: nil,
           chrome_grid: %{},
           prompt_fit: nil

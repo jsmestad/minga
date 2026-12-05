@@ -103,7 +103,11 @@ defmodule MingaEditor.ChangeTracking do
     do_update_normal_to_normal(rec, commands, key)
   end
 
-  # From OperatorPending: record and handle completion.
+  # A cancelled operator (for example counted line-end on the final line)
+  # must not replace the previous dot-repeat recording.
+  defp update_recorder(rec, :operator_pending, :normal, [], _key),
+    do: ChangeRecorder.cancel_recording(rec)
+
   defp update_recorder(rec, :operator_pending, :normal, _commands, key) do
     rec
     |> ChangeRecorder.start_recording_if_not()
@@ -167,9 +171,13 @@ defmodule MingaEditor.ChangeTracking do
   defp editing_command?(:indent_line), do: true
   defp editing_command?(:dedent_line), do: true
   defp editing_command?(:paste_after), do: true
+  defp editing_command?({:paste_after, _}), do: true
+  defp editing_command?({:paste_before, _}), do: true
   defp editing_command?(:paste_before), do: true
   defp editing_command?({:replace_char, _}), do: true
   defp editing_command?({:delete_motion, _}), do: true
+  defp editing_command?({:delete_motion_counted, _, _}), do: true
+  defp editing_command?({:change_motion_counted, _, _}), do: true
   defp editing_command?({:indent_lines, _}), do: true
   defp editing_command?({:dedent_lines, _}), do: true
   defp editing_command?(_), do: false

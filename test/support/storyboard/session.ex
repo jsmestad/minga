@@ -32,7 +32,6 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.RenderCorrelation
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.RenderModel.UI.Builder, as: UIBuilder
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
@@ -1199,10 +1198,10 @@ defmodule Minga.Test.Storyboard.Session do
 
   def press(%__MODULE__{ctx: ctx} = session, steps) when is_list(steps) do
     _ =
-      Enum.reduce(steps, nil, fn key_step, state ->
+      Enum.reduce(steps, EditorCase.editor_state(ctx), fn key_step, state ->
         await_file_tree_scan!(ctx, state)
         await_picker_load!(ctx, state)
-        state = step(ctx, key_step)
+        state = press_step(session, state, key_step)
 
         if action_pending?(ctx) do
           await_action!(ctx)
@@ -1366,7 +1365,12 @@ defmodule Minga.Test.Storyboard.Session do
       raise ExUnit.AssertionError, message: "No displayed #{inspect(action)} action on #{title}"
     end
 
-    click(session, {:gui_action, {:tasks_drawer_action, row.id, action}})
+    click(
+      session,
+      {:gui_action,
+       {:tasks_drawer_action, {:click, row.id, action},
+        {row.approval_offer, row.approval_offer != 0}}}
+    )
   end
 
   def click(%__MODULE__{} = session, {:subagent_started, label}) do
@@ -1748,6 +1752,34 @@ defmodule Minga.Test.Storyboard.Session do
   @spec window_id(t()) :: pos_integer()
   def window_id(%__MODULE__{ctx: ctx}), do: EditorCase.active_window_id(ctx)
 
+  @spec press_step(t(), MingaEditor.State.t(), Keys.step()) :: MingaEditor.State.t()
+  defp press_step(%__MODULE__{ctx: ctx} = session, state, {:key, codepoint, mods} = key) do
+    action =
+      case MingaEditor.FocusOwner.derive(state).surface do
+        :tasks ->
+          offer = model(session).ui.tasks_drawer.key_offer
+          {:tasks_drawer_action, {:key, codepoint, mods}, {offer, offer != 0}}
+
+        :act_menu ->
+          case model(session).ui.act_menu do
+            %{bound_keys?: true, id: offer} -> {:act_menu_key, offer, codepoint, mods, true}
+            _ordinary -> nil
+          end
+
+        _other ->
+          nil
+      end
+
+    if action do
+      send(ctx.editor, {:minga_input, {:gui_action, action}})
+      EditorCase.editor_state(ctx)
+    else
+      step(ctx, key)
+    end
+  end
+
+  defp press_step(%__MODULE__{ctx: ctx}, _state, step), do: step(ctx, step)
+
   @spec step(EditorCase.editor_ctx(), Keys.step()) :: map()
   defp step(ctx, {:key, 13, 0}) do
     goal =
@@ -2033,7 +2065,6 @@ defmodule Minga.Test.Storyboard.Session do
   # Without a root, every session gets a fresh private project. A fixed root (the renderer's) is shared by every run
   # on the machine, including concurrent runs in other worktrees, so it is never deleted: its files are written
   # atomically with the same content every time, and a run never removes a project another run is using.
-  # Clear the current capture profile's saved workspaces so the scenario does not restore tabs from a prior capture.
   @spec make_project(Path.t() | nil, Path.t(), String.t() | nil) :: Path.t()
   # Under `tmp/MingaEditor.*`, the project registry treats the root as a test fixture and never remembers it, so a
   # session that opens its project (the home's recent-project row) cannot add it to another session's project list.
@@ -2051,7 +2082,6 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   defp make_project(root, file_name, content) do
-    File.rm_rf!(Path.dirname(Persistence.path_for(root, 0)))
     write_project(root, file_name, content, :shared)
   end
 

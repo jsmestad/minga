@@ -67,9 +67,9 @@ SPC p T	Test project	SPC p T	test_all	matches	Same key, same meaning
 SPC q q	Quit Emacs	SPC q q	quit_all	matches	Same key, same meaning
 SPC t l	Line numbers	SPC t l	cycle_line_numbers	matches	Same key, same meaning
 SPC t w	Soft line wrapping	SPC t w	toggle_wrap	matches	Same key, same meaning
-SPC TAB n	New workspace	-	-	diverges	Unbound; the tab keys retired with tabs (docs/design/keys.md) and workspaces go away with the Spine
-SPC TAB d	Delete workspace	-	-	diverges	Unbound; the tab keys retired with tabs (docs/design/keys.md) and workspaces go away with the Spine
-SPC TAB r	Rename workspace	SPC TAB r	workspace_rename	matches	Same key, same meaning
+SPC TAB n	New workspace	-	-	diverges	Unbound; Minga uses the ordinary editor and splits
+SPC TAB d	Delete workspace	-	-	diverges	Unbound; Minga has no named layouts to delete
+SPC TAB r	Rename workspace	-	-	diverges	Unbound; Minga has no named layouts to rename
 SPC 1	Switch to workspace 1	SPC 1	pinned_goto_1	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine
 SPC 2	Switch to workspace 2	SPC 2	pinned_goto_2	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine
 SPC 3	Switch to workspace 3	SPC 3	pinned_goto_3	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine

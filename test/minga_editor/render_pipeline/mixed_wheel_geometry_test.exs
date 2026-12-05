@@ -305,7 +305,14 @@ defmodule MingaEditor.RenderPipeline.MixedWheelGeometryTest do
     renderer = BufferChanges.commit(renderer, output, intent)
     renderer = RendererState.commit_local_scroll_geometry(renderer, output)
     receipt = RenderReceipt.from_output(output, 0, 0, 0)
-    editor = EditorState.integrate_synchronous_renderer_receipt(editor, receipt)
+
+    editor =
+      EditorState.integrate_synchronous_renderer_receipt(
+        editor,
+        receipt,
+        RenderReceipt.read_buffer_revisions(receipt)
+      )
+
     reader = RendererState.text_interaction_reader(renderer)
     editor = %{editor | render: EditorRender.connect_renderer(editor.render, self(), reader)}
     presentation = RenderWindow.text_presentation(output.windows.map[model.window_id])

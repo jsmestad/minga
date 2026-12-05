@@ -643,26 +643,48 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilderTest do
     end
   end
 
-  test "a tool Minga declined for lack of a folder is a declined card, never an error card" do
-    # Both frontends draw the card from this model and decode the same wire byte.
-    # Declined is an existing state (orange "Denied" on macOS and in the terminal); error is the red, failed one.
-    line = "Minga has no folder to work in. Open a file or a folder."
+  test "a tool blocked by a missing folder shows the remedy in the collapsed transcript" do
+    line = "This conversation has no working folder."
+    step = "File listing stopped. " <> line
+    session = fake_session_pid()
+
+    connection = %ConnectionSnapshot{
+      target: ConnectionTarget.new(session, "fixture-agent", nil, make_ref()),
+      provider_phase: :running,
+      credential_readiness: :configured,
+      operation: :idle,
+      model_selection: nil,
+      problem: nil
+    }
 
     declined =
       "no-folder-call"
-      |> ToolCall.new("read_file", %{"path" => "notes.txt"})
-      |> ToolCall.deny(line)
+      |> ToolCall.new("list_directory", %{"path" => "."})
+      |> ToolCall.refuse_without_folder(line)
 
-    panel = synced_panel([{:tool_call, declined}])
+    ordinary = %{declined | id: "user-denied", terminal_reason: nil}
+    panel = synced_panel([{:tool_call, declined}, {:tool_call, ordinary}])
 
     model =
-      context(fake_session_pid(), panel, theme: Theme.Fallback.theme())
+      context(session, panel, connection: connection, theme: Theme.Fallback.theme())
       |> AgentChatBuilder.build()
 
-    assert [{1, {:tool_call, %ToolCallView{status: :denied, result: ^line} = card}} | _] =
-             model.resident_messages
+    assert [
+             {1,
+              {:tool_call,
+               %ToolCallView{
+                 status: :denied,
+                 state: :stopped,
+                 collapsed: true,
+                 step: ^step,
+                 folder_recovery: {<<_::128>> = offer, "New conversation in folder…", _key},
+                 result: ^line
+               } = card}},
+             {2, {:tool_call, %ToolCallView{folder_recovery: nil, step: "You denied listing ."}}}
+             | _
+           ] = model.resident_messages
 
-    assert <<0x04, 3, _rest::binary>> =
+    assert <<0x0D, ^offer::binary-size(16), _rest::binary>> =
              AgentChatMessageCodec.encode_message_body({:tool_call, card})
   end
 

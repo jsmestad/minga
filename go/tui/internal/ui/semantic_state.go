@@ -76,6 +76,8 @@ func (m *Model) focusedComponent() (string, bool) {
 		return "hover_popup", true
 	case 13:
 		return "empty_state", true
+	case 14:
+		return "tasks_drawer", true
 	case 15:
 		return "agent_queue", true
 	case 16:
@@ -245,46 +247,77 @@ func (m Model) effectiveFileTreeIndex(tree protocol.FileTree) int {
 	return fileTreeSelectedIndex(tree)
 }
 
-func (m *Model) previewCompletionNavigation(msg tea.KeyPressMsg) bool {
-	key := msg.Key()
+func inputSeqCovers(committed, pending uint32) bool {
+	return pending != 0 && committed != 0 && int32(committed-pending) >= 0
+}
 
-	var delta int
-	if key.Mod.Contains(tea.ModCtrl) && !key.Mod.Contains(tea.ModShift) && !key.Mod.Contains(tea.ModAlt) && !key.Mod.Contains(tea.ModSuper) {
+func (m Model) completionInputPending() bool {
+	return m.completionPendingInputSeq != 0 || m.completionAwaitingSequence
+}
+
+// Paste and activation carry no sequence. Only the receipt of a later sequenced key can cover them.
+func (m *Model) fenceCompletionInput(seq uint32) {
+	m.completionAwaitingSequence = seq == 0
+	m.completionPendingInputSeq = seq
+}
+
+func (m *Model) sendSemanticInput(packet []byte) {
+	if m.send(packet) && len(packet) >= 4 && packet[0] == generated.OPGuiAction &&
+		packet[1] == generated.GUIActionSemanticItemActivate && packet[2] == byte(presentationCompletion) && packet[3] == 1 {
+		m.fenceCompletionInput(0)
+	}
+}
+
+func (m *Model) fenceCompletionPaste() {
+	m.fenceCompletionInput(0)
+	m.localPresentation.discardIdentity(presentationCompletion)
+}
+
+func (m *Model) previewCompletionKey(msg tea.KeyPressMsg, packet []byte, seq uint32, focused bool) {
+	if packet[0] == generated.OPPasteEvent {
+		m.fenceCompletionPaste()
+		return
+	}
+	if focused && !m.completionInputPending() {
+		if delta := completionNavigationDelta(msg.Key()); delta == 0 {
+			m.localPresentation.discardIdentity(presentationCompletion)
+		} else if m.previewCompletionNavigation(delta) {
+			return
+		}
+		// Navigation beyond the retained rows keeps the last highlight on
+		// screen, but only the BEAM can pick the next row or accept Enter.
+	}
+	m.fenceCompletionInput(seq)
+}
+
+func completionNavigationDelta(key tea.Key) int {
+	switch key.Mod & (tea.ModCtrl | tea.ModAlt | tea.ModShift | tea.ModSuper) {
+	case tea.ModCtrl:
 		switch key.Code {
 		case 'n':
-			delta = 1
+			return 1
 		case 'p':
-			delta = -1
-		default:
-			return false
+			return -1
 		}
-	} else if !key.Mod.Contains(tea.ModCtrl) && !key.Mod.Contains(tea.ModShift) && !key.Mod.Contains(tea.ModAlt) && !key.Mod.Contains(tea.ModSuper) {
+	case 0:
 		switch key.Code {
 		case tea.KeyDown:
-			delta = 1
+			return 1
 		case tea.KeyUp:
-			delta = -1
-		default:
-			return false
+			return -1
 		}
-	} else {
-		return false
 	}
+	return 0
+}
 
+func (m *Model) previewCompletionNavigation(delta int) bool {
 	payload, ok := m.chrome[generated.OPGuiCompletion]
 	if !ok || !payload.Complete.Visible || len(payload.Complete.Items) == 0 {
 		return false
 	}
 
-	current := m.effectiveCompletionIndex(payload.Complete)
-
-	next := current + delta
-	if next < 0 {
-		next = 0
-	} else if next >= len(payload.Complete.Items) {
-		next = len(payload.Complete.Items) - 1
-	}
-	if next == current {
+	next := m.effectiveCompletionIndex(payload.Complete) + delta
+	if next < 0 || next >= len(payload.Complete.Items) {
 		return false
 	}
 
@@ -312,7 +345,7 @@ func (m *Model) localPreviewActivationPacket(msg tea.KeyPressMsg, component stri
 	if key.Mod.Contains(tea.ModCtrl) || key.Mod.Contains(tea.ModShift) || key.Mod.Contains(tea.ModAlt) || key.Mod.Contains(tea.ModSuper) {
 		return nil, false
 	}
-	if preview, ok := m.localPresentation.identityPreview(presentationCompletion); component == "completion" && ok {
+	if preview, ok := m.localPresentation.identityPreview(presentationCompletion); component == "completion" && ok && !m.completionInputPending() {
 		if completion, present := m.completion(); present && completion.Visible && preview.generation == completion.Generation && completionItemIndex(completion, preview.itemID) >= 0 {
 			return protocol.EncodeGUISemanticItemActivate(byte(presentationCompletion), 1, preview.generation, []byte(preview.itemID)), true
 		}

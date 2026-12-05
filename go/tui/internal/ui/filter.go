@@ -24,6 +24,19 @@ func NewInputFilter() *InputFilter {
 func (f *InputFilter) Filter(model tea.Model, msg tea.Msg) tea.Msg {
 	msg = normalizeTerminalInput(resolveKeyBoundary(msg))
 	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		if m, ok := model.(Model); ok && msg.String() == "enter" {
+			mini, _ := m.minibuffer()
+			if promptReviewGeneration(mini) != 0 {
+				epoch := f.outputEpoch.Load()
+				if msg.IsRepeat || epoch&1 != 0 || m.presentedClick == nil {
+					return nil
+				}
+				m.presentedClick.epoch = &f.outputEpoch
+				m.presentedClick.observedEpoch = epoch
+				return promptReviewReturn()
+			}
+		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft || msg.Button == tea.MouseRight {
 			if m, ok := model.(Model); ok && m.presentedClick != nil {

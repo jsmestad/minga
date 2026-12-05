@@ -14,6 +14,7 @@ defmodule Minga.Buffer.MingaWriteTest do
   alias Minga.Events
   alias Minga.Session.ControllableSwapBackend
   alias Minga.Session.Swap
+  alias MingaAgent.{ProjectView, WorkingFolder}
 
   @moduletag :tmp_dir
   @moduletag capture_log: true
@@ -482,6 +483,50 @@ defmodule Minga.Buffer.MingaWriteTest do
       refute File.exists?(ctx.path)
       assert Buffer.content(buffer) == "one\ntwo\nthree\n"
     end
+  end
+
+  test "a pinned view refuses access and final publication after its root moves", ctx do
+    {:ok, parent} = Minga.Project.Root.canonical_path(ctx.tmp_dir)
+    root = Path.join(parent, "project")
+    moved = Path.join(parent, "moved")
+    path = Path.join(root, "note.txt")
+    File.mkdir!(root)
+    File.write!(Path.join(root, "mix.exs"), "")
+    File.write!(path, "original\n")
+    launch = root |> WorkingFolder.at() |> WorkingFolder.pin_launch()
+    {:ok, view} = ProjectView.direct(root, launch_folder: launch)
+
+    buffer =
+      start_buffer(ctx,
+        file_path: path,
+        persistence_file_system: ControllableFileSystem,
+        persistence_file_system_options: [open_controller: self()]
+      )
+
+    expected = FileMutation.revision("original\n", nil, {:project_view, path})
+
+    writer =
+      Task.async(fn ->
+        ProjectView.conditional_mutate(view, "note.txt", expected, {:replace, "wrong\n"})
+      end)
+
+    assert_receive {:local_save_temp_opened, ^buffer, _temp}, 2_000
+    File.rename!(root, moved)
+    File.ln_s!(moved, root)
+    send(buffer, :continue_local_save_write)
+
+    assert {:error, :write_target_changed} = Task.await(writer)
+    assert File.read!(Path.join(moved, "note.txt")) == "original\n"
+    assert Buffer.content(buffer) == "original\n"
+
+    File.rm!(root)
+    File.mkdir!(root)
+    File.write!(path, "not the requested checkout\n")
+    assert {:error, :launch_folder_changed} = ProjectView.read_file(view, "note.txt")
+    assert {:error, :launch_folder_changed} = ProjectView.list_directory(view, "")
+    assert {:error, :launch_folder_changed} = ProjectView.prepare_working_dir(view)
+    assert {:error, :launch_folder_changed} = ProjectView.delete_file(view, "note.txt")
+    assert File.read!(path) == "not the requested checkout\n"
   end
 
   test ":e! drops your unsaved edits and keeps Minga's authorship", ctx do

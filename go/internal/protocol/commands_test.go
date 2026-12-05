@@ -523,69 +523,6 @@ func TestDecodeMinibufferChrome(t *testing.T) {
 	}
 }
 
-func TestDecodeWorkspacesChromeDoesNotSwallowFollowingCommands(t *testing.T) {
-	workspace := []byte{
-		0, 7,
-		1,
-		2,
-		0, 3,
-		0x44, 0x55, 0x66,
-		0, 4,
-		0, 1,
-		0, 2,
-		0, 3,
-	}
-	workspace = append(workspace, string8("Agent")...)
-	workspace = append(workspace, string8("A")...)
-	tab := []byte{
-		0, 0, 0, 9,
-		0, 7,
-		0,
-		0, 0x21,
-		0, 0, 0, 5,
-	}
-	tab = append(tab, string8("*")...)
-	tab = append(tab, string16("main.ex")...)
-	tab = append(tab, string16("/repo/main.ex")...)
-	tab = append(tab, 0, 0, 0, 0)
-	body := []byte{2, 0, 7, 1, 1, 1}
-	body = append(body, workspace...)
-	body = append(body, 0, 1)
-	body = append(body, tab...)
-	packet := []byte{generated.OPGuiWorkspaces, byte(len(body) >> 8), byte(len(body))}
-	packet = append(packet, body...)
-	packet = append(packet, generated.OPCommitFrame, 0, 0, 0, 0, 0, 0, 0, 0)
-
-	first, err := DecodeCommand(packet)
-	if err != nil {
-		t.Fatalf("DecodeCommand returned error: %v", err)
-	}
-	if first.Kind != CommandChrome {
-		t.Fatalf("kind = %v, want chrome", first.Kind)
-	}
-	if first.Size != len(packet)-9 {
-		t.Fatalf("workspace size = %d, want %d", first.Size, len(packet)-9)
-	}
-	spaces := first.Chrome.Spaces
-	if spaces.ActiveID != 7 || len(spaces.Spaces) != 1 || len(spaces.Tabs) != 1 {
-		t.Fatalf("workspaces decoded incorrectly: %+v", spaces)
-	}
-	if got := spaces.Spaces[0]; !got.Active || !got.Attention || !got.Closeable || got.Label != "Agent" || got.TabCount != 4 {
-		t.Fatalf("workspace decoded incorrectly: %+v", got)
-	}
-	if got := spaces.Tabs[0]; got.Label != "main.ex" || got.Path != "/repo/main.ex" || got.WorkspaceID != 7 {
-		t.Fatalf("workspace tab decoded incorrectly: %+v", got)
-	}
-
-	second, err := DecodeCommand(packet[first.Size:])
-	if err != nil {
-		t.Fatalf("DecodeCommand commit_frame returned error: %v", err)
-	}
-	if second.Kind != CommandCommitFrame {
-		t.Fatalf("second kind = %v, want commit frame", second.Kind)
-	}
-}
-
 func TestDecodeCompletionChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 	item := append([]byte{1}, string16("map")...)
 	item = append(item, string16("Enum.map/2")...)
@@ -685,7 +622,7 @@ func TestDecodeWhichKeyChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 }
 
 func TestDecodeActMenuIsBoundedByItsLength(t *testing.T) {
-	body := []byte{1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 4, 0, 5, 0, 17}
+	body := []byte{1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 0, 4, 0, 5, 0, 17}
 	body = append(body, string16("Target")...)
 	body = append(body, string16("ke")...)
 	body = append(body, 1, 0, 17, 1, 'y')
@@ -703,7 +640,7 @@ func TestDecodeActMenuIsBoundedByItsLength(t *testing.T) {
 		t.Fatalf("visible offer command decoded as %+v, err=%v; want size %d", visible, err, size)
 	}
 	menu := visible.Chrome.ActMenu
-	if menu.Visible != 1 || menu.OfferID != 0x0102030405060708 || menu.Role != 1 || menu.AnchorRow != 4 ||
+	if menu.Visible != 1 || menu.OfferID != 0x0102030405060708 || menu.Role != 1 || menu.BoundKeys != 1 || menu.AnchorRow != 4 ||
 		menu.AnchorColumn != 5 || menu.Selected != 17 || menu.Title != "Target" || menu.Query != "ke" || len(menu.Lead) != 1 {
 		t.Fatalf("menu offer lost identity or presentation data: %+v", menu)
 	}

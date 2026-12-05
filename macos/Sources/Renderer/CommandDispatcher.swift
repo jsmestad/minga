@@ -408,6 +408,8 @@ final class CommandDispatcher {
         committedEditorSnapshot = nil
         visibleEditorPresentation = nil
         guiState.actMenuState.updatePresentedCaret(nil)
+        guiState.actMenuState.keyboardPresentation.reset()
+        guiState.actMenuState.requestPresentation.reset()
         pendingEditorPresentationFrame = nil
         openPresentationTarget = nil
         operationReadiness.replaceConnection()
@@ -1227,10 +1229,6 @@ final class CommandDispatcher {
             } else {
                 guiState.emptyStateState.hide()
             }
-
-        case .guiWorkspaces(let version, let activeWorkspaceId, let mode, let flags, let workspaces, let visibleTabs):
-            let snapshot = WorkspacePresentationSnapshot(version: version, activeWorkspaceId: activeWorkspaceId, mode: mode, flags: flags, workspaces: workspaces, visibleTabs: visibleTabs)
-            guiState.workspaceState.install(snapshot)
 
         case .guiIndentGuides:
             // Indent guides are owned by the committed snapshot's surfaces; the

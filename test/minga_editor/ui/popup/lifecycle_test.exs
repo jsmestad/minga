@@ -32,7 +32,11 @@ defmodule MingaEditor.UI.Popup.LifecycleTest do
         GenServer.reply(from, {0, 0})
         fake_pid_loop()
 
-      {:"$gen_call", from, {:move_to, _pos}} ->
+      {:"$gen_call", from, :cursor_checkpoint} ->
+        GenServer.reply(from, {{0, 0}, 0})
+        fake_pid_loop()
+
+      {:"$gen_call", from, {operation, _target}} when operation in [:move_to, :restore_cursor] ->
         GenServer.reply(from, :ok)
         fake_pid_loop()
 

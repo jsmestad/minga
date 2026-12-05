@@ -692,6 +692,7 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:age | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :age)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:detail | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_line(value, command, [index | [:detail | path]]) end)] end).(Map.fetch!(model, :detail)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:actions | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_hint(value, command, [index | [:actions | path]]) end)] end).(Map.fetch!(model, :actions)),
+      (fn value -> validate_uint!(command, [:approval_offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :approval_offer)),
     ]
   end
 
@@ -1136,25 +1137,6 @@ defmodule Minga.Protocol.Encode do
     [
       (fn value -> validate_uint!(command, [:selection_mode | path], value, 255); <<value::8>> end).(Map.fetch!(model, :selection_mode)),
       (fn value -> validate_uint!(command, [:selection_size | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :selection_size)),
-    ]
-  end
-
-  @spec encode_gui_status_bar_workspace(map()) :: iodata()
-  def encode_gui_status_bar_workspace(model), do: encode_gui_status_bar_workspace(model, :gui_status_bar, [:workspace])
-
-  @spec encode_gui_status_bar_workspace(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_status_bar_workspace(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:workspace_id | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :workspace_id)),
-      (fn value -> validate_uint!(command, [:kind | path], value, 255); <<value::8>> end).(Map.fetch!(model, :kind)),
-      (fn value -> validate_uint!(command, [:status | path], value, 255); <<value::8>> end).(Map.fetch!(model, :status)),
-      (fn value -> validate_uint!(command, [:flags | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :flags)),
-      (fn value -> validate_uint!(command, [:draft_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :draft_count)),
-      (fn value -> validate_uint!(command, [:conflict_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :conflict_count)),
-      (fn value -> validate_uint!(command, [:running_background_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :running_background_count)),
-      (fn value -> validate_uint!(command, [:attention_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :attention_count)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:label | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :label)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:icon | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :icon)),
     ]
   end
 
@@ -1857,6 +1839,7 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:prompt | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :prompt)),
       (fn value -> validate_uint!(command, [:has_empty | path], value, 255); <<value::8>> end).(Map.fetch!(model, :has_empty)),
       encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
+      (fn value -> validate_uint!(command, [:key_offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :key_offer)),
     ]
   end
 
@@ -1969,6 +1952,7 @@ defmodule Minga.Protocol.Encode do
         [
           (fn value -> validate_uint!(command, [:offer_id | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer_id)),
           (fn value -> validate_uint!(command, [:role | path], value, 255); <<value::8>> end).(Map.fetch!(model, :role)),
+          (fn value -> validate_uint!(command, [:bound_keys | path], value, 255); <<value::8>> end).(Map.fetch!(model, :bound_keys)),
           (fn value -> validate_uint!(command, [:anchor_row | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :anchor_row)),
           (fn value -> validate_uint!(command, [:anchor_column | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :anchor_column)),
           (fn value -> validate_uint!(command, [:selected | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :selected)),
@@ -1993,20 +1977,6 @@ defmodule Minga.Protocol.Encode do
       (fn value -> validate_uint!(command, [:viewing_index | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :viewing_index)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:entries | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_edit_timeline_entry(value, command, [index | [:entries | path]]) end)] end).(Map.fetch!(model, :entries)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:files | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_edit_timeline_file(value, command, [index | [:files | path]]) end)] end).(Map.fetch!(model, :files)),
-    ]
-  end
-
-  @spec encode_gui_workspaces(map()) :: iodata()
-  def encode_gui_workspaces(model), do: encode_gui_workspaces(model, :gui_workspaces, [])
-
-  @spec encode_gui_workspaces(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_workspaces(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:visible | path], value, 255); <<value::8>> end).(Map.fetch!(model, :visible)),
-      (fn value -> validate_uint!(command, [:active_workspace_id | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :active_workspace_id)),
-      (fn value -> validate_uint!(command, [:mode | path], value, 255); <<value::8>> end).(Map.fetch!(model, :mode)),
-      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
-      (fn value -> validate_uint!(command, [:workspace_count | path], value, 255); <<value::8>> end).(Map.fetch!(model, :workspace_count)),
     ]
   end
 

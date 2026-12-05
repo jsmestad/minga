@@ -81,6 +81,11 @@ defmodule MingaEditor.Renderer.RenderReceipt do
       when is_integer(revision) and revision >= 0,
       do: %{receipt | intent_revision: revision}
 
+  @doc "Samples the authoritative buffer revisions at receipt ingress."
+  @spec read_buffer_revisions(t()) :: WindowObservation.revision_reads()
+  def read_buffer_revisions(%__MODULE__{window_observations: observations}),
+    do: WindowObservation.read_revisions(observations)
+
   @spec window_observations(Input.t()) :: %{
           optional(MingaEditor.Window.id()) => observation()
         }

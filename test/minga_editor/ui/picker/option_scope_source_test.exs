@@ -25,7 +25,6 @@ defmodule MingaEditor.UI.Picker.OptionScopeSourceTest do
       editing: VimState.new(),
       search: %Search{},
       viewport: Viewport.new(24, 80),
-      tab_bar: %{},
       picker_ui: %{context: ctx},
       capabilities: %{},
       theme: Theme.get!(:doom_one)

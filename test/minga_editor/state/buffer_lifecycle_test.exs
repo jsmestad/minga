@@ -20,7 +20,6 @@ defmodule MingaEditor.State.BufferLifecycleTest do
   alias MingaEditor.State.Tab.File, as: TabFile
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace
   alias MingaEditor.Viewport
   alias MingaEditor.VimState
   alias MingaEditor.Window
@@ -404,7 +403,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       assert only_tab_after.context.buffers.active == nil
     end
 
-    test "removal scrubs parser, Git, prompt, tab and workspace owners atomically" do
+    test "removal scrubs parser, Git, prompt, and saved editor contexts atomically" do
       retired = start_buffer("retired")
       survivor = start_buffer("survivor")
       file_ref = FileRef.from_buffer(retired, "retired")
@@ -425,12 +424,6 @@ defmodule MingaEditor.State.BufferLifecycleTest do
         |> Tab.set_context(MingaEditor.State.Tab.Context.snapshot(workspace))
 
       tab_bar = %TabBar{tabs: [active_tab, inactive_tab], active_id: 1, next_id: 3}
-      {tab_bar, agent_workspace} = TabBar.add_workspace(tab_bar, "Agent")
-
-      tab_bar =
-        tab_bar
-        |> TabBar.add_workspace_file(0, file_ref)
-        |> TabBar.add_workspace_file(agent_workspace.id, file_ref)
 
       shell_state =
         TraditionalState.install_tab_bar(
@@ -488,10 +481,6 @@ defmodule MingaEditor.State.BufferLifecycleTest do
                  %Tab{payload: %TabFile{file_ref: %FileRef{kind: :buffer, buffer_pid: ^retired}}},
                  tab
                )
-      end)
-
-      Enum.each(tab_bar.workspaces, fn %Workspace{} = owner ->
-        refute Workspace.has_file?(owner, file_ref)
       end)
     end
   end

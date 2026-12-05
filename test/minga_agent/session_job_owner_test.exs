@@ -118,7 +118,8 @@ defmodule MingaAgent.SessionJobOwnerTest do
       session = start_session()
       {:ok, record, owner} = Session.admit_job(session, spec("make test"))
 
-      assert {:ok, "ran make test"} = JobOwner.start_foreground(owner, record, @backend)
+      assert {:settled, {:ok, "ran make test"}, {:failed, 3}} =
+               JobOwner.start_foreground(owner, record, @backend)
 
       assert {:ok,
               %Record{status: {:terminal, :failed, 3}, preview: "ran make test", notice: :none}} =
@@ -195,7 +196,9 @@ defmodule MingaAgent.SessionJobOwnerTest do
       assert {:ok, next, new_owner} = Session.admit_job(session, spec("make test"))
       assert new_owner != owner
       assert next.epoch > background.epoch
-      assert {:ok, "ran make test"} = JobOwner.start_foreground(new_owner, next, @backend)
+
+      assert {:settled, {:ok, "ran make test"}, {:failed, 3}} =
+               JobOwner.start_foreground(new_owner, next, @backend)
 
       # A late terminal report cannot revive a job that was already interrupted.
       send(session, {:job_settled, background.id, background.epoch, :completed, 0, %{}})

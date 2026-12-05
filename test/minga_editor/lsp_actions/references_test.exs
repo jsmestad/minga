@@ -3,12 +3,16 @@ defmodule MingaEditor.LspActions.ReferencesTest do
 
   use ExUnit.Case, async: true
 
+  alias Minga.Buffer
+  alias Minga.Buffer.Process, as: BufferProcess
   alias MingaEditor.LspActions
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Feedback
   alias MingaEditor.State.OperationFeedback
+  alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.LocationSource
 
   test "error, nil, and empty responses finish the same correlated operation" do
@@ -75,6 +79,41 @@ defmodule MingaEditor.LspActions.ReferencesTest do
            ]
 
     assert Enum.map(picker.items, & &1.description) == ["second", "first", "second"]
+
+    assert Enum.map(picker.items, & &1.meta) == [
+             %{lsp_encoding: :utf16},
+             %{lsp_encoding: :utf16},
+             %{lsp_encoding: :utf16}
+           ]
+  end
+
+  test "selecting a UTF-16 reference converts the target document column to bytes" do
+    path =
+      Path.join(System.tmp_dir!(), "utf16-reference-#{System.unique_integer([:positive])}.ex")
+
+    content = "_ = \"😀\"; target()\n"
+    File.write!(path, content)
+    on_exit(fn -> File.rm(path) end)
+
+    {:ok, buffer} = BufferProcess.start_link(file_path: path, content: content)
+    on_exit(fn -> Process.exit(buffer, :normal) end)
+
+    {state, _operation} = start_operation()
+
+    state = %{
+      state
+      | workspace: %{state.workspace | buffers: %Buffers{active: buffer, list: [buffer]}}
+    }
+
+    item = %Item{
+      id: {path, 0, 10},
+      label: "reference",
+      meta: %{lsp_encoding: :utf16}
+    }
+
+    LocationSource.on_select(item, state)
+
+    assert Buffer.cursor(buffer) == {0, elem(:binary.match(content, "target"), 0)}
   end
 
   test "a response for a replaced identity cannot mutate feedback or perform picker effects" do

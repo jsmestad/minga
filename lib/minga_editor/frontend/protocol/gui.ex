@@ -32,7 +32,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x83   | gui_float_popup | Float popup window            |
   | 0x84   | gui_split_separators | Split pane separator lines |
   | 0x85   | gui_git_status       | Git status panel data      |
-  | 0x98   | gui_workspaces    | Canonical workspace state |
   | 0x97   | gui_config_state    | Settings panel state       |
   | 0xAD   | gui_menu_bar        | Leader menu bar mirror     |
   | 0x9E   | gui_search_state    | Search toolbar state       |
@@ -66,9 +65,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x1C       | git_unstage_all      |
   | 0x1D       | git_commit           |
   | 0x1E       | git_open_file        |
-  | 0x1F       | workspace_rename     |
-  | 0x20       | workspace_set_icon   |
-  | 0x21       | workspace_close      |
   | 0x3D       | file_tree_open_in_split |
   | 0x3F       | hover_open_action       |
   | 0x40       | file_tree_drop          |
@@ -128,6 +124,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_file_tree_refresh Opcodes.gui_action_file_tree_refresh()
   @gui_action_agent_tool_toggle Opcodes.gui_action_agent_tool_toggle()
   @gui_action_agent_read_retained_output Opcodes.gui_action_agent_read_retained_output()
+  @gui_action_agent_folder_recovery Opcodes.gui_action_agent_folder_recovery()
   @gui_action_agent_composer_submit Opcodes.gui_action_agent_composer_submit()
   @gui_action_agent_composer_queue Opcodes.gui_action_agent_composer_queue()
   @gui_action_agent_start_remedy Opcodes.gui_action_agent_start_remedy()
@@ -151,9 +148,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_git_unstage_all Opcodes.gui_action_git_unstage_all()
   @gui_action_git_commit Opcodes.gui_action_git_commit()
   @gui_action_git_open_file Opcodes.gui_action_git_open_file()
-  @gui_action_workspace_rename Opcodes.gui_action_workspace_rename()
-  @gui_action_workspace_set_icon Opcodes.gui_action_workspace_set_icon()
-  @gui_action_workspace_close Opcodes.gui_action_workspace_close()
   @gui_action_space_leader_chord Opcodes.gui_action_space_leader_chord()
   @gui_action_which_key_press Opcodes.gui_action_which_key_press()
   @gui_action_which_key_back Opcodes.gui_action_which_key_back()
@@ -269,12 +263,16 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | :file_tree_refresh
           | {:agent_tool_toggle, message_id :: non_neg_integer()}
           | {:agent_read_retained_output, MingaEditor.Agent.RetainedOutputTarget.t()}
+          | {:agent_folder_recovery, MingaEditor.Agent.FolderRecovery.t()}
           | {:agent_composer_submit, generation :: pos_integer(), offer :: pos_integer() | nil}
           | {:agent_composer_queue, pos_integer(), pos_integer() | nil, :steering | :follow_up,
              MingaAgent.Session.queue_target()}
           | {:agent_open_question, pos_integer()}
           | {:agent_start_remedy, :retry | :set_up_provider}
-          | {:tasks_drawer_action, row_id :: String.t(), action :: String.t()}
+          | {:tasks_drawer_action,
+             {:click, row_id :: String.t(), action :: String.t()}
+             | {:key, codepoint :: non_neg_integer(), modifiers :: byte()},
+             {offer :: non_neg_integer(), target_visible? :: boolean()}}
           | {:diagnostics_drawer_action, pos_integer(),
              MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.action()}
           | {:quickfix_drawer_action, pos_integer(),
@@ -289,6 +287,9 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:subagent_peek_action, MingaEditor.Agent.SubagentPeekWorkflow.click(), pos_integer(),
              binary(), binary(), {non_neg_integer(), non_neg_integer()}}
           | {:act_menu_action, pos_integer(), non_neg_integer()}
+          | {:act_menu_action, pos_integer(), non_neg_integer(), boolean()}
+          | {:act_menu_key, pos_integer(), non_neg_integer(), non_neg_integer(), boolean()}
+          | {:act_menu_filter_text, pos_integer(), String.t()}
           | {:review_ribbon_act, pos_integer(), pos_integer(), Minga.Buffer.ReviewRibbon.head(),
              Minga.RenderModel.UI.ActMenu.anchor()}
           | {:act_menu_target,
@@ -296,7 +297,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
              | {:fold, pos_integer(), pos_integer(), non_neg_integer()}
              | {:file_tree, non_neg_integer(), String.t()}
              | {:approval, ApprovalTarget.t()}
-             | {:task, String.t()}}
+             | {:task, String.t(), non_neg_integer()}}
           | {:agent_tool_approval, ApprovalTarget.t(), MingaAgent.Session.approval_decision()}
           | {:execute_command, name :: String.t()}
           | {:git_stage_file, panel_id :: pos_integer(), path :: String.t(), section :: 0..3}
@@ -307,9 +308,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:git_commit, panel_id :: pos_integer(), message :: String.t(), amend? :: boolean()}
           | {:git_open_file, panel_id :: pos_integer(), path :: String.t(), section :: 0..3}
           | {:git_open_diff, panel_id :: pos_integer(), path :: String.t(), section :: 0..3}
-          | {:workspace_rename, id :: non_neg_integer(), name :: String.t()}
-          | {:workspace_set_icon, id :: non_neg_integer(), icon :: String.t()}
-          | {:workspace_close, id :: non_neg_integer()}
           | {:space_leader_chord, codepoint :: non_neg_integer(), modifiers :: non_neg_integer()}
           | {:which_key_press, path :: String.t(), codepoint :: non_neg_integer(),
              modifiers :: non_neg_integer()}
@@ -788,11 +786,18 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   def decode_gui_action(
         @gui_action_tasks_drawer_action,
-        <<id_length::8, row_id::binary-size(id_length), action_length::8,
+        <<flags, offer::64, id_length::8, row_id::binary-size(id_length), action_length::8,
           action::binary-size(action_length)>>
       )
-      when action_length > 0,
-      do: {:ok, {:tasks_drawer_action, row_id, action}}
+      when flags in [0, 2] and action_length > 0,
+      do: {:ok, {:tasks_drawer_action, {:click, row_id, action}, {offer, flags == 2}}}
+
+  def decode_gui_action(
+        @gui_action_tasks_drawer_action,
+        <<flags, offer::64, codepoint::32, modifiers::8>>
+      )
+      when flags in [1, 3],
+      do: {:ok, {:tasks_drawer_action, {:key, codepoint, modifiers}, {offer, flags == 3}}}
 
   def decode_gui_action(@gui_action_diagnostics_drawer_action, <<offer::64, 0, 0::64>>)
       when offer > 0,
@@ -870,6 +875,22 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   def decode_gui_action(@gui_action_act_menu_action, <<offer::64, id::16>>) when offer > 0,
     do: {:ok, {:act_menu_action, offer, id}}
 
+  def decode_gui_action(@gui_action_act_menu_action, <<offer::64, id::16, visible>>)
+      when offer > 0 and visible in [0, 1],
+      do: {:ok, {:act_menu_action, offer, id, visible == 1}}
+
+  def decode_gui_action(@gui_action_act_menu_action, <<offer::64, cp::32, mods, visible>>)
+      when offer > 0 and cp <= 0x10FFFF and visible in [0, 1],
+      do: {:ok, {:act_menu_key, offer, cp, mods, visible == 1}}
+
+  def decode_gui_action(
+        @gui_action_act_menu_action,
+        <<offer::64, 0xFF, size::32, text::binary-size(size)>>
+      )
+      when offer > 0 and size > 0 do
+    if String.valid?(text), do: {:ok, {:act_menu_filter_text, offer, text}}, else: :error
+  end
+
   def decode_gui_action(
         @gui_action_review_ribbon_act,
         <<window::16, revision::64, kind, unit::64, row::32, column::32, y::16, x::16>>
@@ -902,9 +923,12 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
       when session_length > 0 and request_length > 0 and call_length > 0,
       do: {:ok, {:act_menu_target, {:approval, ApprovalTarget.new(session, request, call)}}}
 
-  def decode_gui_action(@gui_action_act_menu_target, <<4, length::16, id::binary-size(length)>>)
+  def decode_gui_action(
+        @gui_action_act_menu_target,
+        <<4, length::16, id::binary-size(length), offer::64>>
+      )
       when length > 0,
-      do: {:ok, {:act_menu_target, {:task, id}}}
+      do: {:ok, {:act_menu_target, {:task, id, offer}}}
 
   def decode_gui_action(
         @gui_action_agent_read_retained_output,
@@ -915,6 +939,13 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
         {:ok,
          {:agent_read_retained_output,
           MingaEditor.Agent.RetainedOutputTarget.new(offer, message_id)}}
+
+  def decode_gui_action(
+        @gui_action_agent_folder_recovery,
+        <<message_id::32, offer::binary-size(16)>>
+      )
+      when message_id > 0 and offer != <<0::128>>,
+      do: {:ok, {:agent_folder_recovery, MingaEditor.Agent.FolderRecovery.new(offer, message_id)}}
 
   def decode_gui_action(
         @gui_action_execute_command,
@@ -985,21 +1016,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
       )
       when panel_id > 0,
       do: {:ok, {:git_commit, panel_id, message, true}}
-
-  def decode_gui_action(
-        @gui_action_workspace_rename,
-        <<ws_id::16, name_len::16, name::binary-size(name_len)>>
-      ),
-      do: {:ok, {:workspace_rename, ws_id, name}}
-
-  def decode_gui_action(
-        @gui_action_workspace_set_icon,
-        <<ws_id::16, icon_len::8, icon::binary-size(icon_len)>>
-      ),
-      do: {:ok, {:workspace_set_icon, ws_id, icon}}
-
-  def decode_gui_action(@gui_action_workspace_close, <<ws_id::16>>),
-    do: {:ok, {:workspace_close, ws_id}}
 
   def decode_gui_action(
         @gui_action_space_leader_chord,

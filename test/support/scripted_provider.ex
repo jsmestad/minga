@@ -23,6 +23,7 @@ defmodule Minga.Test.ScriptedProvider do
           scripts: [[script_step()]],
           current_script: [script_step()],
           active_request: Request.t() | nil,
+          working_folder: MingaAgent.Provider.working_folder(),
           response_text: String.t(),
           waiting_for_abort?: boolean(),
           waiting_for_continue?: boolean()
@@ -103,6 +104,10 @@ defmodule Minga.Test.ScriptedProvider do
   @spec set_model(GenServer.server(), String.t()) :: :ok
   def set_model(_pid, _model), do: :ok
 
+  @impl MingaAgent.Provider
+  @spec working_folder(GenServer.server()) :: MingaAgent.Provider.working_folder()
+  def working_folder(pid), do: GenServer.call(pid, :working_folder)
+
   @impl GenServer
   @spec init(keyword()) :: {:ok, state()}
   def init(opts) do
@@ -116,6 +121,7 @@ defmodule Minga.Test.ScriptedProvider do
        scripts: Keyword.get(opts, :scripts, [Keyword.get(opts, :script, [])]),
        current_script: [],
        active_request: nil,
+       working_folder: Keyword.get(opts, :working_folder, {:unavailable, :none}),
        response_text: "",
        waiting_for_abort?: false,
        waiting_for_continue?: false
@@ -172,6 +178,9 @@ defmodule Minga.Test.ScriptedProvider do
          waiting_for_continue?: false
      }}
   end
+
+  @impl GenServer
+  def handle_call(:working_folder, _from, state), do: {:reply, state.working_folder, state}
 
   @impl GenServer
   def handle_info({:DOWN, _ref, :process, _pid, _reason}, state) do

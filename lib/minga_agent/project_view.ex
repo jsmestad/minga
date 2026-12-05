@@ -14,6 +14,7 @@ defmodule MingaAgent.ProjectView do
   alias MingaAgent.ProjectView.Overlay
   alias MingaAgent.ProjectView.PathResolver
   alias MingaAgent.ProjectView.Source
+  alias MingaAgent.WorkingFolder
 
   @typedoc "Project view handle."
   @type t :: %__MODULE__{
@@ -22,11 +23,20 @@ defmodule MingaAgent.ProjectView do
           backend: module(),
           ref: ProjectView.Backend.ref(),
           workspace_id: non_neg_integer() | nil,
+          launch_folder: WorkingFolder.launch_selection() | nil,
           edit_source: EditSource.undo_source()
         }
 
   @enforce_keys [:id, :project_root, :backend, :ref]
-  defstruct [:id, :project_root, :backend, :ref, workspace_id: nil, edit_source: :agent]
+  defstruct [
+    :id,
+    :project_root,
+    :backend,
+    :ref,
+    :launch_folder,
+    workspace_id: nil,
+    edit_source: :agent
+  ]
 
   @doc "Returns this handle with its conditional mutations attributed to `source`."
   @spec attribute(t(), EditSource.undo_source()) :: t()
@@ -194,6 +204,7 @@ defmodule MingaAgent.ProjectView do
       project_root: Path.expand(project_root),
       backend: backend,
       ref: ref,
+      launch_folder: Keyword.get(opts, :launch_folder),
       workspace_id: Keyword.get(opts, :workspace_id)
     }
   end

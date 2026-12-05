@@ -15,8 +15,6 @@ defmodule MingaEditor.Frontend.Emit.AdapterGUIChromeCacheTest do
   alias MingaEditor.RenderModel.UI.Builder
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
   alias MingaEditor.StatusBar.Data, as: StatusBarData
   alias MingaEditor.Test.UnknownGuiPayloadShell
 
@@ -106,34 +104,6 @@ defmodule MingaEditor.Frontend.Emit.AdapterGUIChromeCacheTest do
       assert is_list(cmds)
     end
 
-    test "workspaces are emitted through adapter" do
-      state = gui_state()
-      tab_bar = tab_bar_with_two_workspaces()
-
-      state_with_agents =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              tab_bar
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      {_ctx, _caches, first_cmds} = encode_via_adapter(state_with_agents)
-
-      assert opcode_count(first_cmds, 0x98) == 1,
-             "workspace command should appear in adapter output"
-    end
-
     test "agent chat survives dead prompt buffer process" do
       state = gui_state()
       {:ok, dead_pid} = Agent.start(fn -> nil end)
@@ -164,15 +134,4 @@ defmodule MingaEditor.Frontend.Emit.AdapterGUIChromeCacheTest do
   defp opcode_cmds(cmds, opcode), do: Enum.filter(cmds, &opcode?(&1, opcode))
   defp opcode?(<<opcode, _::binary>>, opcode), do: true
   defp opcode?(_, _opcode), do: false
-
-  defp tab_bar_with_two_workspaces do
-    tab_bar = TabBar.new(Tab.new_file(1, "a.ex"))
-    {tab_bar, workspace_a} = TabBar.add_workspace(tab_bar, "A")
-    {tab_bar, workspace_b} = TabBar.add_workspace(tab_bar, "B")
-    {tab_bar, tab_b} = TabBar.insert(tab_bar, :file, "b.ex")
-
-    tab_bar
-    |> TabBar.move_tab_to_workspace(1, workspace_a.id)
-    |> TabBar.move_tab_to_workspace(tab_b.id, workspace_b.id)
-  end
 end

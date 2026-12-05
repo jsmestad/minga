@@ -49,13 +49,13 @@ defmodule MingaEditor.LspActionsTest do
       ]
 
       for {response, expected_status} <- cases do
-        result = LspActions.handle_definition_response(fake_state(), response)
+        result = LspActions.handle_definition_response(fake_state(), response, :utf16)
         assert result.shell_runtime.state.notice.message == expected_status
       end
     end
 
     @tag :tmp_dir
-    test "peek definition opens a focused popup with source preview and open action", %{
+    test "peek definition opens a focused popup showing the target source line", %{
       tmp_dir: tmp_dir
     } do
       path = Path.join(tmp_dir, "peek_target.ex")
@@ -66,11 +66,19 @@ defmodule MingaEditor.LspActionsTest do
       result =
         LspActions.handle_peek_definition_response(
           fake_state(),
-          {:ok, location(uri, 1, 6)}
+          {:ok, location(uri, 1, 6)},
+          :utf16
         )
 
-      assert %HoverPopup{focused: true, open_action: {:goto_location, ^uri, 1, 6}} =
+      assert %HoverPopup{focused: true, content_lines: lines} =
                MingaEditor.Shell.Runtime.state(result.shell_runtime).hover_popup
+
+      assert Enum.any?(lines, fn {segments, kind} ->
+               kind == :code and
+                 Enum.any?(segments, fn {text, _style} ->
+                   String.contains?(text, "def target do")
+                 end)
+             end)
     end
   end
 
@@ -331,14 +339,11 @@ defmodule MingaEditor.LspActionsTest do
   end
 
   defp picker_context(actions) do
-    tab = MingaEditor.State.Tab.new_file(1, "test")
-
     %PickerContext{
       buffers: %Buffers{},
       editing: VimState.new(),
       search: %MingaEditor.State.Search{},
       viewport: Viewport.new(24, 80),
-      tab_bar: MingaEditor.State.TabBar.new(tab),
       picker_ui: %{context: %{actions: actions}},
       capabilities: %{},
       theme: MingaEditor.UI.Theme.get!(:doom_one)

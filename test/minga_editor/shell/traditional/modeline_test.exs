@@ -397,18 +397,17 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
   describe "optional segments" do
     test "render only when configured, in their configured order" do
       with_options(fn options ->
-        Options.set(options, :modeline_left_segments, [:mode, :indent, :percent, :workspace])
+        Options.set(options, :modeline_left_segments, [:mode, :indent, :percent])
         Options.set(options, :modeline_right_segments, [])
 
         data =
           Map.merge(@base_data, %{
             indent_type: :tabs,
             indent_size: 4,
-            line_count: 1,
-            workspace_label: "Review"
+            line_count: 1
           })
 
-        assert segment_text(segments(data)) == "NORMAL Tabs:4 Top W:Review"
+        assert segment_text(segments(data)) == "NORMAL Tabs:4 Top"
         assert segment(data, :indent).target == :indent_picker
       end)
 
@@ -583,7 +582,7 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
 
       register_segment(table, :nested_modeline_test, [side: :left], fn _ctx ->
         [
-          {"first", 1, 2, [], :workspace_list},
+          {"first", 1, 2, [], :file_switcher},
           [nil, [:first_bad_leaf, {"second", 3, 4, [], nil}]],
           :later_bad_leaf,
           [],
@@ -604,7 +603,7 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
 
         assert tuples(segments) == %{
                  left: [
-                   {:nested_modeline_test, "first", 1, 2, [], :workspace_list},
+                   {:nested_modeline_test, "first", 1, 2, [], :file_switcher},
                    {:nested_modeline_test, "second", 3, 4, [], nil},
                    {:nested_modeline_test, "third", 5, 6, [], :indent_picker}
                  ],

@@ -938,6 +938,7 @@ defmodule Minga.Integration.GUIProtocolTest do
         note: "Messages hidden · q returns",
         counts: [working: 2, needs_you: 1],
         hints: [{"j/k", "move"}, {"q", "close"}],
+        key_offer: 0x1020_3040_5060_7080,
         rows: [
           %Row{
             id: "t3",
@@ -947,6 +948,7 @@ defmodule Minga.Integration.GUIProtocolTest do
             age: "2m",
             detail: ["Create test/a_test.exs +86"],
             actions: [{"y", "Approve once"}, {"n", "Deny"}],
+            approval_offer: 0x1020_3040_5060_7080,
             selected?: true
           },
           %Row{
@@ -981,6 +983,9 @@ defmodule Minga.Integration.GUIProtocolTest do
       [asking, working, subagent] = decoded["rows"]
       assert asking["selected"] and asking["state"] == "needs_you"
       assert asking["detail"] == ["Create test/a_test.exs +86"]
+      assert asking["approval_offer"] == 0x1020_3040_5060_7080
+      assert decoded["key_offer"] == asking["approval_offer"]
+      assert working["approval_offer"] == 0
 
       assert asking["actions"] == [
                %{"key" => "y", "label" => "Approve once"},
@@ -1480,6 +1485,7 @@ defmodule Minga.Integration.GUIProtocolTest do
 
     assert %{
              "visible" => true,
+             "bound_keys" => false,
              "offer_id" => id,
              "selected" => 0,
              "anchor_row" => 0xFFFE,
@@ -1491,6 +1497,9 @@ defmodule Minga.Integration.GUIProtocolTest do
     assert to_string(id) == to_string(model.id)
     {hidden, _caches} = ActMenuEncoder.encode(:hidden, caches)
     assert %{"visible" => false} = round_trip(harness, hidden, "gui_act_menu")
+
+    {bound, _caches} = ActMenuEncoder.encode(%{model | bound_keys?: true}, Caches.new())
+    assert %{"offer_id" => ^id, "bound_keys" => true} = round_trip(harness, bound, "gui_act_menu")
   end
 
   describe "gui_picker visible" do

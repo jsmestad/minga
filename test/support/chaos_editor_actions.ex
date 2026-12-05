@@ -204,16 +204,6 @@ defmodule Minga.Chaos.EditorActions do
   @spec toggle_agent_view(map()) :: map()
   def toggle_agent_view(ctx), do: send_leader_and_collect(ctx, [?a, ?a])
 
-  # ── Tab management (SPC TAB ...) ───────────────────────────────────────────
-
-  @doc "Next tab (SPC TAB n)."
-  @spec tab_next(map()) :: map()
-  def tab_next(ctx), do: send_leader_and_collect(ctx, [9, ?n])
-
-  @doc "Previous tab (SPC TAB p)."
-  @spec tab_prev(map()) :: map()
-  def tab_prev(ctx), do: send_leader_and_collect(ctx, [9, ?p])
-
   # ── Cross-mode actions ─────────────────────────────────────────────────────
 
   @doc "Sends a resize event."

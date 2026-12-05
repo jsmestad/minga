@@ -435,6 +435,9 @@ func measureAgentMessage(message protocol.AgentChatMessage, width int) (int, age
 		return approvalCardFrameRows + len(approvalPreviewRows(message, approvalPreviewWidth(width))), nil
 	}
 	count := agentMessageRowCount(message)
+	if message.FolderRecovery != nil {
+		count += layoutAgentFolderRecovery(message, width).rows() - 1 // replaces the ordinary one-line step
+	}
 	if !agentMessageHasStyledProse(message) {
 		return count, nil
 	}

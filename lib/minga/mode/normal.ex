@@ -257,6 +257,16 @@ defmodule Minga.Mode.Normal do
 
   # Complete register selection: " + valid register char
   # Valid: a-z, A-Z, 0, +, _, " (unnamed)
+  def handle_key(
+        {char, 0},
+        %ModeState{pending: :register, count: count} = state
+      )
+      when is_integer(count) and
+             (char in ?a..?z or char in ?A..?Z or char == ?0 or
+                char == ?+ or char == ?_ or char == ?") do
+    {:execute, {:select_register, <<char::utf8>>}, %{state | pending: nil}, :preserve_count}
+  end
+
   def handle_key({char, 0}, %ModeState{pending: :register} = state)
       when char in ?a..?z or char in ?A..?Z or char == ?0 or
              char == ?+ or char == ?_ or char == ?" do
@@ -338,7 +348,7 @@ defmodule Minga.Mode.Normal do
       when dir in [:f, :F, :t, :T] and codepoint >= 32 and codepoint != 127 and
              codepoint not in 57_344..57_454 and codepoint not in 0xF700..0xF747 do
     char = <<codepoint::utf8>>
-    {:execute, {:find_char, dir, char}, %{state | pending: nil}}
+    {:execute, {:find_char, dir, char, state.count || 1}, %{state | pending: nil, count: nil}}
   end
 
   # Escape cancels the whole pending command: the find, its count, and a chosen register, as in Vim.
@@ -384,7 +394,7 @@ defmodule Minga.Mode.Normal do
         dispatch_prefix_command(command, %{state | prefix_node: nil, prefix_keys: []})
 
       :not_found ->
-        {:continue, %{state | prefix_node: nil, prefix_keys: []}}
+        {:continue, Mode.clear_pending(state)}
     end
   end
 
@@ -551,11 +561,11 @@ defmodule Minga.Mode.Normal do
   # ── Repeat find-char (;  ,) ─────────────────────────────────────────────
 
   def handle_key({?;, 0}, state) do
-    {:execute, :repeat_find_char, state}
+    {:execute, {:repeat_find_char, state.count || 1}, %{state | count: nil}}
   end
 
   def handle_key({?,, 0}, state) do
-    {:execute, :repeat_find_char_reverse, state}
+    {:execute, {:repeat_find_char_reverse, state.count || 1}, %{state | count: nil}}
   end
 
   # ── Bracket matching (%) ─────────────────────────────────────────────────
@@ -621,8 +631,16 @@ defmodule Minga.Mode.Normal do
 
   # ── Paste ─────────────────────────────────────────────────────────────────
 
+  def handle_key({?p, 0}, %ModeState{count: count} = state) when is_integer(count) do
+    {:execute, {:paste_after, count}, %{state | count: nil}}
+  end
+
   def handle_key({?p, 0}, state) do
     {:execute, :paste_after, state}
+  end
+
+  def handle_key({?P, 0}, %ModeState{count: count} = state) when is_integer(count) do
+    {:execute, {:paste_before, count}, %{state | count: nil}}
   end
 
   def handle_key({?P, 0}, state) do

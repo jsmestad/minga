@@ -5,15 +5,6 @@ import (
 	"github.com/getminga/minga/go/internal/protocol"
 )
 
-func (m Model) workspaceBar() (protocol.WorkspaceBar, bool) {
-	for _, payload := range m.chrome {
-		if len(payload.Spaces.Spaces) > 0 {
-			return payload.Spaces, true
-		}
-	}
-	return protocol.WorkspaceBar{}, false
-}
-
 func (m Model) minibuffer() (protocol.Minibuffer, bool) {
 	for _, payload := range m.chrome {
 		if payload.Mini.Visible {

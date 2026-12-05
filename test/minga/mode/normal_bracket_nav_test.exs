@@ -87,11 +87,14 @@ defmodule Minga.Mode.NormalBracketNavTest do
       assert new_state.prefix_node == nil
     end
 
-    test "unknown second key cancels prefix" do
+    test "unknown second key cancels prefix and its count" do
       state = press_bracket(:next)
+      state = %{state | count: 2}
 
       {:continue, new_state} = Normal.handle_key({?~, 0}, state)
       assert new_state.prefix_node == nil
+      assert new_state.prefix_keys == []
+      assert new_state.count == nil
     end
   end
 

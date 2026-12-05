@@ -29,7 +29,7 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
       refute session_state.system_prompt =~ "Project root:"
 
       assert session_state.system_prompt =~
-               "Minga has no folder to work in. Open a file or a folder."
+               "This conversation has no working folder."
     end
   end
 

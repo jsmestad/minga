@@ -80,6 +80,9 @@ defmodule MingaEditor.NativeIPC.NavigationTest do
 
     def handle_call(:cursor, _from, state), do: {:reply, state.cursor, state}
 
+    def handle_call(:cursor_checkpoint, _from, state),
+      do: {:reply, {state.cursor, state.version - 1}, state}
+
     def handle_call(:filetype, _from, state) do
       send(state.owner, :precommit_highlight_effect)
       {:reply, :text, state}
@@ -122,6 +125,9 @@ defmodule MingaEditor.NativeIPC.NavigationTest do
     @impl true
     def handle_call(:version, _from, state), do: {:reply, state.version, state}
     def handle_call(:cursor, _from, state), do: {:reply, state.cursor, state}
+
+    def handle_call(:cursor_checkpoint, _from, state),
+      do: {:reply, {state.cursor, 0}, state}
 
     def handle_call({:resolve_utf16_position_if_version, 1, 1, 1}, _from, state),
       do: {:reply, {:ok, {0, 1}}, state}

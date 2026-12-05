@@ -6,6 +6,7 @@ defmodule MingaAgent.SessionProviderRegistryTest do
   alias MingaAgent.ProviderPacks.Native, as: NativeProviderPack
   alias MingaAgent.ProviderRegistry
   alias MingaAgent.Session
+  alias MingaAgent.Session.ProviderLifecycle
 
   defmodule RegistryProvider do
     @behaviour MingaAgent.Provider
@@ -72,27 +73,34 @@ defmodule MingaAgent.SessionProviderRegistryTest do
                display_name: "Registry Provider"
              )
 
-    {:ok, session} =
-      Session.start_link(
-        provider: RegistryProvider,
-        provider_id: provider_id,
-        provider_source: source,
-        provider_opts: [],
-        persist?: false
+    session =
+      start_supervised!(
+        {Session,
+         provider: RegistryProvider,
+         provider_id: provider_id,
+         provider_source: source,
+         provider_opts: [],
+         persist?: false,
+         provider_restart_backoff_base_ms: 30_000,
+         provider_restart_backoff_max_ms: 30_000}
       )
 
     provider = Session.get_provider(session)
     assert is_pid(provider)
     assert [_lease] = CodeLease.active_leases(source: source, module: RegistryProvider)
+    assert :ok = Session.subscribe(session)
 
     assert :ok = ProviderRegistry.unregister_source(source)
     provider_ref = Process.monitor(provider)
     GenServer.stop(provider, :normal)
     assert_receive {:DOWN, ^provider_ref, :process, ^provider, :normal}
-    :sys.get_state(session)
 
-    send(session, :start_provider)
-    :sys.get_state(session)
+    assert_receive {:agent_event, ^session,
+                    {:error, "Agent provider crashed. Retrying in " <> _}},
+                   1_000
+
+    {_timer_ref, token} = ProviderLifecycle.retry_timer(:sys.get_state(session).provider)
+    send(session, {:start_provider, token})
     snapshot = Session.editor_snapshot(session)
 
     assert Session.get_provider(session) == nil

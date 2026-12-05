@@ -12,14 +12,11 @@ defmodule MingaEditor.State.RootPurityTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Parser, as: ParserState
-  alias MingaEditor.State.Workspace.Persistence
 
   @effect_modules [
     Minga.Buffer,
     Minga.Buffer.Process,
-    Minga.Log,
-    MingaEditor.WorkspaceWorkflow,
-    MingaEditor.State.Workspace.Persistence
+    Minga.Log
   ]
 
   setup do
@@ -68,10 +65,9 @@ defmodule MingaEditor.State.RootPurityTest do
     refute_received {:probe_call, :parser, _request}
     refute_received {:buffer_added, ^buffer_probe}
     refute_received {:buffer_died, ^buffer_probe}
-    refute File.exists?(Path.dirname(Persistence.path_for(root, 0)))
   end
 
-  test "buffer registry owns monitor parser shell logging and persistence workflows" do
+  test "buffer registry owns monitor, parser, shell and logging workflows" do
     parser_probe = start_call_probe(:parser)
     buffer = start_supervised!({BufferProcess, content: "workflow"})
     state = probe_state(nil, parser_probe, nil)
@@ -93,7 +89,6 @@ defmodule MingaEditor.State.RootPurityTest do
     assert traced_call?(calls, Minga.Buffer, :file_path)
     assert traced_call?(calls, Minga.Log, :debug)
     assert traced_call?(calls, Minga.Log, :info)
-    assert traced_call?(calls, MingaEditor.WorkspaceWorkflow, :persist_changes)
   end
 
   @spec probe_state(pid() | nil, pid(), String.t() | nil) :: EditorState.t()

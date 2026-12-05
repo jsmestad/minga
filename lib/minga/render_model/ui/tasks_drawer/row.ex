@@ -15,6 +15,7 @@ defmodule Minga.RenderModel.UI.TasksDrawer.Row do
           age: String.t(),
           detail: [String.t()],
           actions: [Minga.RenderModel.UI.TasksDrawer.hint()],
+          approval_offer: non_neg_integer(),
           selected?: boolean()
         }
 
@@ -29,6 +30,7 @@ defmodule Minga.RenderModel.UI.TasksDrawer.Row do
     age: "",
     detail: [],
     actions: [],
+    approval_offer: 0,
     selected?: false
   ]
 end

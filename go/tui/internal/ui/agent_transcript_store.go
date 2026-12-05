@@ -394,12 +394,15 @@ func (p *transcriptPlan) commit() {
 	t.transcriptState = p.transcriptState
 }
 
-// Payload accounting counts every owned string byte, including URLs and nested
-// styled/markdown/preview payloads. Shared decoded strings still count once per
-// occurrence, so revisions and removals have exact additive resource effects.
+// Payload accounting counts owned text and folder recovery identity bytes.
+// Shared decoded strings still count once per occurrence, so revisions and
+// removals have exact additive resource effects.
 func transcriptPayloadBytes(message protocol.AgentChatMessage) uint64 {
 	total := uint64(len(message.Text)) + uint64(len(message.Name)) + uint64(len(message.Summary)) + uint64(len(message.Result)) + uint64(len(message.Step))
 	total += uint64(len(message.ApprovalTarget.SessionID)) + uint64(len(message.ApprovalTarget.RequestID)) + uint64(len(message.ApprovalTarget.ToolCallID))
+	if recovery := message.FolderRecovery; recovery != nil {
+		total += uint64(len(recovery.Offer)) + uint64(len(recovery.Label)) + uint64(len(recovery.KeyHint))
+	}
 	total += transcriptStyledBytes(message.StyledLines)
 	for _, block := range message.MarkdownBlocks {
 		total += transcriptStyledBytes(block.Lines) + uint64(len(block.Language)) + uint64(len(block.Label)) + uint64(len(block.TargetPath))

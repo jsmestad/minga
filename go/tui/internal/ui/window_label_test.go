@@ -76,7 +76,7 @@ func TestWindowFileLabelsKeepDuplicateNamesDistinctAt80Columns(t *testing.T) {
 	view := model.View()
 	lines := strings.Split(ansi.Strip(view.Content), "\n")
 	row := model.layout.grid.Y
-	if row != 1 || model.layout.grid.Height != 23 || len(lines) != 24 {
+	if row != 0 || model.layout.grid.Height != 24 || len(lines) != 24 {
 		t.Fatalf("split label must not resize the grid: layout=%+v, %d screen rows", model.layout, len(lines))
 	}
 	left, right := "config.exs  api/config ●", "config.exs  web/config"
@@ -261,7 +261,7 @@ func TestSidebarGridPlacesLabelsDividersAndFirstScrolledTextRow(t *testing.T) {
 			}
 			model = applyTo(t, model, append(open, commitFrame(1))...)
 			cols := uint16(width - tc.left)
-			wantResize := protocol.EncodeResize(cols, 23)
+			wantResize := protocol.EncodeResize(cols, 24)
 			var resize []byte
 			for _, packet := range drainOutboundPackets(out) {
 				if packet[0] == generated.OPResize {

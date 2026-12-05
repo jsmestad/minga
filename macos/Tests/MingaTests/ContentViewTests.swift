@@ -2870,45 +2870,6 @@ struct ContentViewTests {
         #expect(view.encoder === second)
     }
 
-    @Test("the toolbar shows no tab strip, even when the workspace lists open files")
-    func toolbarHasNoTabStrip() throws {
-        let gui = GUIState()
-        gui.workspaceState.install(WorkspacePresentationSnapshot(
-            version: 1,
-            activeWorkspaceId: 0,
-            mode: .editor,
-            flags: [],
-            workspaces: [],
-            visibleTabs: [Wire.WorkspaceTabEntry(
-                id: 42,
-                workspaceId: 0,
-                kind: 0,
-                flags: 0,
-                pathHash: 42,
-                tintColorRGB: 0,
-                icon: "",
-                label: "canonical.ex",
-                path: "/tmp/canonical.ex"
-            )]
-        ))
-        gui.presentFocusedFile(GUIFileIdentity(basename: "canonical.ex", directory: "lib/minga", isFocused: true))
-        let root = ContentView(
-            gui: gui,
-            encoder: { nil },
-            editorGeometry: { .preview },
-            chrome: .preview,
-            onAgentChatVisibleChange: { _ in }
-        ) {
-            Color.clear
-        }
-
-        let strings = try root.inspect().findAll(ViewType.Text.self).compactMap { try? $0.string() }
-
-        #expect(strings.contains("canonical.ex"))
-        _ = try root.inspect().find(viewWithAccessibilityIdentifier: "workspace-focused-file")
-        #expect((try? root.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) == nil)
-    }
-
     @Test(
         "mounted editor interactions use visible snapshot while newer commit is unpresented",
         .timeLimit(.minutes(1))
@@ -3639,7 +3600,7 @@ struct ContentViewTests {
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
         let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: SpyEncoder())
         let root = VStack {
-            Text(gui.workspaceState.shellWitnessLabels.first ?? "no path")
+            Text(gui.menuBarState.shellWitnessLabels.first ?? "no path")
             EditorView(editorNSView: editorView)
         }
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -3671,14 +3632,7 @@ struct ContentViewTests {
         let selectedRange = fieldEditor.selectedRange()
         let markedRange = fieldEditor.markedRange()
 
-        gui.workspaceState.install(WorkspacePresentationSnapshot(
-            version: 1,
-            activeWorkspaceId: 0,
-            mode: .editor,
-            flags: [],
-            workspaces: [],
-            visibleTabs: [Wire.WorkspaceTabEntry(id: 1, workspaceId: 0, kind: 0, flags: 0, pathHash: 1, tintColorRGB: 0, icon: "", label: "updated.ex", path: "/tmp/updated.ex")]
-        ))
+        gui.menuBarState.update(RenderCommand.shellWitnessItems(["updated.ex"]))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
         await Task.yield()

@@ -6,7 +6,6 @@ defmodule MingaEditor.State.TabBarTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
   alias MingaEditor.VimState
 
   defp file_tab(id, label \\ ""), do: Tab.new_file(id, label)
@@ -23,17 +22,6 @@ defmodule MingaEditor.State.TabBarTest do
   defp labels(tb), do: Enum.map(tb.tabs, & &1.label)
   defp active_label(tb), do: TabBar.active(tb).label
 
-  defp two_workspaces do
-    tb = TabBar.new(file_tab(1, "a.ex"))
-    {tb, _} = TabBar.add(tb, :file, "b.ex")
-    {tb, group1} = TabBar.add_workspace(tb, "Agent 1")
-    tb = TabBar.move_tab_to_workspace(tb, 2, group1.id)
-    {tb, group2} = TabBar.add_workspace(tb, "Agent 2")
-    {tb, _} = TabBar.add(tb, :file, "c.ex")
-    tb = TabBar.move_tab_to_workspace(tb, 3, group2.id)
-    {tb, group1, group2}
-  end
-
   describe "new/1, active/1, and active_index/1" do
     test "initializes the first tab as active with the next id" do
       tab = file_tab(1, "main.ex")
@@ -45,7 +33,7 @@ defmodule MingaEditor.State.TabBarTest do
       assert tb.next_id == 2
     end
 
-    test "new_empty/1 represents no active tab with nil" do
+    test "new_empty/0 represents no active tab with nil" do
       tb = TabBar.new_empty()
 
       assert tb.tabs == []
@@ -54,7 +42,6 @@ defmodule MingaEditor.State.TabBarTest do
       assert TabBar.active(tb) == nil
       assert TabBar.active_index(tb) == nil
       assert TabBar.count(tb) == 0
-      assert TabBar.active_workspace_id(tb) == 0
       assert TabBar.visible_file_tabs(tb) == []
     end
   end
@@ -202,30 +189,6 @@ defmodule MingaEditor.State.TabBarTest do
     end
   end
 
-  describe "visible_file_tabs/1 and visible_file_tabs/2" do
-    test "returns only file tabs in the active workspace" do
-      tb = tab_bar(["manual.ex", "group.ex", "other.ex"])
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
-      tb = TabBar.switch_to(tb, 2)
-
-      assert Enum.map(TabBar.visible_file_tabs(tb), & &1.label) == ["group.ex"]
-      assert Enum.map(TabBar.visible_file_tabs(tb, 0), & &1.label) == ["manual.ex", "other.ex"]
-    end
-
-    test "finds same-path file tabs by workspace" do
-      file_ref = FileRef.from_file_path("/tmp/minga-tab-bar-same-file.ex")
-      manual_tab = file_tab(1, "same.ex") |> Tab.set_file_ref(file_ref)
-      group_tab = file_tab(2, "same.ex") |> Tab.set_file_ref(file_ref)
-      tb = %TabBar{tabs: [manual_tab, group_tab], active_id: 2, next_id: 3}
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
-
-      assert TabBar.find_file_tab_in_workspace(tb, 0, file_ref).id == 1
-      assert TabBar.find_file_tab_in_workspace(tb, group.id, file_ref).id == 2
-    end
-  end
-
   describe "lookup helpers" do
     test "gets tabs by id and existence" do
       tb = tab_bar(["first.ex", "second.ex", "third.ex"])
@@ -234,157 +197,6 @@ defmodule MingaEditor.State.TabBarTest do
       assert TabBar.get(tb, 99) == nil
       assert TabBar.has_tab?(tb, 1)
       refute TabBar.has_tab?(tb, 99)
-    end
-  end
-
-  describe "restore_workspaces/3" do
-    test "restore_workspaces preserves nil active id when nothing is restored" do
-      tb = TabBar.new_empty() |> TabBar.restore_workspaces([], "/tmp/minga")
-
-      assert tb.tabs == []
-      assert tb.active_id == nil
-      assert TabBar.active(tb) == nil
-    end
-
-    test "restore_workspaces retains metadata without creating an Agent tab" do
-      workspace = Workspace.rename(Workspace.new_agent(5, "Restored"), "Renamed")
-
-      tb =
-        TabBar.new(file_tab(1, "a.ex"))
-        |> TabBar.restore_workspaces([workspace], "/tmp/minga")
-
-      assert TabBar.get_workspace(tb, workspace.id) == workspace
-      assert TabBar.tabs_in_workspace(tb, workspace.id) == []
-      assert %Tab{id: 1, kind: :file} = TabBar.active(tb)
-    end
-  end
-
-  describe "add_workspace/2" do
-    test "adds workspaces with monotonically increasing ids" do
-      tb = TabBar.new(file_tab(1, "a.ex"))
-      {tb, group1} = TabBar.add_workspace(tb, "Agent 1")
-      {tb, group2} = TabBar.add_workspace(tb, "Agent 2")
-
-      agent_workspaces = Enum.filter(tb.workspaces, &(&1.kind == :agent))
-      assert Enum.map(agent_workspaces, & &1.label) == ["Agent 1", "Agent 2"]
-      assert {group1.id, group2.id} == {1, 2}
-    end
-  end
-
-  describe "remove_workspace/2" do
-    test "removes workspaces, migrates tabs to manual, and leaves missing workspaces alone" do
-      tb = TabBar.new(file_tab(1, "a.ex"))
-      assert TabBar.remove_workspace(tb, 0) == tb
-
-      {tb, _} = TabBar.add(tb, :file, "b.ex")
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
-      tb = TabBar.switch_to_workspace(tb, group.id)
-      tb = TabBar.remove_workspace(tb, group.id)
-
-      assert TabBar.active_workspace_id(tb) == 0
-      assert TabBar.get(tb, 2).group_id == 0
-
-      initial_count = Enum.count(tb.workspaces)
-      assert Enum.count(TabBar.remove_workspace(tb, 999).workspaces) == initial_count
-    end
-  end
-
-  describe "workspace membership and switching" do
-    test "moves file tabs to workspaces, lists members, and switches to the workspace's editor" do
-      tb = TabBar.new(file_tab(1, "a.ex"))
-      {tb, file_tab_two} = TabBar.add(tb, :file, "workspace.ex")
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, file_tab_two.id, group.id)
-      tb = TabBar.switch_to(tb, 1)
-
-      assert TabBar.tabs_in_workspace(tb, group.id) == [TabBar.get(tb, file_tab_two.id)]
-      assert TabBar.visible_workspace_tabs(tb, group.id) == [TabBar.get(tb, file_tab_two.id)]
-      assert TabBar.tabs_in_workspace(tb, 0) |> Enum.map(& &1.id) == [1]
-
-      tb = TabBar.switch_to_workspace(tb, group.id)
-      assert TabBar.active_workspace_id(tb) == group.id
-      assert tb.active_id == file_tab_two.id
-      assert TabBar.switch_to_workspace(tb, 999) == tb
-    end
-  end
-
-  describe "workspace cycling" do
-    test "next and previous workspace wrap through agent workspaces only" do
-      {tb, group1, group2} = two_workspaces()
-
-      tb = TabBar.switch_to_workspace(tb, group2.id)
-      assert TabBar.next_agent_workspace(tb) |> TabBar.active_workspace_id() == group1.id
-
-      tb = TabBar.switch_to_workspace(tb, group1.id)
-      assert TabBar.prev_agent_workspace(tb) |> TabBar.active_workspace_id() == group2.id
-    end
-
-    test "next_agent_workspace skips manual and cycles agent workspaces" do
-      {tb, group1, group2} = two_workspaces()
-      tb = TabBar.switch_to_workspace(tb, 0)
-
-      tb = TabBar.next_agent_workspace(tb)
-      assert TabBar.active_workspace_id(tb) == group1.id
-
-      tb = TabBar.next_agent_workspace(tb)
-      assert TabBar.active_workspace_id(tb) == group2.id
-
-      tb = TabBar.next_agent_workspace(tb)
-      assert TabBar.active_workspace_id(tb) == group1.id
-    end
-
-    test "handles no agent workspaces and a single agent workspace" do
-      manual = TabBar.new(file_tab(1, "a.ex"))
-      assert TabBar.next_agent_workspace(manual) == manual
-      assert TabBar.prev_agent_workspace(manual) == manual
-
-      tb = tab_bar(["a.ex", "b.ex"])
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id) |> TabBar.switch_to_workspace(0)
-
-      assert TabBar.next_agent_workspace(tb) |> TabBar.active_workspace_id() == group.id
-
-      assert TabBar.next_agent_workspace(TabBar.next_agent_workspace(tb))
-             |> TabBar.active_workspace_id() ==
-               group.id
-    end
-  end
-
-  describe "disclosure_tier/1" do
-    test "maps workspace count to progressive disclosure tier" do
-      for {workspace_count, expected_tier} <- [{0, 0}, {1, 1}, {2, 2}, {4, 2}, {5, 3}] do
-        tb =
-          Enum.reduce(1..workspace_count//1, TabBar.new(file_tab(1, "a.ex")), fn i, acc ->
-            {acc, _} = TabBar.add_workspace(acc, "A#{i}")
-            acc
-          end)
-
-        assert TabBar.disclosure_tier(tb) == expected_tier
-      end
-    end
-  end
-
-  describe "workspace lookup and updates" do
-    test "finds the workspace for the active file tab" do
-      tb = tab_bar(["a.ex", "b.ex"]) |> TabBar.switch_to(1)
-      assert TabBar.active_workspace(tb).kind == :manual
-      assert TabBar.get_workspace(tb, 999) == nil
-      refute TabBar.has_agent_workspaces?(tb)
-
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id) |> TabBar.switch_to_workspace(group.id)
-
-      assert TabBar.has_agent_workspaces?(tb)
-      assert TabBar.active_workspace(tb).id == group.id
-    end
-
-    test "updates a workspace through the owning function" do
-      tb = TabBar.new(file_tab(1, "a.ex"))
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.set_workspace_icon(tb, group.id, "sparkles")
-
-      assert TabBar.get_workspace(tb, group.id).icon == "sparkles"
     end
   end
 

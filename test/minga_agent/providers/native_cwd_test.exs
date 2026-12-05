@@ -101,7 +101,9 @@ defmodule MingaAgent.Providers.NativeCwdTest do
                 result: result
               }} = List.keyfind(messages, :tool_call, 0)
 
-      assert result == "Minga has no folder to work in. Open a file or a folder."
+      assert result ==
+               "This conversation has no working folder."
+
       refute result =~ "sample.ex"
       assert {:assistant, "done"} in messages
       assert File.read!(Path.join(cwd, "sample.ex")) == sample

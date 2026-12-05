@@ -85,48 +85,6 @@ private func randomGuiTheme() -> Data {
     return data
 }
 
-private func randomGuiWorkspaces() -> Data {
-    let wsCount = UInt8.random(in: 0...4)
-    let tabCount = UInt16.random(in: 0...4)
-    var payload = Data()
-    payload.append(2) // version
-    appendRandomU16(&payload) // active_workspace_id
-    payload.append(UInt8.random(in: 0...3)) // mode
-    payload.append(UInt8.random(in: 0...0xFF)) // flags
-    payload.append(wsCount)
-    for _ in 0..<wsCount {
-        appendRandomU16(&payload) // id
-        payload.append(UInt8.random(in: 0...1)) // kind
-        payload.append(UInt8.random(in: 0...4)) // status
-        appendRandomU16(&payload) // flags
-        payload.append(UInt8.random(in: 0...0xFF)) // r
-        payload.append(UInt8.random(in: 0...0xFF)) // g
-        payload.append(UInt8.random(in: 0...0xFF)) // b
-        appendRandomU16(&payload) // tab_count
-        appendRandomU16(&payload) // draft_count
-        appendRandomU16(&payload) // conflict_count
-        appendRandomU16(&payload) // running_background_count
-        payload.append(randomString8Field(maxLen: 20)) // label
-        payload.append(randomString8Field(maxLen: 15)) // icon
-    }
-    appendU16(&payload, tabCount)
-    for _ in 0..<tabCount {
-        appendRandomU32(&payload) // id
-        appendRandomU16(&payload) // workspace_id
-        payload.append(0) // kind = file
-        appendRandomU16(&payload) // flags
-        appendRandomU32(&payload) // path_hash
-        payload.append(randomString8Field(maxLen: 10)) // icon
-        payload.append(randomString16Field(maxLen: 20)) // label
-        payload.append(randomString16Field(maxLen: 30)) // path
-        appendRandomU32(&payload) // tint_color_rgb
-    }
-    var data = Data([OP_GUI_WORKSPACES])
-    appendU16(&data, UInt16(payload.count))
-    data.append(payload)
-    return data
-}
-
 /// Builds a valid gui_completion payload with random items.
 private func randomGuiCompletion() -> Data {
     let visible = Bool.random()
@@ -213,16 +171,6 @@ struct DecoderFuzzVariableLengthTests {
         }
     }
 
-    @Test("gui_workspaces with random workspaces never crashes")
-    func fuzzGuiWorkspaces() throws {
-        for _ in 0..<fuzzIterations {
-            let data = randomGuiWorkspaces()
-            let (cmd, size) = try decodeCommand(data: data, offset: 0)
-            #expect(size == data.count)
-            guard case .guiWorkspaces = cmd else { Issue.record("Expected .guiWorkspaces"); return }
-        }
-    }
-
     @Test("gui_completion with random items never crashes")
     func fuzzGuiCompletion() throws {
         for _ in 0..<fuzzIterations {
@@ -236,22 +184,6 @@ struct DecoderFuzzVariableLengthTests {
 
 @Suite("Decoder Fuzz: Truncation at Every Byte Position")
 struct DecoderFuzzTruncationTests {
-
-    @Test("gui_workspaces truncated at every position throws, never crashes")
-    func truncateGuiWorkspaces() {
-        for _ in 0..<100 {
-            let full = randomGuiWorkspaces()
-            guard full.count > 1 else { continue }
-            for cutoff in 1..<full.count {
-                let truncated = full.prefix(cutoff)
-                do {
-                    _ = try decodeCommand(data: Data(truncated), offset: 0)
-                } catch {
-                    // Expected
-                }
-            }
-        }
-    }
 
     @Test("gui_completion truncated at every position throws, never crashes")
     func truncateGuiCompletion() {

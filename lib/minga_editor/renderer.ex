@@ -18,6 +18,7 @@ defmodule MingaEditor.Renderer do
 
   alias MingaEditor.Agent.Arrival
   alias MingaEditor.RenderPipeline.Intent
+  alias MingaEditor.Renderer.RenderReceipt
   alias MingaEditor.Renderer.Submission
   alias MingaEditor.Renderer.Server, as: RendererServer
   alias MingaEditor.State, as: EditorState
@@ -238,10 +239,11 @@ defmodule MingaEditor.Renderer do
 
   # A synchronous frame runs inside the editor's own render, so a frame that armed a window for residence asks
   # the editor for its follow-up by message rather than rendering again from inside this one (#4689).
-  @spec integrate_synchronous_receipt(state(), MingaEditor.Renderer.RenderReceipt.t()) :: state()
+  @spec integrate_synchronous_receipt(state(), RenderReceipt.t()) :: state()
   defp integrate_synchronous_receipt(state, receipt) do
     if receipt.residence_promotion?, do: send(self(), :residence_promotion)
-    EditorState.integrate_synchronous_renderer_receipt(state, receipt)
+    revisions = RenderReceipt.read_buffer_revisions(receipt)
+    EditorState.integrate_synchronous_renderer_receipt(state, receipt, revisions)
   end
 
   @spec log_synchronous_error(state(), non_neg_integer(), Exception.t()) :: state()

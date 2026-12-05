@@ -28,6 +28,7 @@ defmodule Minga.RenderModel.UI.TasksDrawer do
           view_title: String.t(),
           view_lines: [String.t()],
           view_offset: non_neg_integer(),
+          key_offer: non_neg_integer(),
           prompt: String.t(),
           empty: Minga.RenderModel.UI.EmptyList.t() | nil
         }
@@ -44,6 +45,7 @@ defmodule Minga.RenderModel.UI.TasksDrawer do
             view_title: "",
             view_lines: [],
             view_offset: 0,
+            key_offer: 0,
             prompt: "",
             empty: nil
 

@@ -64,11 +64,6 @@ go/tui/internal/ui/model.go	Foreground(lipgloss.Color("#7aa2f7")).
 go/tui/internal/ui/overlay_stack.go	line := lipgloss.NewStyle().Background(lipgloss.Color("#000000")).Render(strings.Repeat(" ", w))
 # Literals below already existed on main when the pattern learned .white, .black, .gray, Color(white:, NSColor(white: and leading-dot named colours such as `return .red`; they were newly detected, not newly written.
 macos/Sources/Views/Agent/AgentPromptView.swift	.shadow(color: .black.opacity(0.2), radius: 8, y: -4)
-macos/Sources/Views/EditorChrome/WorkspaceHeaderView.swift	badge("⚠︎\(workspace.conflictCount)", help: "Workspace conflicts need resolution", color: .orange)
-macos/Sources/Views/EditorChrome/WorkspaceHeaderView.swift	badge("!", help: "Workspace needs attention", color: .red)
-macos/Sources/Views/EditorChrome/WorkspaceHeaderView.swift	badge("bg ⚠︎\(workspaceState.backgroundConflictCount)", help: "Background workspace conflicts need resolution", color: .orange)
-macos/Sources/Views/EditorChrome/WorkspaceHeaderView.swift	badge("bg !\(workspaceState.backgroundAttentionCount)", help: "Background workspaces need attention", color: .red)
-macos/Sources/Views/EditorChrome/WorkspaceHeaderView.swift	badge("bg ✕\(workspaceState.backgroundErrorCount)", help: "Background workspace agents have errors", color: .red)
 macos/Sources/Views/Extensions/ExtensionOverlayView.swift	.foregroundStyle(.white)
 macos/Sources/Views/Overlays/CompletionOverlay.swift	.shadow(color: .black.opacity(0.4), radius: 12, y: overlayContext.shadowYOffset)
 macos/Sources/Views/Overlays/FloatPopupOverlay.swift	.shadow(color: .black.opacity(0.5), radius: 16, y: 4)

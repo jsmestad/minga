@@ -627,8 +627,10 @@ defmodule MingaEditor.Agent.EventRoutingTest do
 
       assert state.workspace.agent_ui.panel.input_focused
 
-      assert TraditionalState.agent(state.shell_runtime.state).pending_approval ==
-               PendingApproval.new(self(), approval)
+      assert %PendingApproval{session_pid: session, approval: ^approval} =
+               TraditionalState.agent(state.shell_runtime.state).pending_approval
+
+      assert session == self()
 
       assert_retained_review(state, "/tmp/agent-a.ex", "a0", "a1")
       assert_retained_review(state, "/tmp/agent-b.ex", "b0", "b1")

@@ -81,6 +81,8 @@ All frontends communicate with the BEAM over the same binary protocol on stdin/s
 
 The "needs you" alert uses an out-of-band instruction with a kind and an opaque alert identity. The Editor decides when to alert: a task started needing you while the frontend reports that Minga is in the background. It withdraws the alert when the task stops needing you. The macOS app uses its bundle identity to post or remove the matching notification, and a click sends the identity back so the Editor opens the tasks drawer on that task. The terminal frontend rings its bell when the user asked for it. No conversation content crosses this notification boundary.
 
+An opted-in source launch can start a [local task handoff socket](MCP.md#hand-a-task-to-a-running-source-build) in its Editor generation. The socket admits goals to that Editor and reads its in-memory receipts. The Session reports completion for the exact provider request before starting queued work; tools and approvals go through the same owners as tasks started in the editor. The socket does not publish a network endpoint or expose the editor command interface.
+
 This isn't a workaround for a limitation. It's the whole point.
 
 ---

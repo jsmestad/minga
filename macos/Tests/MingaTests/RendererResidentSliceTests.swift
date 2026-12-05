@@ -385,6 +385,7 @@ struct RendererResidentSliceTests {
         let columns: [String]
         switch text {
         case "a界b": columns = ["a界b", "界b", "界b", "b", ""]
+        case "é🙂z": columns = ["é🙂z", "🙂z", "🙂z", "z", ""]
         case "界界abc": columns = ["界界abc", "界界abc", "界abc", "界abc", "abc", "bc", "c", ""]
         default: columns = (0...text.count).map { String(text.dropFirst($0)) }
         }

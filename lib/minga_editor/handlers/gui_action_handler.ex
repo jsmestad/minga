@@ -24,7 +24,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias Minga.LSP.Supervisor, as: LspSupervisor
   alias Minga.LSP.SyncServer, as: LspSyncServer
 
-  alias MingaEditor.Agent.DraftWorkflow
   alias MingaEditor.Agent.SemanticUI.Registry, as: SemanticUIRegistry
   alias MingaEditor.Agent.UIState
   alias MingaEditor.CompletionHandling
@@ -50,7 +49,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Viewport
   alias MingaEditor.Target
   alias MingaEditor.VimState
-  alias MingaEditor.WorkspaceWorkflow
   alias MingaEditor.Window
   alias MingaEditor.WindowFocus
 
@@ -122,6 +120,12 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
        ),
        do: MingaEditor.Agent.RetainedOutputTarget.open(state, target)
 
+  defp dispatch_action(
+         state,
+         {:agent_folder_recovery, %MingaEditor.Agent.FolderRecovery{} = target}
+       ),
+       do: MingaEditor.Agent.FolderRecovery.open(state, target)
+
   defp dispatch_action(state, {:agent_prompt_fit, window_id, generation, columns, rows}),
     do: MingaEditor.Agent.PromptInput.fit(state, window_id, generation, columns, rows)
 
@@ -177,8 +181,18 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
       else: state
   end
 
-  defp dispatch_action(state, {:tasks_drawer_action, row_id, action}),
-    do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.click(state, row_id, action)
+  defp dispatch_action(state, {:tasks_drawer_action, {:click, row_id, action}, offer}),
+    do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.click(state, row_id, action, offer)
+
+  defp dispatch_action(state, {:tasks_drawer_action, {:key, codepoint, modifiers}, offer}) do
+    case MingaEditor.FocusOwner.derive(state) do
+      %{surface: :tasks} ->
+        MingaEditor.Input.Router.route_key(state, codepoint, modifiers, offer)
+
+      _other_owner ->
+        state
+    end
+  end
 
   defp dispatch_action(state, {:diagnostics_drawer_action, offer, action}),
     do: DiagnosticsDrawerWorkflow.click(state, offer, action)
@@ -460,23 +474,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     state
   end
 
-  defp dispatch_action(state, {:execute_command, "workspace_goto_id:" <> workspace_id}) do
-    case Integer.parse(workspace_id) do
-      {id, ""} when id >= 0 ->
-        state
-        |> Commands.execute({:workspace_goto, id})
-        |> normalize_command_result()
-
-      _other ->
-        Minga.Log.warning(
-          :editor,
-          "[execute_command] invalid workspace id command: workspace_goto_id:#{workspace_id}"
-        )
-
-        state
-    end
-  end
-
   defp dispatch_action(state, {:execute_command, "undo"}),
     do: execute_history_command(state, :undo)
 
@@ -566,32 +563,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:git_fetch, panel_id}),
     do: remote_from_panel(state, panel_id, :fetch)
 
-  # Closing a workspace ends its session. Preserve its unsent composer draft first.
-  defp dispatch_action(state, {:workspace_close, owner} = action) do
-    case DraftWorkflow.before_close(state, owner) do
-      {:ok, state} ->
-        transitioned = handle_shell_gui_action(state, action)
-
-        state
-        |> WorkspaceWorkflow.persist_changes(transitioned)
-        |> MingaEditor.Agent.ConversationWorkflow.rejoin_focused()
-        |> EditorState.prune_buffer_identities()
-
-      {_refused, state} ->
-        state
-    end
-  end
-
-  defp dispatch_action(state, {:workspace_rename, _ws_id, _name} = action) do
-    transitioned = handle_shell_gui_action(state, action)
-    WorkspaceWorkflow.persist_changes(state, transitioned)
-  end
-
-  defp dispatch_action(state, {:workspace_set_icon, _ws_id, _icon} = action) do
-    transitioned = handle_shell_gui_action(state, action)
-    WorkspaceWorkflow.persist_changes(state, transitioned)
-  end
-
   defp dispatch_action(state, {:which_key_press, path, codepoint, modifiers}),
     do: MingaEditor.Input.WhichKey.press(state, path, codepoint, modifiers)
 
@@ -667,6 +638,15 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:act_menu_action, offer, action}),
     do: MingaEditor.Shell.Traditional.ActMenuWorkflow.click(state, offer, action)
+
+  defp dispatch_action(state, {:act_menu_action, offer, action, visible?}),
+    do: MingaEditor.Shell.Traditional.ActMenuWorkflow.click(state, offer, action, visible?)
+
+  defp dispatch_action(state, {:act_menu_key, offer, cp, mods, visible?}),
+    do: MingaEditor.Input.ActMenu.presented_key(state, offer, cp, mods, visible?)
+
+  defp dispatch_action(state, {:act_menu_filter_text, offer, text}),
+    do: MingaEditor.Input.ActMenu.presented_text(state, offer, text)
 
   defp dispatch_action(state, {:review_ribbon_act, window, revision, head, anchor}),
     do:
@@ -1204,20 +1184,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
       |> State.set_keymap_scope(:editor)
 
     %{state | workspace: workspace}
-  end
-
-  @spec handle_shell_gui_action(EditorState.t(), term()) :: EditorState.t()
-  defp handle_shell_gui_action(state, action) do
-    state = MingaEditor.Shell.Workflow.ensure_available(state)
-
-    {runtime, workspace} =
-      MingaEditor.Shell.Runtime.route_gui_action(
-        state.shell_runtime,
-        state.workspace,
-        action
-      )
-
-    %{state | shell_runtime: runtime, workspace: workspace}
   end
 
   # ── LSP resync helpers ─────────────────────────────────────────────

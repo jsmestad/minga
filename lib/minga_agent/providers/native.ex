@@ -278,8 +278,18 @@ defmodule MingaAgent.Providers.Native do
   # ── GenServer callbacks ─────────────────────────────────────────────────────
 
   @impl GenServer
-  @spec init(keyword()) :: {:ok, state()}
+  @spec init(keyword()) :: {:ok, state()} | {:stop, :launch_folder_changed}
   def init(opts) do
+    {selection, opts} = Keyword.pop(opts, :launch_folder)
+    requested_view = Keyword.get(opts, :project_view)
+
+    if launch_selection_changed?(selection) or launch_scope_changed?(requested_view),
+      do: {:stop, :launch_folder_changed},
+      else: initialize(opts, requested_view)
+  end
+
+  @spec initialize(keyword(), ProjectView.t() | nil) :: {:ok, state()}
+  defp initialize(opts, requested_view) do
     Process.flag(:trap_exit, true)
     linked_parent = linked_parent_pid()
     config = Keyword.get(opts, :config) || AgentConfig.resolve()
@@ -288,7 +298,6 @@ defmodule MingaAgent.Providers.Native do
     model = Keyword.get(opts, :model, config.model)
     requested_thinking = Keyword.get(opts, :thinking_level)
     selection = initial_selection!(opts, config, model, requested_thinking)
-    requested_view = Keyword.get(opts, :project_view)
     working_folder = session_working_folder(requested_view, opts)
 
     # A session without a folder uses no caller-supplied view: a view left from another start has a folder.
@@ -418,6 +427,18 @@ defmodule MingaAgent.Providers.Native do
 
     {:ok, state}
   end
+
+  @spec launch_selection_changed?(WorkingFolder.launch_selection() | nil) :: boolean()
+  defp launch_selection_changed?(nil), do: false
+
+  defp launch_selection_changed?(selection),
+    do: WorkingFolder.validate_launch(selection) == :folder_changed
+
+  @spec launch_scope_changed?(ProjectView.t() | nil) :: boolean()
+  defp launch_scope_changed?(%ProjectView{launch_folder: {_, _}} = view),
+    do: not ProjectView.active?(view)
+
+  defp launch_scope_changed?(_ordinary_view), do: false
 
   @spec native_tool_context(
           String.t(),
@@ -783,6 +804,9 @@ defmodule MingaAgent.Providers.Native do
         })
 
         {:reply, {:error, :cost_limit_reached}, state}
+
+      launch_scope_changed?(state.project_view) ->
+        {:reply, {:error, :project_mismatch}, state}
 
       true ->
         case validate_request_capabilities(state, request) do
@@ -2769,8 +2793,7 @@ defmodule MingaAgent.Providers.Native do
 
   defp tool_result_reason(meta, nil), do: meta
 
-  defp tool_result_reason(meta, :approval_timeout),
-    do: Map.put(meta, :tool_outcome_reason, :approval_timeout)
+  defp tool_result_reason(meta, reason), do: Map.put(meta, :tool_outcome_reason, reason)
 
   @spec execute_with_approval(
           loop_ctx(),
@@ -2781,8 +2804,7 @@ defmodule MingaAgent.Providers.Native do
   defp execute_with_approval(lctx, tool_call, tool_context, signal_execution) do
     case folder_refusal(lctx, tool_call.name) do
       nil -> execute_admitted(lctx, tool_call, tool_context, signal_execution)
-      # Minga declined the call; nothing went wrong, so it is recorded as declined, not as an error.
-      line -> {line, :denied, nil, false, nil}
+      line -> {line, :denied, :no_working_folder, false, nil}
     end
   end
 
@@ -2800,8 +2822,9 @@ defmodule MingaAgent.Providers.Native do
   defp tool_needs_folder?(lctx, tool_name) do
     case resolve_tool_spec(tool_name, lctx) do
       {:ok, %ToolSpec{} = spec} -> not WorkingFolder.runs_without_folder?(spec)
-      # A name with no declaration cannot be shown to stay away from files.
-      :error -> true
+      # No folder classification for an unknown name. Session rejects its missing declaration
+      # before authorization or approval.
+      :error -> false
     end
   end
 
@@ -3054,6 +3077,9 @@ defmodule MingaAgent.Providers.Native do
 
   defp format_executor_result({:ok, result}, bound),
     do: {ToolResultBound.limit(format_tool_result(result), bound), :complete, nil, false, nil}
+
+  defp format_executor_result({:error, {:tool_refused, {:no_working_folder, line}}}, bound),
+    do: {ToolResultBound.limit(line, bound), :denied, :no_working_folder, false, nil}
 
   defp format_executor_result({:error, {kind, _detail} = reason}, bound)
        when kind in [:tool_refused, :tool_denied, :hook_veto],

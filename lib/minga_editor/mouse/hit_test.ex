@@ -192,13 +192,17 @@ defmodule MingaEditor.Mouse.HitTest do
         mixed_position(state, buf, window, visible_col, params)
 
       Decorations.has_block_decorations?(decs) ->
-        display_map_or_direct_position(
-          state,
-          buf,
-          window,
-          {decs, first_line, visible_col},
-          params
-        )
+        viewport = Viewport.fit_content(window.viewport, content_w, win_h)
+
+        viewport =
+          if viewport.top == scroll_top,
+            do: viewport,
+            else: Viewport.put_top(viewport, scroll_top)
+
+        {entries, _viewport} =
+          DisplayMap.unwrapped_page({fold_map, decs}, viewport, {total_lines, text_width}, nil)
+
+        entries |> Enum.at(local_row) |> entry_position(buf, visible_col, params)
 
       true ->
         row_layout_position(buf, window, decs, visible_col, params)

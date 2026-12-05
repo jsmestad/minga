@@ -213,6 +213,13 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   defp apply_event(entry, {:todo_plan_updated, todos}, _now) when is_list(todos),
     do: %{entry | activity: Activity.set_todos(entry.activity, todos)}
 
+  defp apply_event(
+         %__MODULE__{approval: %PendingApproval{approval: approval}} = entry,
+         {:approval_pending, approval},
+         _now
+       ),
+       do: entry
+
   defp apply_event(entry, {:approval_pending, %PublicApproval{} = approval}, _now),
     do: %{entry | approval: PendingApproval.new(entry.pid, approval)}
 

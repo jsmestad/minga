@@ -153,6 +153,8 @@ defmodule MingaEditor.Remote.EventReplay do
   defp tool_reason(nil), do: {:ok, nil}
   defp tool_reason(:approval_timeout), do: {:ok, :approval_timeout}
   defp tool_reason("approval_timeout"), do: {:ok, :approval_timeout}
+  defp tool_reason(:no_working_folder), do: {:ok, :no_working_folder}
+  defp tool_reason("no_working_folder"), do: {:ok, :no_working_folder}
   defp tool_reason(_unknown), do: {:error, :invalid_tool_outcome}
 
   @spec output_payload(map()) :: {:ok, MingaAgent.Tool.Output.t() | nil} | {:error, term()}

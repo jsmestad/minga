@@ -89,20 +89,24 @@ defmodule MingaEditor.FoldMap do
   end
 
   @doc """
-  Removes the fold containing the given buffer line. Returns the updated
-  fold map. No-op if the line isn't in any fold.
+  Opens the visible fold containing the given line. Nested folds stay closed.
   """
   @spec unfold_at(t(), non_neg_integer()) :: t()
-  def unfold_at(%__MODULE__{folds: []} = fm, _line), do: fm
-
   def unfold_at(%__MODULE__{folds: folds} = fm, line) do
-    new_folds = Enum.reject(folds, &FoldRange.contains?(&1, line))
+    %{fm | folds: open_visible_fold(folds, line)}
+  end
 
-    if length(new_folds) == length(folds) do
-      fm
-    else
-      %__MODULE__{fm | folds: new_folds}
-    end
+  # Ranges are sorted by start, outermost first at the same start.
+  @spec open_visible_fold([FoldRange.t()], non_neg_integer()) :: [FoldRange.t()]
+  defp open_visible_fold([], _line), do: []
+
+  defp open_visible_fold([%FoldRange{start_line: start} | _] = folds, line) when line < start,
+    do: folds
+
+  defp open_visible_fold([%FoldRange{end_line: last} | rest], line) when line <= last, do: rest
+
+  defp open_visible_fold([fold | rest], line) do
+    [fold | open_visible_fold(rest, line)]
   end
 
   @doc """

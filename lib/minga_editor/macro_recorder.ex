@@ -1,6 +1,6 @@
 defmodule MingaEditor.MacroRecorder do
   @moduledoc """
-  Records and replays named keystroke macros.
+  Records and replays named macros containing keys and input cancellations.
 
   The `phase` carries exactly one active lifecycle, while replay can preserve a post-replay recording phase that is restored after the outermost replay returns normally.
   """
@@ -12,14 +12,15 @@ defmodule MingaEditor.MacroRecorder do
             last_register: nil
 
   @type key :: {non_neg_integer(), non_neg_integer()}
+  @type step :: key() | :cancel_pending
 
-  @type post_phase :: :idle | {:recording, String.t(), [key()]}
+  @type post_phase :: :idle | {:recording, String.t(), [step()]}
   @type phase ::
-          :idle | {:recording, String.t(), [key()]} | {:replaying, pos_integer(), post_phase()}
+          :idle | {:recording, String.t(), [step()]} | {:replaying, pos_integer(), post_phase()}
 
   @type t :: %__MODULE__{
           phase: phase(),
-          registers: %{String.t() => [key()]},
+          registers: %{String.t() => [step()]},
           last_register: String.t() | nil
         }
 
@@ -36,12 +37,12 @@ defmodule MingaEditor.MacroRecorder do
     %{rec | phase: {:recording, register, []}, last_register: register}
   end
 
-  @spec record_key(t(), key()) :: t()
-  def record_key(%__MODULE__{phase: {:recording, reg, keys}} = rec, key) do
-    %{rec | phase: {:recording, reg, [key | keys]}}
+  @spec record_step(t(), step()) :: t()
+  def record_step(%__MODULE__{phase: {:recording, reg, steps}} = rec, step) do
+    %{rec | phase: {:recording, reg, [step | steps]}}
   end
 
-  def record_key(%__MODULE__{} = rec, _key), do: rec
+  def record_step(%__MODULE__{} = rec, _step), do: rec
 
   @spec stop_recording(t()) :: t()
   def stop_recording(%__MODULE__{phase: {:recording, reg, keys}} = rec) do
@@ -58,12 +59,12 @@ defmodule MingaEditor.MacroRecorder do
 
   def stop_recording(%__MODULE__{} = rec), do: rec
 
-  @spec put_macro(t(), String.t(), [key()]) :: t()
+  @spec put_macro(t(), String.t(), [step()]) :: t()
   def put_macro(%__MODULE__{} = rec, register, keys) when is_binary(register) and is_list(keys) do
     %{rec | registers: Map.put(rec.registers, register, keys)}
   end
 
-  @spec get_macro(t(), String.t()) :: [key()] | nil
+  @spec get_macro(t(), String.t()) :: [step()] | nil
   def get_macro(%__MODULE__{registers: regs}, register) do
     Map.get(regs, register)
   end

@@ -86,11 +86,11 @@ defmodule Minga.Buffer.Persistence.LocalWriter do
           keyword()
         ) :: :ok | {:error, term()}
   defp maybe_commit(:ok, :ok, file_system, temporary, target, :replace, opts) do
-    file_system.rename(temporary, target, opts)
+    with :ok <- check_commit(opts), do: file_system.rename(temporary, target, opts)
   end
 
   defp maybe_commit(:ok, :ok, file_system, temporary, target, :exclusive_create, opts) do
-    file_system.link(temporary, target, opts)
+    with :ok <- check_commit(opts), do: file_system.link(temporary, target, opts)
   end
 
   defp maybe_commit(
@@ -125,6 +125,15 @@ defmodule Minga.Buffer.Persistence.LocalWriter do
          _opts
        ),
        do: error
+
+  @doc false
+  @spec check_commit(keyword()) :: :ok | {:error, term()}
+  def check_commit(opts) do
+    case Keyword.get(opts, :before_commit) do
+      nil -> :ok
+      check -> check.()
+    end
+  end
 
   @spec finish(:ok | {:error, term()}, :ok | {:error, term()}, String.t(), keyword()) ::
           :ok | {:error, term()}

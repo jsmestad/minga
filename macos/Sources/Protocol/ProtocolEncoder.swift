@@ -194,7 +194,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return oversizedString(message, limit: Int(UInt16.max))
         case .emptyStateActivate(let id):
             return oversizedString(id, limit: Int(UInt8.max))
-        case .tasksDrawerAction(let rowID, let action):
+        case .tasksDrawerAction(let rowID, let action, _, _):
+            guard !action.isEmpty else { return .invalidPayload("Tasks actions need a verb") }
             return oversizedString(rowID, limit: Int(UInt8.max)) ?? oversizedString(action, limit: Int(UInt8.max))
         case .diagnosticsDrawerAction(let offer, let kind, let row):
             guard offer != 0, kind <= 4, (kind == 1) == (row != 0) else {
@@ -243,6 +244,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return oversizedString(path, limit: Int(UInt16.max))
         case .agentReadRetainedOutput(let messageID, let offer):
             return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Retained output requires a tool message identity and displayed offer") : nil
+        case .agentFolderRecovery(let messageID, let offer):
+            return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Folder recovery requires a tool message identity and displayed offer") : nil
         case .agentComposerSubmit(let generation, _):
             return generation == 0 ? .invalidPayload("Agent submit requires a displayed prompt presentation") : nil
         case .agentComposerQueue(let generation, _, _, let target):
@@ -299,10 +302,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
                 return .invalidPayload("Git action requires a displayed panel and row")
             }
             return oversizedString(target.path, limit: Int(UInt16.max))
-        case .workspaceRename(_, let name):
-            return oversizedString(name, limit: Int(UInt16.max))
-        case .workspaceSetIcon(_, let icon):
-            return oversizedString(icon, limit: Int(UInt8.max))
         case .findPasteboardSearch(let text, _):
             return oversizedString(text, limit: Int(UInt16.max))
         case .configUpdate(let key, let value):
@@ -336,20 +335,22 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return toastID > 0 ? nil : .invalidPayload("Git retry requires a positive toast identity")
         case .hoverFocus(let offer):
             return offer > 0 ? nil : .invalidPayload("Hover focus requires a positive offer identity")
-        case .actMenuTarget(.fileTree(_, let itemID)), .actMenuTarget(.tasksDrawer(let itemID)):
+        case .actMenuTarget(.fileTree(_, let itemID)), .actMenuTarget(.tasksDrawer(let itemID, _)):
             return oversizedString(itemID, limit: Int(UInt16.max))
         case .actMenuTarget(.approval(let sessionID, let requestID, let toolCallID)):
             return firstOversizedString(in: [sessionID, requestID, toolCallID], limit: Int(UInt16.max))
+        case .actMenuFilterText(_, let text):
+            return oversizedString(text, limit: Int(UInt32.max) - 15)
         case .ready, .keyPress, .resize, .frontendForeground, .requestKeyframe, .frameApplied, .frameRejected,
              .windowReferenceMiss, .operationNativeResult, .nativePresentationObservation,
              .applicationQuitRequest, .applicationQuitDecision, .mouse, .editorText, .textPresentationState, .scrollBatch,
-             .hoverOpen, .pickerItemActivate,
-             .actMenuAction, .reviewRibbonAct, .actMenuTarget(.picker), .actMenuTarget(.fold),
+             .hoverOpen, .pickerItemActivate, .tasksDrawerKey,
+             .actMenuAction, .actMenuKey, .reviewRibbonAct, .actMenuTarget(.picker), .actMenuTarget(.fold),
              .fileTreeEditCancel, .fileTreeCollapseAll,
              .fileTreeRefresh, .togglePanel, .systemWillSleep,
              .systemDidWake, .powerThermalState, .commandCopy, .commandCut,
              .agentToolToggle,
-             .workspaceClose, .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
+             .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
              .chatReturnedToBottom, .scrollToLine, .scrollToVisualRank, .foldToggleAtLine, .focusWindow,
              .configQuery, .fontSizeAdjust, .searchFocus, .searchNext, .agentStartRemedy,
              .searchPrevious, .searchDismiss, .agentNotificationOpen:
@@ -417,7 +418,13 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .paste(let text): encodePasteEvent(text: text)
         case .log(let level, let message): encodeLog(level: level, message: message)
         case .emptyStateActivate(let id): encodeEmptyStateActivate(id: id)
-        case .tasksDrawerAction(let rowID, let action): encodeTasksDrawerAction(rowID: rowID, action: action)
+        case .tasksDrawerAction(let rowID, let action, let offer, let targetVisible):
+            encodeTasksDrawerAction(rowID: rowID, action: action, offer: offer, targetVisible: targetVisible)
+        case .tasksDrawerKey(let codepoint, let modifiers, let offer, let targetVisible):
+            var buf = tasksDrawerActionHeader(flags: targetVisible ? 3 : 1, offer: offer)
+            buf.append(contentsOf: [0, 0, 0, 0, modifiers])
+            writeU32(&buf, 11, codepoint)
+            writeFrame(buf)
         case .diagnosticsDrawerAction(let offer, let kind, let row):
             encodeDiagnosticsDrawerAction(offer: offer, kind: kind, row: row)
         case .quickfixDrawerAction(let offer, let kind, let row):
@@ -429,12 +436,31 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .hoverFocus(let offer): encodeHoverFocus(offer: offer)
         case .pickerQueryChanged(let generation, let editSequence, let text): encodePickerQueryChanged(generation: generation, editSeq: editSequence, text: text)
         case .pickerItemActivate(let generation, let activationID): encodePickerItemActivate(generation: generation, activationID: activationID)
-        case .actMenuAction(let offerID, let actionID):
-            var buf = Data(count: 12)
+        case .actMenuAction(let offerID, let actionID, let targetVisible):
+            var buf = Data(count: targetVisible == nil ? 12 : 13)
             buf[0] = OP_GUI_ACTION
             buf[1] = GUI_ACTION_ACT_MENU_ACTION
             writeU64(&buf, 2, offerID)
             writeU16(&buf, 10, actionID)
+            if let targetVisible { buf[12] = targetVisible ? 1 : 0 }
+            writeFrame(buf)
+        case .actMenuKey(let offerID, let codepoint, let modifiers, let targetVisible):
+            var buf = Data(count: 16)
+            buf[0] = OP_GUI_ACTION
+            buf[1] = GUI_ACTION_ACT_MENU_ACTION
+            writeU64(&buf, 2, offerID)
+            writeU32(&buf, 10, codepoint)
+            buf[14] = modifiers
+            buf[15] = targetVisible ? 1 : 0
+            writeFrame(buf)
+        case .actMenuFilterText(let offerID, let text):
+            var buf = Data(count: 15)
+            buf[0] = OP_GUI_ACTION
+            buf[1] = GUI_ACTION_ACT_MENU_ACTION
+            writeU64(&buf, 2, offerID)
+            buf[10] = 0xFF
+            writeU32(&buf, 11, UInt32(text.utf8.count))
+            buf.append(contentsOf: text.utf8)
             writeFrame(buf)
         case .actMenuTarget(let target):
             encodeActMenuTarget(target)
@@ -481,13 +507,9 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             writeFrame(buf)
         case .agentToolToggle(let messageID): encodeAgentToolToggle(messageID: messageID)
         case .agentReadRetainedOutput(let messageID, let offer):
-            var buf = Data(count: 22)
-            buf[0] = OP_GUI_ACTION
-            buf[1] = GUI_ACTION_AGENT_READ_RETAINED_OUTPUT
-            writeU32(&buf, 2, messageID)
-            writeU64(&buf, 6, offer.high)
-            writeU64(&buf, 14, offer.low)
-            writeFrame(buf)
+            encodeAgentToolOffer(action: GUI_ACTION_AGENT_READ_RETAINED_OUTPUT, messageID: messageID, high: offer.high, low: offer.low)
+        case .agentFolderRecovery(let messageID, let offer):
+            encodeAgentToolOffer(action: GUI_ACTION_AGENT_FOLDER_RECOVERY, messageID: messageID, high: offer.high, low: offer.low)
         case .agentComposerSubmit(let generation, let offer):
             var buf = Data(count: 18)
             buf[0] = OP_GUI_ACTION
@@ -564,9 +586,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .gitFetch(let panelID): encodeGitPanelAction(GUI_ACTION_GIT_FETCH, panelID: panelID)
         case .gitCommitAmend(let panelID, let message): encodeGitCommit(panelID: panelID, message: message, amend: true)
         case .gitPullAndRetry(let toastID): encodeGitPullAndRetry(toastID: toastID)
-        case .workspaceRename(let id, let name): encodeWorkspaceRename(id: id, name: name)
-        case .workspaceSetIcon(let id, let icon): encodeWorkspaceSetIcon(id: id, icon: icon)
-        case .workspaceClose(let id): encodeWorkspaceClose(id: id)
         case .spaceLeaderChord(let codepoint, let modifiers): encodeSpaceLeaderChord(codepoint: codepoint, modifiers: modifiers)
         case .whichKeyPress(let path, let codepoint, let modifiers): encodeWhichKeyPress(path: path, codepoint: codepoint, modifiers: modifiers)
         case .whichKeyBack(let path): encodeWhichKeyBack(path: path)
@@ -946,10 +965,20 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
     /// Activates a launchpad row (resume card, recent file, or action) by its
     /// semantic id. Activation is authoritative on the BEAM; the frontend only
     /// forwards the click.
-    private func encodeTasksDrawerAction(rowID: String, action: String) {
-        let row = Array(rowID.utf8)
-        let verb = Array(action.utf8)
-        var buf = Data([OP_GUI_ACTION, GUI_ACTION_TASKS_DRAWER_ACTION, UInt8(row.count)])
+    private func tasksDrawerActionHeader(flags: UInt8, offer: UInt64) -> Data {
+        var buf = Data(count: 11)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = GUI_ACTION_TASKS_DRAWER_ACTION
+        buf[2] = flags
+        writeU64(&buf, 3, offer)
+        return buf
+    }
+
+    private func encodeTasksDrawerAction(rowID: String, action: String, offer: UInt64, targetVisible: Bool) {
+        let row = rowID.utf8
+        let verb = action.utf8
+        var buf = tasksDrawerActionHeader(flags: targetVisible ? 2 : 0, offer: offer)
+        buf.append(UInt8(row.count))
         buf.append(contentsOf: row)
         buf.append(UInt8(verb.count))
         buf.append(contentsOf: verb)
@@ -1086,9 +1115,12 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             appendString16(&buf, sessionID)
             appendString16(&buf, requestID)
             appendString16(&buf, toolCallID)
-        case .tasksDrawer(let rowID):
+        case .tasksDrawer(let rowID, let offer):
             buf.append(4)
             appendString16(&buf, rowID)
+            let offset = buf.count
+            buf.append(Data(count: 8))
+            writeU64(&buf, offset, offer)
         }
         writeFrame(buf)
     }
@@ -1239,6 +1271,16 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         writeFrame(buf)
     }
 
+    private func encodeAgentToolOffer(action: UInt8, messageID: UInt32, high: UInt64, low: UInt64) {
+        var buf = Data(count: 22)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = action
+        writeU32(&buf, 2, messageID)
+        writeU64(&buf, 6, high)
+        writeU64(&buf, 14, low)
+        writeFrame(buf)
+    }
+
     /// Send a gui_action: execute_command. Layout: opcode(1) + action_type(1) + name_len(2) + name(name_len).
     ///
     /// Dispatches a named command through the BEAM's command registry.
@@ -1299,42 +1341,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf[0] = OP_GUI_ACTION
         buf[1] = GUI_ACTION_GIT_PULL_AND_RETRY
         writeU64(&buf, 2, toastID)
-        writeFrame(buf)
-    }
-
-    private func encodeWorkspaceRename(id: UInt16, name: String) {
-        let utf8 = Array(name.utf8)
-        let nameLen = utf8.count
-        var buf = Data(count: 6 + nameLen)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_WORKSPACE_RENAME
-        writeU16(&buf, 2, id)
-        writeU16(&buf, 4, UInt16(nameLen))
-        if nameLen > 0 {
-            buf.replaceSubrange(6..<(6 + nameLen), with: utf8[0..<nameLen])
-        }
-        writeFrame(buf)
-    }
-
-    private func encodeWorkspaceSetIcon(id: UInt16, icon: String) {
-        let utf8 = Array(icon.utf8)
-        let iconLen = utf8.count
-        var buf = Data(count: 5 + iconLen)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_WORKSPACE_SET_ICON
-        writeU16(&buf, 2, id)
-        buf[4] = UInt8(iconLen)
-        if iconLen > 0 {
-            buf.replaceSubrange(5..<(5 + iconLen), with: utf8[0..<iconLen])
-        }
-        writeFrame(buf)
-    }
-
-    private func encodeWorkspaceClose(id: UInt16) {
-        var buf = Data(count: 4)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_WORKSPACE_CLOSE
-        writeU16(&buf, 2, id)
         writeFrame(buf)
     }
 

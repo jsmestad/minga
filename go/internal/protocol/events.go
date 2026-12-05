@@ -321,16 +321,32 @@ func encodeString16(value string) []byte {
 	return append([]byte{byte(len(payload) >> 8), byte(len(payload))}, payload...)
 }
 
-// EncodeGUITasksDrawerAction names a tasks drawer row by its identity and what the click did on it: "select", an
-// approval key ("y", "a", "t", "n"), or "q" to close the drawer (with an empty row id).
-func EncodeGUITasksDrawerAction(rowID, action string) []byte {
+// EncodeGUITasksDrawerAction identifies a clicked row and its displayed approval, if any.
+func EncodeGUITasksDrawerAction(rowID, action string, offer uint64, targetVisible bool) []byte {
 	if len(rowID) > 255 || len(action) == 0 || len(action) > 255 {
 		return nil
 	}
-	out := []byte{generated.OPGuiAction, generated.GUIActionTasksDrawerAction, byte(len(rowID))}
+	out := make([]byte, 12, 13+len(rowID)+len(action))
+	out[0], out[1], out[11] = generated.OPGuiAction, generated.GUIActionTasksDrawerAction, byte(len(rowID))
+	if targetVisible {
+		out[2] = 2
+	}
+	binary.BigEndian.PutUint64(out[3:11], offer)
 	out = append(out, rowID...)
 	out = append(out, byte(len(action)))
 	return append(out, action...)
+}
+
+// EncodeGUITasksDrawerKey carries the raw key and the displayed offer for the BEAM to resolve.
+func EncodeGUITasksDrawerKey(codepoint uint32, modifiers byte, offer uint64, targetVisible bool) []byte {
+	packet := [16]byte{generated.OPGuiAction, generated.GUIActionTasksDrawerAction, 1}
+	if targetVisible {
+		packet[2] |= 2
+	}
+	binary.BigEndian.PutUint64(packet[3:11], offer)
+	binary.BigEndian.PutUint32(packet[11:15], codepoint)
+	packet[15] = modifiers
+	return packet[:]
 }
 
 // EncodeGUIDiagnosticsDrawerAction targets the offer the user clicked and, for a visit, its exact row.
@@ -442,6 +458,39 @@ func EncodeGUIActMenuAction(offer uint64, id uint16) []byte {
 	return packet[:]
 }
 
+func EncodeGUIBoundActMenuAction(offer uint64, id uint16, targetVisible bool) []byte {
+	packet := [13]byte{generated.OPGuiAction, generated.GUIActionActMenuAction}
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	binary.BigEndian.PutUint16(packet[10:12], id)
+	if targetVisible {
+		packet[12] = 1
+	}
+	return packet[:]
+}
+
+// EncodeGUIActMenuKey carries the raw binding with the Tasks menu that was shown.
+func EncodeGUIActMenuKey(offer uint64, cp uint32, modifiers uint8, targetVisible bool) []byte {
+	packet := [16]byte{generated.OPGuiAction, generated.GUIActionActMenuAction}
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	binary.BigEndian.PutUint32(packet[10:14], cp)
+	packet[14] = modifiers
+	if targetVisible {
+		packet[15] = 1
+	}
+	return packet[:]
+}
+
+// EncodeGUIActMenuFilterText forwards the whole text to the exact displayed filter.
+func EncodeGUIActMenuFilterText(offer uint64, text string) []byte {
+	packet := make([]byte, 15+len(text))
+	packet[0], packet[1] = generated.OPGuiAction, generated.GUIActionActMenuAction
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	packet[10] = 0xff
+	binary.BigEndian.PutUint32(packet[11:15], uint32(len(text)))
+	copy(packet[15:], text)
+	return packet
+}
+
 // EncodeGUIReviewRibbonAct names the exact authored head; the screen point is only its popup anchor.
 func EncodeGUIReviewRibbonAct(windowID uint16, revision uint64, head AuthoredGutterRegion, screenRow, screenCol uint16) []byte {
 	packet := [33]byte{generated.OPGuiAction, generated.GUIActionReviewRibbonAct}
@@ -487,10 +536,10 @@ func EncodeGUIActMenuAgentApprovalTarget(target AgentApprovalTarget) []byte {
 	return appendAgentApprovalTarget(out, target)
 }
 
-func EncodeGUIActMenuTasksTarget(id string) []byte {
-	out := make([]byte, 3, 5+len(id))
+func EncodeGUIActMenuTasksTarget(id string, offer uint64) []byte {
+	out := make([]byte, 3, 13+len(id))
 	out[0], out[1], out[2] = generated.OPGuiAction, generated.GUIActionActMenuTarget, 4
-	return appendString16(out, id)
+	return binary.BigEndian.AppendUint64(appendString16(out, id), offer)
 }
 
 func EncodeGUIAgentComposerSubmit(generation, offer uint64) []byte {
@@ -629,10 +678,19 @@ func EncodeGUIAgentToolToggle(messageID uint32) []byte {
 
 // EncodeGUIAgentReadRetainedOutput echoes the exact immutable offer on the tool card.
 func EncodeGUIAgentReadRetainedOutput(messageID uint32, offer [16]byte) []byte {
+	return encodeGUIAgentToolOffer(generated.GUIActionAgentReadRetainedOutput, messageID, offer)
+}
+
+// EncodeGUIAgentFolderRecovery echoes the exact folder recovery offer on the tool row.
+func EncodeGUIAgentFolderRecovery(messageID uint32, offer [16]byte) []byte {
+	return encodeGUIAgentToolOffer(generated.GUIActionAgentFolderRecovery, messageID, offer)
+}
+
+func encodeGUIAgentToolOffer(action byte, messageID uint32, offer [16]byte) []byte {
 	if messageID == 0 || offer == [16]byte{} {
 		return nil
 	}
-	packet := [22]byte{generated.OPGuiAction, generated.GUIActionAgentReadRetainedOutput,
+	packet := [22]byte{generated.OPGuiAction, action,
 		byte(messageID >> 24), byte(messageID >> 16), byte(messageID >> 8), byte(messageID)}
 	copy(packet[6:], offer[:])
 	return packet[:]

@@ -162,6 +162,10 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       Check.new("the composer has the keyboard, in Insert", fn model ->
         model |> assert_focus(:agent) |> assert_mode(:insert)
       end),
+      Check.new("the focused conversation does not show a missing-file placeholder", fn model ->
+        refute Enum.any?(Model.modeline_segments(model), &(&1.text == "[no file]"))
+        model
+      end),
       Check.new("messages carry their speaker: You, then Minga", fn model ->
         blocks = model.conversation.blocks
         assert Enum.take(Enum.filter(blocks, &(&1 in [:you, :minga])), 2) == [:you, :minga]
@@ -547,6 +551,38 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
             choices = Enum.map(model.ui.minibuffer.candidates, &{&1.id, &1.annotation})
             assert choices == [{"Yes", "y"}, {"No", "n / Esc"}]
             model
+          end)
+        ]
+      ),
+      Entry.built("minga.conversation.folder_recovery",
+        start: [
+          conversation: [
+            messages: [
+              {:user, "List the files here"},
+              {:tool_call,
+               MingaAgent.ToolCall.new("folder-blocked", "list_directory", %{"path" => "."})
+               |> MingaAgent.ToolCall.refuse_without_folder(
+                 "This conversation has no working folder."
+               )}
+            ]
+          ]
+        ],
+        reach: "SPC a v esc",
+        recognize: fn
+          %Model{focus: %{surface: :agent}, conversation: %{blocks: blocks}} ->
+            {:folder_recovery, "File listing stopped. This conversation has no working folder.",
+             "New conversation in folder…", "SPC a S f"} in blocks
+
+          %Model{} ->
+            false
+        end,
+        checks: [
+          Check.new("a collapsed tool lists the cause and next action together", fn model ->
+            assert {:folder_recovery,
+                    "File listing stopped. This conversation has no working folder.",
+                    "New conversation in folder…", "SPC a S f"} in model.conversation.blocks
+
+            assert_mode(model, :normal)
           end)
         ]
       ),

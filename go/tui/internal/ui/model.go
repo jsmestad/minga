@@ -57,6 +57,7 @@ type Model struct {
 	fittedBody         []string
 	zones              *zoneManager
 	presentedClick     *presentedMouseClick
+	tasksKeyboard      *tasksKeyboardPresentation
 	gitStatusHits      *gitStatusHits
 	gitHitRevision     uint64
 	reviewHitRevision  uint64
@@ -151,9 +152,11 @@ type Model struct {
 	// motion starts animations and schedules their frames; it holds the reduced-motion choice.
 	motion motionClock
 	// foldMotion is the running fold reveal, if any: a discardable presentation over the committed store.
-	foldMotion            foldMotion
-	pickerPendingInputSeq uint32
-	pickerAwaitingPaste   bool // Paste has no sequence; fence the next accepted key instead.
+	foldMotion                 foldMotion
+	completionPendingInputSeq  uint32
+	completionAwaitingSequence bool
+	pickerPendingInputSeq      uint32
+	pickerAwaitingPaste        bool // Paste has no sequence; fence the next accepted key instead.
 	// lastPickerFit is the picker row fit last sent to the BEAM, so each picker reports once and again only when its rows change.
 	lastPickerFit protocol.PickerFit
 	// transcript is the resident agent-chat transcript store (#2654). It folds
@@ -199,6 +202,7 @@ func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, get
 		viewport:                       vp,
 		zones:                          newZoneManager(),
 		presentedClick:                 &presentedMouseClick{},
+		tasksKeyboard:                  &tasksKeyboardPresentation{},
 		frames:                         renderframe.New(),
 		chrome:                         map[byte]protocol.ChromePayload{},
 		activePalette:                  bootstrapPalette(),
@@ -402,6 +406,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout = m.computeLayout()
 		m.fitOutputDrawer()
 		m.reportGridResize()
+	case presentedTasksKey:
+		m.endFoldMotionForInput(msg.key)
+		key := msg.key.Key()
+		cp, mods, ordinary := keyIdentity(key)
+		switch {
+		case msg.menu && msg.offer != 0 && ordinary:
+			m.sendSemanticInput(protocol.EncodeGUIActMenuKey(msg.offer, uint32(cp), mods, msg.targetVisible))
+		case msg.menu && msg.offer != 0 && key.Text != "":
+			m.sendSemanticInput(protocol.EncodeGUIActMenuFilterText(msg.offer, key.Text))
+		case !msg.menu && ordinary:
+			m.sendSemanticInput(protocol.EncodeGUITasksDrawerKey(uint32(cp), mods, msg.offer, msg.targetVisible))
+		}
+	case presentedTasksPaste:
+		if msg.offer != 0 && msg.text != "" {
+			m.sendSemanticInput(protocol.EncodeGUIActMenuFilterText(msg.offer, msg.text))
+		}
 	case tea.KeyPressMsg:
 		component, _ := m.focusedComponent()
 		if component == "agent_queue" || component == "act_menu" {
@@ -422,7 +442,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		if packet, handled := m.localPreviewActivationPacket(msg, component); handled {
-			m.send(packet)
+			m.sendSemanticInput(packet)
 			break
 		}
 		if chat, ok := m.agentChat(); ok && component == "agent" {
@@ -462,9 +482,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		chat, _ := m.agentChat()
 		packet, encoded := keyPacket(msg, seq, chat.DraftAttachmentOffer)
 		sent := encoded && m.send(packet)
+		if sent && (component == "completion" || m.completionInputPending()) {
+			m.previewCompletionKey(msg, packet, seq, component == "completion")
+		}
 		switch component {
-		case "completion":
-			m.previewCompletionNavigation(msg)
 		case "picker":
 			if sent {
 				m.previewPickerNavigation(packet, seq)
@@ -476,12 +497,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.PasteMsg:
 		if m.send(pastePacket(msg)) {
-			if component, _ := m.focusedComponent(); component == "picker" {
+			component, _ := m.focusedComponent()
+			if component == "completion" || m.completionInputPending() {
+				m.fenceCompletionPaste()
+			}
+			if component == "picker" {
 				m.pickerAwaitingPaste = true
 				m.localPresentation.discardIdentity(presentationPicker)
 			}
 		}
 	case tea.MouseMsg:
+		if isPromptReviewReturn(msg) {
+			claim := m.presentedClick.take()
+			if claim.claimed && claim.epoch != nil && !claim.publicationChanged() {
+				m.sendSemanticInput(claim.packet)
+			}
+			break
+		}
 		if _, motion := msg.(tea.MouseMotionMsg); motion && msg.Mouse().Button == tea.MouseNone {
 			m.modelineHoverSegment = m.modelineSegmentUnder(msg)
 		}
@@ -551,7 +583,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if hit.maskedGit {
 				if packet, _ := m.overlayMousePacket(msg); packet != nil {
-					m.send(packet)
+					m.sendSemanticInput(packet)
 				}
 				break // Covered Git cells do not fall through to the editor.
 			}
@@ -601,7 +633,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				if packet, ok := m.semanticMousePacket(msg); ok {
 					if packet != nil {
-						m.send(packet)
+						m.sendSemanticInput(packet)
 					}
 				} else if updated, packet, handled := m.handleEditorTextMouse(msg); handled {
 					m = updated
@@ -831,8 +863,7 @@ func (m Model) View() tea.View {
 		// leaving a blank screen (ticket #2237).
 		content = m.protocolErrorView()
 	} else {
-		parts := m.headerLines()[:m.layout.header.Height]
-		chrome := len(parts)
+		parts := make([]string, 0, m.height)
 		body, bodyFitted := m.viewportFittedBody()
 		if m.layout.body.Height > 0 {
 			if bodyFitted {
@@ -850,7 +881,7 @@ func (m Model) View() tea.View {
 		footer := m.footerLines()[:m.layout.footer.Height]
 		parts = append(parts, footer...)
 		// Lines that all fill the terminal width join as JoinVertical would join them, and fill every cell of the frame.
-		if bodyFitted && len(parts) == m.height && fillsWidth(parts[:chrome], m.width) && fillsWidth(footer, m.width) {
+		if bodyFitted && len(parts) == m.height && fillsWidth(footer, m.width) {
 			content = m.zones.Scan(strings.Join(parts, "\n"))
 			coversFrame = true
 		} else {
@@ -916,6 +947,10 @@ func (m Model) View() tea.View {
 		view.ForegroundColor = m.palette().Text()
 	}
 	view.OnMouse = onMouse
+	view.KeyboardEnhancements.ReportEventTypes = true
+	if binding := m.tasksKeyboardForView(paintedMenu); binding != nil {
+		view.InputBinding = binding.binding
+	}
 	if paintedMenu.offer != 0 {
 		return view // The modal presents its committed filter; no caret behind it.
 	}

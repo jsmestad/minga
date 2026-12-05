@@ -25,6 +25,8 @@ const (
 	tasksDrawerRowFlagLast     = 0x01
 	tasksDrawerRowFlagSelected = 0x02
 	tasksDrawerCloseZone       = "tasks-drawer-close"
+	tasksDrawerWitnessZone     = "tasks-drawer-visible-request"
+	tasksStopWitnessZone       = "tasks-drawer-visible-stop"
 	tasksDrawerLayerZ          = 2
 )
 
@@ -42,6 +44,81 @@ func (m Model) tasksDrawer() (generated.GuiTasksDrawerFields, bool) {
 		return generated.GuiTasksDrawerFields{}, false
 	}
 	return payload.TasksDrawer, true
+}
+
+// A key acquired by the terminal belongs to the drawer that was flushed when its bytes arrived, not to a later model.
+type presentedTasksKey struct {
+	key           tea.KeyPressMsg
+	offer         uint64
+	menu          bool
+	targetVisible bool
+}
+
+type presentedTasksPaste struct {
+	offer uint64
+	text  string
+}
+
+type tasksKeyboardBinding struct {
+	offer         uint64
+	menu          bool
+	targetVisible bool
+	binding       *tea.InputBinding
+}
+
+// The event loop reuses the binding across paints with the same origin and offer.
+type tasksKeyboardPresentation struct {
+	current *tasksKeyboardBinding
+}
+
+func (b *tasksKeyboardBinding) capture(key tea.KeyPressMsg) tea.Msg {
+	if key.Key().IsRepeat {
+		if b.menu {
+			return presentedTasksKey{key: key, offer: b.offer, menu: true}
+		}
+		return presentedTasksKey{key: key}
+	}
+	return presentedTasksKey{key: key, offer: b.offer, menu: b.menu, targetVisible: b.targetVisible}
+}
+
+func (b *tasksKeyboardBinding) capturePaste(paste tea.PasteMsg) tea.Msg {
+	if b.menu {
+		return presentedTasksPaste{offer: b.offer, text: paste.Content}
+	}
+	return presentedTasksPaste{}
+}
+
+func (m Model) tasksKeyboardForView(paintedMenu actMenuPresentation) *tasksKeyboardBinding {
+	component, _ := m.focusedComponent()
+	menu := m.actMenu()
+	menuOwns := component == "act_menu" && menu.Visible == 1 && menu.BoundKeys == 1
+	if m.protocolError != "" || (component != "tasks_drawer" && !menuOwns) {
+		m.tasksKeyboard.current = nil
+		return nil
+	}
+	var offer uint64
+	var targetVisible bool
+	if menuOwns {
+		if paintedMenu.box.Height > 0 {
+			offer = paintedMenu.offer
+			targetVisible = paintedMenu.targetVisible
+		}
+	} else if drawer, visible := m.tasksDrawer(); visible && drawer.Focused != 0 && m.layout.drawer.Height > 0 {
+		offer = drawer.KeyOffer
+		if drawer.Prompt != "" {
+			targetVisible = m.zones.Get(tasksStopWitnessZone) != nil
+		} else {
+			targetVisible = offer != 0 && m.zones.Get(tasksDrawerWitnessZone) != nil
+		}
+	}
+	if current := m.tasksKeyboard.current; current != nil && current.offer == offer &&
+		current.menu == menuOwns && current.targetVisible == targetVisible {
+		return current
+	}
+	next := &tasksKeyboardBinding{offer: offer, menu: menuOwns, targetVisible: targetVisible}
+	next.binding = tea.NewInputBinding(next.capture, next.capturePaste)
+	m.tasksKeyboard.current = next
+	return next
 }
 
 // tasksDrawerLayer paints the drawer in its reserved rows. Like the timeline it is persistent chrome, not a popup.
@@ -80,7 +157,12 @@ func (m Model) tasksDrawerBody(drawer generated.GuiTasksDrawerFields, width, hei
 	prompt := ""
 	if drawer.Prompt != "" && height > 0 {
 		bodyHeight--
-		prompt = padTo(lipgloss.NewStyle().Background(p.Surface()).Foreground(p.Role(generated.ColorRoleNeedsYou)).Bold(true).Render(gap(listRowGlyphToTitle)+clipText(sanitizeTerminalText(drawer.Prompt), max(width-listRowGlyphToTitle.cols(), 1))), width, surface)
+		promptWidth := max(width-listRowGlyphToTitle.cols(), 0)
+		label := sanitizeTerminalText(drawer.Prompt)
+		prompt = padTo(lipgloss.NewStyle().Background(p.Surface()).Foreground(p.Role(generated.ColorRoleNeedsYou)).Bold(true).Render(gap(listRowGlyphToTitle)+clipText(label, promptWidth)), width, surface)
+		if displayWidth(label) <= promptWidth {
+			prompt = m.zones.Mark(tasksStopWitnessZone, prompt)
+		}
 	}
 	var lines []string
 	switch {
@@ -152,7 +234,20 @@ func (m Model) tasksDrawerViewLines(drawer generated.GuiTasksDrawerFields, width
 	base := lipgloss.NewStyle().Background(p.Surface())
 	inset := base.Render(gap(listRowGlyphToTitle))
 	budget := max(width-listRowGlyphToTitle.cols()-listRowTrailingInset.cols(), 1)
-	lines := []string{padTo(inset+drawerTitleText.style(p).Background(p.Surface()).Render(clipWithEllipsis(sanitizeTerminalText(drawer.ViewTitle), budget)), width, base)}
+	label := []string{sanitizeTerminalText(drawer.ViewTitle)}
+	if drawer.View == tasksDrawerViewDiff && drawer.ViewTitle != "" {
+		label = requestLabelLines(drawer.ViewTitle, budget)
+	}
+	lines := make([]string, 0, min(len(label), height))
+	complete := len(label) <= height
+	for index, part := range takeLines(label, height) {
+		complete = complete && displayWidth(part) <= budget
+		title := padTo(inset+drawerTitleText.style(p).Background(p.Surface()).Render(clipWithEllipsis(part, budget)), width, base)
+		if drawer.View == tasksDrawerViewDiff && complete && index == len(label)-1 && part != "" {
+			title = m.zones.Mark(tasksDrawerWitnessZone, title)
+		}
+		lines = append(lines, title)
+	}
 	start := min(int(drawer.ViewOffset), len(drawer.ViewLines))
 	for _, line := range drawer.ViewLines[start:] {
 		if len(lines) >= height {
@@ -245,9 +340,20 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 	// The expanded row's lines carry the same selection edge as its first line.
 	detailLead := edge + base.Render(strings.Repeat(" ", max(lipgloss.Width(lead)-lipgloss.Width(edge), 0)))
 	detailBudget := max(width-lipgloss.Width(detailLead)-listRowTrailingInset.cols(), 1)
-	for _, line := range row.Detail {
-		content := detailLead + text.Render(clipWithEllipsis(sanitizeTerminalText(line.Text), detailBudget))
-		lines = append(lines, padTo(content, width, base))
+	for index, line := range row.Detail {
+		label := []string{sanitizeTerminalText(line.Text)}
+		approval := index == 0 && row.ApprovalOffer != 0 && line.Text != ""
+		if approval {
+			label = requestLabelLines(line.Text, detailBudget)
+		}
+		for partIndex, part := range label {
+			approval = approval && displayWidth(part) <= detailBudget
+			content := padTo(detailLead+text.Render(clipWithEllipsis(part, detailBudget)), width, base)
+			if approval && partIndex == len(label)-1 {
+				content = m.zones.Mark(tasksDrawerWitnessZone, content)
+			}
+			lines = append(lines, content)
+		}
 	}
 	// Answers that do not fit on one line wrap onto the next, so every answer stays visible and clickable.
 	for actions := row.Actions; len(actions) > 0; {
@@ -387,37 +493,69 @@ func (b tasksDrawerBox) renderSides(outer int, body []string) []string {
 	return lines
 }
 
-// tasksDrawerMousePacket turns a click in the drawer into tasks_drawer_action: an action names its row and key, a row
-// selects itself, an empty state's next step runs its command, the close hint closes the drawer, and any other cell
-// gives the drawer the keyboard.
-func (m Model) tasksDrawerMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	drawer, ok := m.tasksDrawer()
-	if !ok {
-		return nil, false
+// The terminal renderer may lag the committed model. Resolve clicks using the
+// cells and request offers of the View it actually flushed.
+func (m Model) presentedTasksHandler(layers []*lipgloss.Layer) (func(tea.MouseClickMsg), uint64) {
+	drawer, visible := m.tasksDrawer()
+	rect := m.layout.drawer
+	if !visible || rect.Width == 0 || rect.Height == 0 {
+		return nil, 0
 	}
-	if zone := m.zones.Get(tasksDrawerCloseZone); zone != nil && zone.InBounds(msg) {
-		return protocol.EncodeGUITasksDrawerAction("", "q"), true
+
+	type target struct {
+		box               uiRect
+		row, key, command string
+		offer             uint64
+		targetVisible     bool
 	}
-	for _, row := range drawer.Rows {
-		for _, action := range row.Actions {
-			if zone := m.zones.Get(zoneIDTasksDrawerAction(row.ID, action.Key)); zone != nil && zone.InBounds(msg) {
-				return protocol.EncodeGUITasksDrawerAction(row.ID, action.Key), true
+	var hits []target
+	var stamp uint64
+	add := func(zoneID string, hit target) {
+		if zone := m.zones.Get(zoneID); zone != nil {
+			hit.box = actMenuZoneRect(zone)
+			hits = append(hits, hit)
+			stamp = stamp*31 + hit.offer*2 + uint64(boolCell(hit.targetVisible))
+		}
+	}
+	add(tasksDrawerCloseZone, target{key: "q"})
+	if drawer.View == tasksDrawerViewList {
+		for _, row := range drawer.Rows {
+			targetVisible := row.ApprovalOffer != 0 && drawer.Prompt == "" && m.zones.Get(tasksDrawerWitnessZone) != nil
+			for _, action := range row.Actions {
+				add(zoneIDTasksDrawerAction(row.ID, action.Key), target{row: row.ID, key: action.Key, offer: row.ApprovalOffer, targetVisible: targetVisible})
+			}
+			add(zoneIDTasksDrawerRow(row.ID), target{row: row.ID, key: "select"})
+		}
+		if drawer.HasEmpty != 0 {
+			for index, action := range drawer.Empty.Actions {
+				add(zoneIDTasksDrawerEmptyAction(index), target{command: action.ID})
 			}
 		}
 	}
-	for _, row := range drawer.Rows {
-		if zone := m.zones.Get(zoneIDTasksDrawerRow(row.ID)); zone != nil && zone.InBounds(msg) {
-			return protocol.EncodeGUITasksDrawerAction(row.ID, "select"), true
+	claim := m.presentedClick
+	return func(click tea.MouseClickMsg) {
+		if !rect.Contains(click.X, click.Y) {
+			return
 		}
-	}
-	if drawer.HasEmpty != 0 {
-		for index, action := range drawer.Empty.Actions {
-			if zone := m.zones.Get(zoneIDTasksDrawerEmptyAction(index)); zone != nil && zone.InBounds(msg) {
-				return protocol.EncodeGUIExecuteCommand(action.ID), true
+		for _, layer := range layers {
+			box := uiRect{X: layer.GetX(), Y: layer.GetY(), Width: layer.Width(), Height: layer.Height()}
+			if layer.GetZ() > tasksDrawerLayerZ && box.Contains(click.X, click.Y) {
+				return
 			}
 		}
-	}
-	return protocol.EncodeGUITasksDrawerAction("", "focus"), true
+		claim.claimed = true
+		for _, hit := range hits {
+			if hit.box.Contains(click.X, click.Y) {
+				if hit.command != "" {
+					claim.packet = protocol.EncodeGUIExecuteCommand(hit.command)
+				} else {
+					claim.packet = protocol.EncodeGUITasksDrawerAction(hit.row, hit.key, hit.offer, hit.targetVisible)
+				}
+				return
+			}
+		}
+		claim.packet = protocol.EncodeGUITasksDrawerAction("", "focus", 0, false)
+	}, stamp
 }
 
 func (m Model) appendTasksActMenuHits(hits []actMenuChromeHit) []actMenuChromeHit {
@@ -427,19 +565,27 @@ func (m Model) appendTasksActMenuHits(hits []actMenuChromeHit) []actMenuChromeHi
 	}
 	for _, row := range drawer.Rows {
 		state, ok := generated.SpineStateFromWire(row.State)
-		if row.ID == "" || !ok || state != generated.StateNeedsYou || len(row.Actions) == 0 {
+		if row.ID == "" || !ok || state != generated.StateNeedsYou {
 			continue
 		}
 		if zone := m.zones.Get(zoneIDTasksDrawerRow(row.ID)); zone != nil {
-			hits = append(hits, actMenuChromeHit{box: actMenuZoneRect(zone), kind: actMenuTargetTask, key: row.ID})
+			hits = append(hits, actMenuChromeHit{box: actMenuZoneRect(zone), kind: actMenuTargetTask, key: row.ID, offer: row.ApprovalOffer})
 		}
 		for _, action := range row.Actions {
 			if zone := m.zones.Get(zoneIDTasksDrawerAction(row.ID, action.Key)); zone != nil {
-				hits = append(hits, actMenuChromeHit{box: actMenuZoneRect(zone), kind: actMenuTargetTask, key: row.ID})
+				hits = append(hits, actMenuChromeHit{box: actMenuZoneRect(zone), kind: actMenuTargetTask, key: row.ID, offer: row.ApprovalOffer})
 			}
 		}
 	}
 	return hits
+}
+
+// A hard wrap preserves every character, including within a path or shell argument.
+func requestLabelLines(label string, width int) []string {
+	if sanitizeTerminalText(label) != label {
+		label = strconv.QuoteToGraphic(label)
+	}
+	return strings.Split(ansi.Hardwrap(label, width, true), "\n")
 }
 
 func padTo(line string, width int, style lipgloss.Style) string {

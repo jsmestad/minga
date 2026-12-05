@@ -2,6 +2,28 @@
 
 Minga can attach multiple Model Context Protocol (MCP) servers to each native agent session. This is useful when your workflow spans separate local tools for files, GitHub, Linear, browsers, databases, or internal systems, and you want those tools to appear next to Minga's built-in file, shell, git, and LSP tools.
 
+## Hand a task to a running source build
+
+To keep editing while another local harness supplies the goal, opt in when you launch Minga from source on macOS or in a Go terminal. For example, from the Minga checkout:
+
+```sh
+MINGA_TASK_MCP=1 bin/minga +gui /absolute/path/to/project
+# Or, in a terminal:
+MINGA_TASK_MCP=1 bin/minga-go /absolute/path/to/project
+```
+
+Minga reports a **Task MCP descriptor** path in Messages. Configure the other harness to launch `scripts/minga-task-mcp --checkout /absolute/path/to/project --descriptor /absolute/path/from/minga.json` over stdio. Use the project root, not its source file or the path to a different Minga build. The descriptor is private to your OS account and names just that launch. Give the path only to a local harness you trust to start work and read the results; do not share the file or its contents.
+
+`submit_task` takes a `goal` and a caller-generated UUID, `submission_id`. Keep that UUID if you need to check whether the same goal already started. `read_task` takes the returned `handle`. When it says `needs_you`, open Tasks in Minga to see what is waiting. The harness cannot answer an approval, resume a task, execute a tool directly, or send an editor command. Tool calls by the task still follow Minga's normal policy.
+
+Disconnecting does not cancel work. `submission_expired` means that queued submission did not start. `submission_unknown` means the reply was lost and the task may have started. To reconcile, explicitly send the **same UUID and goal** to the **same launch** while the receipt is retained; the bridge never retries for you. A new UUID can create a second task.
+
+Receipts do not follow later turns. The text is limited to 16 KiB, and `truncated` says when the receipt omitted text. A completed receipt separates the model's `result`, `observed_tools` text and `observed_checks`. Check counts and up to 32 foreground shell outcomes and exit codes come from the processes that ran, not from model prose or a clipped preview. An empty check list is not a pass.
+
+Each launch retains up to 32 pending and 128 settled receipts. There is a separate limit of 160 live externally started conversations. A finished turn still occupies a conversation slot until the session and its running work stop; nothing is stopped to make room, and ordinary editor starts do not use these slots. Minga reports unknown or expired handles rather than starting the work again. Quitting the editor removes access to that launch.
+
+The rest of this page describes the opposite direction: Minga using tools from a server you configure.
+
 ## Configure stdio servers
 
 Set `:agent_mcp_servers` in your Minga config. The value is a list of maps. Each map has a stable display name, launch command, optional args, optional environment variables, and an optional `enabled` flag.

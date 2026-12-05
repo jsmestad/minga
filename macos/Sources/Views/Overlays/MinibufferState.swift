@@ -62,6 +62,22 @@ public final class MinibufferState {
     /// changed length (e.g., delete one char then type one char).
     public var inputVersion: Int = 0
 
+    private var presentedReviewGeneration: UInt32 = 0
+
+    /// Marks the exact Confirm control after it enters the SwiftUI view tree.
+    func presentReview(_ offeredGeneration: UInt32) {
+        if visible, generation == offeredGeneration {
+            presentedReviewGeneration = offeredGeneration
+        }
+    }
+
+    /// Return may activate the same offer that a pointer can click, not a prompt still waiting to appear.
+    public var presentedReview: UInt32? {
+        guard visible, generation != 0, generation == presentedReviewGeneration,
+              candidates.contains(where: { $0.itemID == "Confirm" }) else { return nil }
+        return generation
+    }
+
     /// Whether the current mode accepts text input (shows a cursor).
     public var isInputMode: Bool {
         mode.acceptsTextInput

@@ -2,44 +2,6 @@ package protocol
 
 import "github.com/getminga/minga/go/internal/generated"
 
-type WorkspaceBar struct {
-	Version  byte
-	ActiveID uint16
-	Mode     byte
-	Flags    byte
-	Spaces   []Workspace
-	Tabs     []WorkspaceTab
-}
-
-type Workspace struct {
-	ID              uint16
-	Kind            byte
-	Status          byte
-	Flags           uint16
-	Color           uint32
-	TabCount        uint16
-	DraftCount      uint16
-	ConflictCount   uint16
-	BackgroundCount uint16
-	Label           string
-	Icon            string
-	Active          bool
-	Attention       bool
-	Closeable       bool
-}
-
-type WorkspaceTab struct {
-	ID          uint32
-	WorkspaceID uint16
-	Kind        byte
-	Flags       uint16
-	PathHash    uint32
-	Icon        string
-	Label       string
-	Path        string
-	Tint        uint32
-}
-
 type Minibuffer struct {
 	Visible       bool
 	Mode          byte
@@ -578,6 +540,14 @@ type AgentChatMessage struct {
 	State byte
 
 	RetainedOutputOffer [16]byte
+	FolderRecovery      *AgentFolderRecovery
+}
+
+// AgentFolderRecovery is the BEAM-authored action on a folder-blocked tool.
+type AgentFolderRecovery struct {
+	Offer   [16]byte
+	Label   string
+	KeyHint string
 }
 
 // AgentMarkdownBlock is a BEAM-authored semantic markdown block. Renderers must not infer block/card structure from styled-run flags.

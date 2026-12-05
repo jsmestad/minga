@@ -107,6 +107,54 @@ func TestPromptChoicesFitUnequalLabels(t *testing.T) {
 	}
 }
 
+func TestFolderReviewShowsPathEndsAndAcceptsOnlyTheFlushedChoice(t *testing.T) {
+	for _, width := range []int{20, 35, 40, 76} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			out := make(chan []byte, 16)
+			model := New(uint16(width), 12, out)
+			filter := NewInputFilter()
+			unreviewed := model.View()
+			mini := promptChoiceFixture(102)
+			mini.Prompt = "Confirm working folder: "
+			mini.Input = `"/leading/` + strings.Repeat("long-directory-name/", 18) + `folder"`
+			mini.CursorPos = uint16(len(mini.Input))
+			mini.Items[0].ID, mini.Items[0].Label = "Confirm", "Confirm"
+			enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+			if got := renderPromptChoiceFixture(&model, mini); !strings.Contains(got, `folder"`) {
+				t.Fatalf("the path suffix is hidden: %q", got)
+			}
+			reviewed := model.View()
+			updateFromPublishedView(model, unreviewed, filter.Filter(model, enter))
+			if packets := drainOutboundPackets(out); len(packets) != 0 {
+				t.Fatalf("unflushed Confirm accepted Return: %x", packets)
+			}
+			repeated := enter
+			repeated.IsRepeat = true
+			if filtered := filter.Filter(model, repeated); filtered != nil {
+				t.Fatal("a held Enter was allowed to accept folder review")
+			}
+			previous := mini.Generation
+			mini.Generation++
+			mini.CursorPos = 0
+			if got := renderPromptChoiceFixture(&model, mini); !strings.Contains(got, `"/leading/`) {
+				t.Fatalf("moving to the start did not expose the prefix: %q", got)
+			}
+			updateFromPublishedView(model, reviewed, filter.Filter(model, enter))
+			packets := drainOutboundPackets(out)
+			if width == 20 {
+				if len(packets) != 0 || strings.Contains(ansi.Strip(reviewed.Content), "[Confirm]") {
+					t.Fatalf("a review without room for its path accepted Return: %x", packets)
+				}
+				return
+			}
+			want := protocol.EncodeGUISemanticItemActivate(4, 1, previous, []byte("Confirm"))
+			if len(packets) != 1 || !bytes.Equal(packets[0], want) {
+				t.Fatalf("Return sent %x, want the exact flushed offer %x", packets, want)
+			}
+		})
+	}
+}
+
 func TestPromptChoiceZonesCannotRetargetIdenticalReplacementBeforeRedraw(t *testing.T) {
 	model := New(80, 12, nil)
 	original := promptChoiceFixture(71)

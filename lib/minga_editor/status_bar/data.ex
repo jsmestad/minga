@@ -23,7 +23,6 @@ defmodule MingaEditor.StatusBar.Data do
   alias Minga.RenderModel.UI.StatusBar.Indent, as: StatusIndent
   alias Minga.RenderModel.UI.StatusBar.Language, as: StatusLanguage
   alias Minga.RenderModel.UI.StatusBar.Selection, as: StatusSelection
-  alias Minga.RenderModel.UI.StatusBar.Workspace, as: StatusWorkspace
   alias Minga.Session.ReviewIndex
   alias MingaAgent.Session.ConnectionSnapshot
   alias MingaAgent.Session.ConnectionTarget
@@ -35,7 +34,6 @@ defmodule MingaEditor.StatusBar.Data do
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.Editing
   alias MingaEditor.RenderPipeline.WorkspaceIntent
-  alias MingaEditor.Session.ChromeState
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.Shell.Traditional.Notice
@@ -150,8 +148,6 @@ defmodule MingaEditor.StatusBar.Data do
     agent = agent_state(state)
     agent_status = agent_session_status(state)
     background = background_subagent_summary(state)
-    chrome_state = ChromeState.from_editor_state(state, include_tabs?: false)
-    workspace = workspace_modeline_summary(chrome_state)
 
     %Common{
       status: %SemanticStatusData{
@@ -192,7 +188,6 @@ defmodule MingaEditor.StatusBar.Data do
       # workspace, not only from the live cache.
       agent_theme_colors: if(agent_status, do: Theme.agent_theme(theme(state)), else: nil),
       git_degraded: git_degraded?,
-      workspace: workspace,
       merge_conflict_count: merge_conflict_count(buf),
       plan_limit: plan_limit(state),
       needs_you_count: needs_you_count(state, agent_status),
@@ -493,7 +488,7 @@ defmodule MingaEditor.StatusBar.Data do
     panel = state.workspace.agent_ui.panel
     queue_focused? = state.workspace.keymap_scope == :queue
     buf = state.workspace.buffers.active
-    filename = if buf, do: buf_display_name(buf), else: "[no file]"
+    filename = if buf, do: buf_display_name(buf), else: ""
 
     %__MODULE__{
       common:
@@ -654,9 +649,6 @@ defmodule MingaEditor.StatusBar.Data do
   @spec data_to_modeline_data(Common.t()) ::
           MingaEditor.Shell.Traditional.Modeline.modeline_data()
   defp data_to_modeline_data(%Common{status: %SemanticStatusData{} = status} = common) do
-    workspace =
-      common.workspace || %StatusWorkspace{id: 0, kind: :manual, label: "Files", icon: ""}
-
     selection_info = modeline_selection_info(status.selection)
 
     %{
@@ -687,9 +679,6 @@ defmodule MingaEditor.StatusBar.Data do
       selection_info: selection_info,
       background_subagent_count: status.agent.background_count,
       active_background_subagent_label: status.agent.background_label,
-      workspace_label: workspace.label,
-      workspace_draft_count: workspace.draft_count,
-      workspace_conflict_count: workspace.conflict_count,
       merge_conflict_count: common.merge_conflict_count,
       plan_limit: common.plan_limit,
       needs_you_count: common.needs_you_count,
@@ -737,33 +726,6 @@ defmodule MingaEditor.StatusBar.Data do
   @spec active_needs_you(atom() | nil) :: 0 | 1
   defp active_needs_you(agent_status) do
     if Minga.Design.Tokens.agent_status_state(agent_status) == :needs_you, do: 1, else: 0
-  end
-
-  @spec workspace_modeline_summary(ChromeState.t()) :: StatusWorkspace.t() | nil
-  defp workspace_modeline_summary(%ChromeState{} = chrome_state) do
-    chrome_state.workspaces
-    |> Enum.find(fn workspace -> workspace.id == chrome_state.active_workspace_id end)
-    |> workspace_model(chrome_state)
-  end
-
-  @spec workspace_model(ChromeState.WorkspaceSummary.t() | nil, ChromeState.t()) ::
-          StatusWorkspace.t() | nil
-  defp workspace_model(nil, _chrome_state), do: nil
-
-  defp workspace_model(%ChromeState.WorkspaceSummary{} = workspace, %ChromeState{} = chrome_state) do
-    %StatusWorkspace{
-      id: workspace.id,
-      kind: workspace.kind,
-      label: workspace.label,
-      icon: workspace.icon,
-      status: workspace.status,
-      attention_count: chrome_state.attention_count,
-      draft_count: chrome_state.draft_count,
-      conflict_count: chrome_state.conflict_count,
-      running_background_count: workspace.running_background_count,
-      closeable?: workspace.closeable?,
-      attention?: workspace.attention?
-    }
   end
 
   @spec background_subagent_summary(EditorState.t() | map()) :: %{

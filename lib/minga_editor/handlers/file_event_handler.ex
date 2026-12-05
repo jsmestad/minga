@@ -236,10 +236,11 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   defp handle_buffer_changed(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
     state = GuiSearchWorkflow.buffer_changed(state, event)
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
-    {state, folds_moved?} = move_folds(state, event)
+
+    {state, window_anchors_moved?} = move_window_anchors(state, event)
     {state, fold_ranges_moved?} = move_line_highlights(state, event)
 
-    if folds_moved? or fold_ranges_moved? or redraw_shown_buffer?(state, event) or
+    if window_anchors_moved? or fold_ranges_moved? or redraw_shown_buffer?(state, event) or
          FileTreeFreshness.buffer_under_tree?(state, buffer) do
       {state, [{:render, 16}]}
     else
@@ -247,13 +248,10 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     end
   end
 
-  # Folds are stored as line numbers, so an edit that adds or removes lines has to move them. A frame follows
-  # for any writer: the frame the user's own command drew may have been built before this event arrived.
-  # A change with no delta (a replaced document, a batch, an undo too large to describe) moves nothing; its folds
-  # wait for the next parse.
-  @spec move_folds(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
+  # A frame follows when a window's anchors move: the user's own command may have drawn before this event.
+  @spec move_window_anchors(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
           {EditorState.t(), boolean()}
-  defp move_folds(state, %Minga.Events.BufferChangedEvent{} = event) do
+  defp move_window_anchors(state, %Minga.Events.BufferChangedEvent{} = event) do
     windows = state.workspace.windows
 
     case MingaEditor.State.Windows.apply_buffer_change(windows, event) do

@@ -3,6 +3,7 @@ defmodule MingaEditor.Shell.Traditional.WhichKeyWorkflow do
 
   alias Minga.Mode.State, as: ModeState
   alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.ModalOverlay
   alias MingaEditor.State.WhichKey
@@ -25,6 +26,10 @@ defmodule MingaEditor.Shell.Traditional.WhichKeyWorkflow do
 
   def begin(state, node, prefix_keys, owner) do
     cancel_timer(state.shell_runtime.state.whichkey.timer)
+
+    # Starting a leader replaces a partial Agent chord; dismissing the panel
+    # or completing the new chord must not resume it.
+    state = if owner == :leader, do: Workflow.clear_agent_prefix(state), else: state
 
     state =
       state
@@ -130,13 +135,14 @@ defmodule MingaEditor.Shell.Traditional.WhichKeyWorkflow do
     update_shell_state(state, &ShellState.dismiss_whichkey/1)
   end
 
-  @doc "Abandons the pending key sequence when the pointer takes over."
+  @doc "Abandons which-key and pending sequences when Escape or the pointer takes over."
   @spec abandon_sequence(EditorState.t()) :: EditorState.t()
   def abandon_sequence(%{shell_runtime: %{state: %ShellState{whichkey: %{node: node}}}} = state)
       when node != nil do
     state
     |> dismiss()
     |> MingaEditor.Editing.update_mode_state(&Minga.Mode.cancel_leader/1)
+    |> Workflow.clear_agent_prefix()
   end
 
   def abandon_sequence(state), do: state

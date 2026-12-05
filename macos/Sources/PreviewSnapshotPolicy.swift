@@ -4,7 +4,7 @@ import Foundation
 
 /// Shared policy for preview screenshots and snapshot-fixture layout.
 enum PreviewSnapshotPolicy {
-    private static let fullShellViews: Set<String> = ["EditorChromeView", "AgentChromeView", "AgentWorkspaceChromeView", "WorkspaceChromeView", "WorkspaceEmptyChromeView", "WorkspaceLongNameChromeView", "DiagnosticsEditorView", "InsertModeEditorView", "HoverEditorView", "SignatureHelpEditorView"]
+    private static let fullShellViews: Set<String> = ["EditorChromeView", "AgentChromeView", "AgentWorkspaceChromeView", "DiagnosticsEditorView", "InsertModeEditorView", "HoverEditorView", "SignatureHelpEditorView"]
     private static let renderedWindowViews = fullShellViews.union([
         "AgentChatView", "AgentChatStreaming", "AgentChatApproval",
         "AgentChatError", "AgentChatCompletion", "AgentChatSummary"
@@ -40,8 +40,6 @@ enum PreviewSnapshotPolicy {
         case "AgentChromeView", "AgentWorkspaceChromeView":
             CGSize(width: (try? agentWidth(ProcessInfo.processInfo.environment["PREVIEW_AGENT_WIDTH"])) ?? 1200, height: 704)
         case "EditorChromeView", "InsertModeEditorView", "HoverEditorView", "SignatureHelpEditorView": CGSize(width: 1200, height: 704)
-        case "WorkspaceChromeView", "WorkspaceEmptyChromeView": CGSize(width: 1280, height: 800)
-        case "WorkspaceLongNameChromeView": CGSize(width: 800, height: 600)
         case "GitStatusView", "FileTreeView",
              "FileTreeEmpty", "FileTreeError", "FileTreeDeep",
              "GitStatusClean", "GitStatusConflict", "GitStatusDense": CGSize(width: 280, height: 600)
@@ -67,8 +65,6 @@ enum PreviewSnapshotPolicy {
         case "NotificationOverflow": CGSize(width: 800, height: 600)
         case "FileTreeRename": CGSize(width: 280, height: 600)
         // BEGIN chrome migration preview sizes
-        case "WorkspaceIconPicker": CGSize(width: 240, height: 360)
-        case "WorkspaceHeaderView": CGSize(width: 1100, height: 64)
         case "ExtensionOverlayView": CGSize(width: 520, height: 240)
         case "ExtensionPanelView": CGSize(width: 600, height: 560)
         case "FloatPopupOverlay": CGSize(width: 600, height: 360)

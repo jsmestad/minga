@@ -12,6 +12,7 @@ defmodule MingaEditor.State do
   alias MingaEditor.FeatureState
   alias MingaEditor.Renderer.ReceiptProjection
   alias MingaEditor.Renderer.RenderReceipt
+  alias MingaEditor.Renderer.WindowObservation
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Entry
   alias MingaEditor.Shell.Identity, as: ShellIdentity
@@ -264,6 +265,13 @@ defmodule MingaEditor.State do
     %{state | agent_connection: connection}
   end
 
+  @spec put_task_receipts(t(), MingaEditor.Agent.TaskReceipts.t()) :: t()
+  def put_task_receipts(%__MODULE__{} = state, receipts),
+    do: %{
+      state
+      | agent_connection: AgentConnection.put_task_receipts(state.agent_connection, receipts)
+    }
+
   @doc "Applies one session event to the task it belongs to, at wall-clock time `now`."
   @spec observe_agent_task_event(t(), pid(), term(), integer()) :: t()
   def observe_agent_task_event(%__MODULE__{} = state, session, event, now) do
@@ -366,8 +374,17 @@ defmodule MingaEditor.State do
   end
 
   @doc "Atomically integrates a synchronous focused renderer receipt."
-  @spec integrate_synchronous_renderer_receipt(t(), RenderReceipt.t()) :: t()
-  def integrate_synchronous_renderer_receipt(%__MODULE__{} = state, %RenderReceipt{} = receipt) do
+  @spec integrate_synchronous_renderer_receipt(
+          t(),
+          RenderReceipt.t(),
+          WindowObservation.revision_reads()
+        ) ::
+          t()
+  def integrate_synchronous_renderer_receipt(
+        %__MODULE__{} = state,
+        %RenderReceipt{} = receipt,
+        revisions
+      ) do
     correlation =
       RenderCorrelation.accept_synchronous_receipt(
         state.render.render_correlation,
@@ -375,12 +392,13 @@ defmodule MingaEditor.State do
         receipt.frame_seq
       )
 
-    commit_renderer_receipt(state, receipt, correlation)
+    commit_renderer_receipt(state, receipt, correlation, revisions)
   end
 
   @doc "Atomically integrates a fresh asynchronous receipt or returns its stale reason."
-  @spec integrate_renderer_receipt(t(), RenderReceipt.t()) :: {t(), render_receipt_result()}
-  def integrate_renderer_receipt(%__MODULE__{} = state, %RenderReceipt{} = receipt) do
+  @spec integrate_renderer_receipt(t(), RenderReceipt.t(), WindowObservation.revision_reads()) ::
+          {t(), render_receipt_result()}
+  def integrate_renderer_receipt(%__MODULE__{} = state, %RenderReceipt{} = receipt, revisions) do
     case RenderCorrelation.classify_receipt(
            state.render.render_correlation,
            receipt.intent_revision,
@@ -390,7 +408,11 @@ defmodule MingaEditor.State do
         {state, {:stale, reason}}
 
       {:fresh, revision} ->
-        integrate_fresh_renderer_receipt(state, RenderReceipt.correlate(receipt, revision))
+        integrate_fresh_renderer_receipt(
+          state,
+          RenderReceipt.correlate(receipt, revision),
+          revisions
+        )
     end
   end
 
@@ -717,45 +739,6 @@ defmodule MingaEditor.State do
     end
   end
 
-  @doc "Snapshots the active tab and installs a caller-resolved close target without running normal tab-departure transitions."
-  @spec stage_tab_close(t(), Tab.t()) :: t()
-  def stage_tab_close(%__MODULE__{} = state, %Tab{id: target_id} = target) do
-    case traditional_tab_bar(state.shell_runtime) do
-      %TabBar{active_id: ^target_id} ->
-        state
-
-      %TabBar{active_id: current_id} = tab_bar ->
-        context = TabContext.snapshot(state.workspace)
-        tab_bar = TabBar.snapshot_and_switch(tab_bar, current_id, context, target_id)
-        runtime = install_tab_bar(state.shell_runtime, tab_bar)
-
-        state = %{state | shell_runtime: runtime}
-        restore_tab_context(state, target.context)
-
-      nil ->
-        state
-    end
-  end
-
-  @doc "Restores a caller-resolved replacement after a close without running normal tab-switch lifecycle effects."
-  @spec restore_tab_after_close(t(), Tab.t()) :: t()
-  def restore_tab_after_close(%__MODULE__{} = state, %Tab{id: target_id} = target) do
-    case traditional_tab_bar(state.shell_runtime) do
-      %TabBar{active_id: ^target_id} ->
-        restore_tab_context(state, target.context)
-
-      %TabBar{active_id: current_id} = tab_bar ->
-        context = TabContext.snapshot(state.workspace)
-        tab_bar = TabBar.snapshot_and_switch(tab_bar, current_id, context, target_id)
-        runtime = install_tab_bar(state.shell_runtime, tab_bar)
-        state = %{state | shell_runtime: runtime}
-        restore_tab_context(state, target.context)
-
-      nil ->
-        state
-    end
-  end
-
   @doc "Retires tab-scoped LSP correlations and their operation feedback atomically."
   @spec retire_lsp_operations_for_tab(t(), Tab.id() | nil) :: t()
   def retire_lsp_operations_for_tab(%__MODULE__{} = state, nil), do: state
@@ -783,6 +766,9 @@ defmodule MingaEditor.State do
 
   @spec tab_operation_identity(LSPState.operation_request(), Tab.id()) ::
           {:references | :rename, Operation.id()}
+  defp tab_operation_identity({:operation, kind, operation_id, tab_id, _encoding}, tab_id),
+    do: {kind, operation_id}
+
   defp tab_operation_identity({:operation, kind, operation_id, tab_id}, tab_id),
     do: {kind, operation_id}
 
@@ -792,9 +778,13 @@ defmodule MingaEditor.State do
        ),
        do: {kind, operation_id}
 
-  @spec integrate_fresh_renderer_receipt(t(), RenderReceipt.t()) ::
+  @spec integrate_fresh_renderer_receipt(
+          t(),
+          RenderReceipt.t(),
+          WindowObservation.revision_reads()
+        ) ::
           {t(), render_receipt_result()}
-  defp integrate_fresh_renderer_receipt(state, receipt) do
+  defp integrate_fresh_renderer_receipt(state, receipt, revisions) do
     if renderer_receipt_shell_current?(state, receipt) do
       correlation =
         RenderCorrelation.accept_receipt(
@@ -803,21 +793,27 @@ defmodule MingaEditor.State do
           receipt.frame_seq
         )
 
-      {commit_renderer_receipt(state, receipt, correlation), :applied}
+      {commit_renderer_receipt(state, receipt, correlation, revisions), :applied}
     else
       {state, {:stale, :shell_identity}}
     end
   end
 
-  @spec commit_renderer_receipt(t(), RenderReceipt.t(), RenderCorrelation.t()) :: t()
-  defp commit_renderer_receipt(state, receipt, correlation) do
+  @spec commit_renderer_receipt(
+          t(),
+          RenderReceipt.t(),
+          RenderCorrelation.t(),
+          WindowObservation.revision_reads()
+        ) :: t()
+  defp commit_renderer_receipt(state, receipt, correlation, revisions) do
     {workspace, runtime, render} =
       ReceiptProjection.project(
         state.workspace,
         state.shell_runtime,
         state.render,
         receipt,
-        correlation
+        correlation,
+        revisions
       )
 
     %{state | workspace: workspace, shell_runtime: runtime, render: render}

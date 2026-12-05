@@ -14,7 +14,6 @@ defmodule Minga.Config.ModelineSegments do
   @reserved_names [
     :mode,
     :needs_you,
-    :workspace,
     :filename,
     :change,
     :git,
@@ -29,8 +28,6 @@ defmodule Minga.Config.ModelineSegments do
     :filetype,
     :position,
     :percent,
-    :draft,
-    :conflict,
     :merge_conflict,
     :selection
   ]

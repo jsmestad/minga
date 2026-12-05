@@ -15,7 +15,6 @@ defmodule MingaEditor.RenderPipeline.Content do
   alias Minga.Core.Decorations
   alias Minga.RenderModel.Cursor
   alias Minga.RenderModel.Window.RowSlotExhaustedError
-  alias MingaEditor.FoldMap
   alias MingaEditor.Layout
   alias Minga.Telemetry
 
@@ -204,41 +203,16 @@ defmodule MingaEditor.RenderPipeline.Content do
     {scroll, render_ctx, state, plan} = prepare_window_source(state, scroll)
 
     %WindowScroll{
-      win_layout: win_layout,
       is_active: is_active,
-      viewport: viewport,
       cursor_line: cursor_line,
-      cursor_col: cursor_col,
       snapshot: snapshot,
       gutter_w: gutter_w,
       window: window
     } = scroll
 
-    {row_off, col_off, _content_width, _content_height} = win_layout.content
-
     # Context invalidation is detected after frame classification.
     ctx_fp = ContentHelpers.context_fingerprint(render_ctx, is_active)
     window = Window.detect_context_change(window, ctx_fp)
-
-    # Wrapped cursors are projected from the composed rows in the window model.
-    buf_cursor =
-      if is_active and not scroll.wrap_on do
-        visible_cursor =
-          if FoldMap.empty?(window.fold_map) do
-            cursor_line
-          else
-            FoldMap.buffer_to_visible(window.fold_map, cursor_line)
-          end
-
-        adjusted_col =
-          Decorations.buf_col_to_display_col(render_ctx.decorations, cursor_line, cursor_col)
-
-        if Viewport.includes_column?(viewport, adjusted_col, scroll.content_w) do
-          row = max(visible_cursor - viewport.top + row_off, 0)
-          col = gutter_w + adjusted_col - viewport.left + col_off
-          Cursor.new(row, col, Minga.Editing.cursor_shape(state))
-        end
-      end
 
     # Build the canonical window model; TUI adapts it to cells at the frontend boundary.
     # Carry the previous frame's retained rows so unchanged rows are reused
@@ -246,8 +220,8 @@ defmodule MingaEditor.RenderPipeline.Content do
     {window_model, build_result, window, font_registry} =
       build_window_model_with_slot_reset(state, scroll, window, render_ctx, plan)
 
-    {window_model, window, viewport, buf_cursor} =
-      finalize_buffer_presentation(window_model, window, scroll, buf_cursor)
+    {window_model, window, viewport} = finalize_buffer_presentation(window_model, window, scroll)
+    cursor_info = model_cursor(window_model, scroll, render_ctx.decorations)
 
     presentation =
       TextPresentation.settle_scroll(build_result.text_presentation, window_model.scroll_seq)
@@ -269,9 +243,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       |> Input.with_font_registry(font_registry)
       |> add_rows_rasterized(build_result.rasterized)
 
-    window_content = WindowContent.new(window_model, [], buf_cursor)
-
-    cursor_info = buf_cursor
+    window_content = WindowContent.new(window_model, [], cursor_info)
 
     # Snapshot tracking fields after the render pass.
     updated_window =
@@ -294,14 +266,12 @@ defmodule MingaEditor.RenderPipeline.Content do
   @spec finalize_buffer_presentation(
           Minga.RenderModel.Window.t(),
           Window.t(),
-          WindowScroll.t(),
-          Cursor.t() | nil
-        ) :: {Minga.RenderModel.Window.t(), Window.t(), Viewport.t(), Cursor.t() | nil}
+          WindowScroll.t()
+        ) :: {Minga.RenderModel.Window.t(), Window.t(), Viewport.t()}
   defp finalize_buffer_presentation(
          model,
          window,
-         %WindowScroll{wrap_on: true, full_residence: true} = scroll,
-         _cursor
+         %WindowScroll{wrap_on: true, full_residence: true} = scroll
        ) do
     geometry = model.geometry.viewport
 
@@ -315,31 +285,36 @@ defmodule MingaEditor.RenderPipeline.Content do
 
     window = window |> Window.set_viewport(viewport) |> Window.settle_scroll_seq()
     model = %{model | scroll_seq: Window.scroll_seq(window)}
-    {model, window, viewport, wrapped_model_cursor(model, scroll)}
+    {model, window, viewport}
   end
 
-  defp finalize_buffer_presentation(
-         model,
-         window,
-         %WindowScroll{wrap_on: true} = scroll,
-         _cursor
-       ),
-       do: {model, window, scroll.viewport, wrapped_model_cursor(model, scroll)}
+  defp finalize_buffer_presentation(model, window, %WindowScroll{wrap_on: true} = scroll),
+    do: {model, window, scroll.viewport}
 
-  defp finalize_buffer_presentation(model, window, scroll, cursor) do
+  defp finalize_buffer_presentation(model, window, scroll) do
     viewport = Viewport.put_horizontal_pan_limit(scroll.viewport, model.horizontal_pan_limit)
-    {model, Window.set_viewport(window, viewport), viewport, cursor}
+    {model, Window.set_viewport(window, viewport), viewport}
   end
 
-  defp wrapped_model_cursor(model, scroll) do
+  defp model_cursor(model, scroll, decorations) do
     if scroll.is_active and model.cursor_visible do
       {row, col, _width, _height} = scroll.win_layout.content
 
-      Cursor.new(
-        row + model.cursor_row,
-        col + scroll.gutter_w + model.cursor_col,
-        model.cursor_shape
-      )
+      cursor_col =
+        if scroll.wrap_on do
+          model.cursor_col
+        else
+          Decorations.buf_col_to_display_col(decorations, scroll.cursor_line, scroll.cursor_col)
+        end
+
+      if scroll.wrap_on or
+           Viewport.includes_column?(scroll.viewport, cursor_col, scroll.content_w) do
+        Cursor.new(
+          row + model.cursor_row,
+          col + scroll.gutter_w + cursor_col - model.scroll_left,
+          model.cursor_shape
+        )
+      end
     end
   end
 

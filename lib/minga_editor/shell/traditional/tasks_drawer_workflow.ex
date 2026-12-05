@@ -2,7 +2,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   @moduledoc """
   Opens, closes and drives the tasks drawer (`*minga-tasks*`).
 
-  The drawer acts on rows by identity: a key acts on the selected row, a click on the row it hit, wherever that row has moved since. Approvals go through `MingaEditor.Agent.TaskWorkflow.answer/3`, so the session decides and a request answered elsewhere says "Already answered in Minga".
+  Stable row IDs select and navigate tasks; decisions must also name the exact request shown by the frontend. The Session still owns the final approval check.
 
   The drawer shows its list, or one task's request diff (`=`) or output (`o`); `q` and `esc` step back from a view to the list, and from the list close the drawer. Stopping a task (`x`) asks first. Opening the drawer from a notification arms it: single-letter actions are ignored for 300 ms, so a letter typed in a file cannot answer an approval.
 
@@ -12,6 +12,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   alias MingaAgent.Session
   alias MingaAgent.SessionManager
   alias MingaEditor.Agent.Arrival
+  alias MingaEditor.Agent.PendingApproval
   alias MingaEditor.Agent.ErrorWords
   alias MingaEditor.Agent.SubagentPeekWorkflow
   alias MingaEditor.Agent.TaskWorkflow
@@ -54,6 +55,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
           | :tasks_back
 
   @type child_inspect :: {String.t(), pid(), SessionManager.foreground_identity()}
+  @type presented :: {non_neg_integer(), boolean()}
 
   @arming_ms 300
 
@@ -63,6 +65,9 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     tasks_approve_turn: :approve_turn,
     tasks_deny: :reject
   }
+
+  defguardp request_action?(command)
+            when is_map_key(@decisions, command) or command == :tasks_show_diff
 
   # A click names the key its control shows.
   @click_commands %{
@@ -127,6 +132,30 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     end)
   end
 
+  @doc "Keeps the row already shown when a background admission changes the task order."
+  @spec keep_presented_selection(EditorState.t(), EditorState.t()) :: EditorState.t()
+  def keep_presented_selection(
+        %EditorState{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = next,
+        previous
+      ) do
+    drawer = drawers(previous)
+
+    if Drawers.showing?(drawer, :tasks) do
+      case selected(previous) do
+        row when is_binary(row) and row != drawer.selected ->
+          shell = TraditionalState.select_task_row(shell, row)
+          %{next | shell_runtime: Runtime.install_traditional_state(next.shell_runtime, shell)}
+
+        _remembered_or_empty ->
+          next
+      end
+    else
+      next
+    end
+  end
+
+  def keep_presented_selection(next, _previous), do: next
+
   @doc """
   Opens the drawer on the task `session`, for a notification. Single-letter actions are ignored for the first 300 ms.
   """
@@ -182,68 +211,124 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   def select_row(%EditorState{} = state, row_id) when is_binary(row_id),
     do: update(state, &TraditionalState.select_task_row(&1, row_id))
 
-  @doc "Selects the task of `session`, for a task the drawer just started."
-  @spec select_session(EditorState.t(), pid()) :: EditorState.t()
-  def select_session(%EditorState{} = state, session) when is_pid(session) do
-    case row_for(state.agent_connection.tasks, session) do
-      nil -> state
-      row -> update(state, &TraditionalState.select_task_row(&1, row))
-    end
-  end
-
   @doc """
   Runs one drawer command from a key, on the selected row.
 
   What a command does depends on what the drawer shows: a pending stop takes only its answer, a diff answers its own request and scrolls, an output retries and scrolls, and the list does everything. While the drawer is arming, single letters are ignored.
   """
-  @spec run(EditorState.t(), command()) :: EditorState.t()
-  def run(%EditorState{} = state, :tasks_act_menu), do: open_act_menu(state, :selected)
+  @spec run(EditorState.t(), command(), presented()) :: EditorState.t()
+  def run(state, command, presented \\ {0, false})
 
-  def run(%EditorState{} = state, command) do
+  def run(%EditorState{} = state, :tasks_act_menu, {offer, _visible?}),
+    do: state |> refresh_view() |> open_act_menu(:selected, offer)
+
+  def run(%EditorState{} = state, command, offer) do
     if command in @letters and arming?(state) do
       state
     else
-      state = forget_vanished_stop(state)
-      dispatch(state, drawers(state), command, target_row(state, command))
+      state = state |> forget_vanished_stop() |> refresh_view()
+      dispatch_key(state, drawers(state), command, target_row(state, command), offer)
     end
   end
+
+  @spec dispatch_key(EditorState.t(), Drawers.t(), command(), String.t() | nil, presented()) ::
+          EditorState.t()
+  defp dispatch_key(
+         state,
+         %Drawers{pending: {:stop, row, target, offer}},
+         :tasks_approve,
+         _,
+         {offer, true}
+       ),
+       do: state |> confirm_stop(nil) |> stop(row, target)
+
+  defp dispatch_key(state, %Drawers{pending: {:stop, _, _, offer}}, :tasks_deny, _, {offer, _}),
+    do: confirm_stop(state, nil)
+
+  defp dispatch_key(state, %Drawers{pending: {:stop, _, _, _}}, command, _, _offer)
+       when command != :tasks_back,
+       do: state
+
+  defp dispatch_key(state, %Drawers{view: {:diff, row, offer}}, command, _, {offer, true})
+       when is_map_key(@decisions, command),
+       do: act_on_approval(state, row, command, offer)
+
+  defp dispatch_key(state, %Drawers{view: :list}, command, row, {offer, visible?})
+       when request_action?(command),
+       do:
+         if(visible? or command == :tasks_show_diff,
+           do: act_on_approval(state, row, command, offer),
+           else: state
+         )
+
+  defp dispatch_key(state, drawer, command, row, _offer),
+    do: dispatch(state, drawer, command, row)
 
   @doc """
   Applies a click from the drawer: `focus` (a click on empty space) gives the drawer the keyboard, `select` selects the row, a key the row shows runs its command on that row, and `q` steps back or closes. A click names the row it was on, so it acts on that task even if rows moved since the frame it saw.
   """
-  @spec click(EditorState.t(), String.t(), String.t()) :: EditorState.t()
-  def click(%EditorState{} = state, "", "focus"), do: focus(state)
-  def click(%EditorState{} = state, row_id, "select"), do: select(state, row_id)
+  @spec click(EditorState.t(), String.t(), String.t(), presented()) :: EditorState.t()
+  def click(state, row, action, presented \\ {0, false})
 
-  def click(%EditorState{} = state, "", key) when is_map_key(@click_commands, key) do
-    state = forget_vanished_stop(state)
-    dispatch(state, drawers(state), Map.fetch!(@click_commands, key), nil)
+  def click(%EditorState{} = state, "", "focus", _offer), do: focus(state)
+  def click(%EditorState{} = state, row, "select", _offer), do: select(state, row)
+
+  def click(%EditorState{} = state, row, key, offer) when is_map_key(@click_commands, key) do
+    click_command(state, row, Map.fetch!(@click_commands, key), offer)
   end
 
-  def click(%EditorState{} = state, row_id, key) when is_map_key(@click_commands, key) do
-    drawer = drawers(state)
-    inspectable? = key != "i" or (Drawers.showing?(drawer, :tasks) and drawer.view == :list)
+  def click(%EditorState{} = state, _row, _action, _offer), do: state
 
-    if inspectable? and row_id in row_ids(state) do
-      state = state |> forget_vanished_stop() |> leave_other_stop(row_id) |> select(row_id)
-      dispatch(state, drawers(state), Map.fetch!(@click_commands, key), row_id)
+  @spec click_command(EditorState.t(), String.t(), command(), presented()) ::
+          EditorState.t()
+  defp click_command(state, row, command, {offer, visible?}) when request_action?(command) do
+    state = state |> forget_vanished_stop() |> refresh_view()
+    drawer = drawers(state)
+
+    if (visible? or command == :tasks_show_diff) and Drawers.showing?(drawer, :tasks) and
+         drawer.view == :list and
+         not stop_on_row?(drawer.pending, row) do
+      act_on_approval(state, row, command, offer, select?: true)
     else
       state
     end
   end
 
-  def click(%EditorState{} = state, _row_id, _action), do: state
+  defp click_command(state, "", command, _offer) do
+    state = state |> forget_vanished_stop() |> refresh_view()
+    dispatch(state, drawers(state), command, nil)
+  end
 
-  @doc "Builds an offer from the exact selected or clicked row without selecting it."
-  @spec open_act_menu(EditorState.t(), String.t() | :selected) :: EditorState.t()
-  def open_act_menu(state, :selected) do
-    case selected(state) do
-      nil -> state
-      row -> open_act_menu(state, row)
+  defp click_command(state, row, command, _offer) do
+    state = refresh_view(state)
+    drawer = drawers(state)
+
+    inspectable? =
+      command != :tasks_inspect or (Drawers.showing?(drawer, :tasks) and drawer.view == :list)
+
+    if inspectable? and row in row_ids(state) do
+      state = state |> forget_vanished_stop() |> leave_other_stop(row) |> select(row)
+      dispatch(state, drawers(state), command, row)
+    else
+      state
     end
   end
 
-  def open_act_menu(state, id) do
+  @spec stop_on_row?(Drawers.pending_stop() | nil, String.t()) :: boolean()
+  defp stop_on_row?({:stop, row, _target, _offer}, row), do: true
+  defp stop_on_row?(_pending, _row), do: false
+
+  @doc "Opens the offered task menu, or first reveals an approval on a collapsed row."
+  @spec open_act_menu(EditorState.t(), String.t() | :selected, non_neg_integer()) ::
+          EditorState.t()
+  def open_act_menu(state, :selected, offer) do
+    case selected(state) do
+      nil -> state
+      row -> open_act_menu(state, row, offer)
+    end
+  end
+
+  def open_act_menu(state, id, offer) do
     drawer = drawers(state)
 
     if Drawers.showing?(drawer, :tasks) and drawer.view == :list and is_nil(drawer.pending) do
@@ -259,8 +344,8 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
         )
 
       case Enum.find(model.rows, &(&1.id == id)) do
-        nil -> NoticeWorkflow.publish(state, "The task changed. Open the act menu again.")
-        row -> open_row_offer(state, row, entry(state, id))
+        %{approval_offer: ^offer} = row -> open_row_offer(state, row, entry(state, id))
+        _stale -> NoticeWorkflow.publish(state, "The task changed. Open the act menu again.")
       end
     else
       state
@@ -269,7 +354,13 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
 
   @spec open_row_offer(EditorState.t(), Minga.RenderModel.UI.TasksDrawer.Row.t(), Entry.t() | nil) ::
           EditorState.t()
-  defp open_row_offer(state, row, %Entry{pid: pid, approval: %{approval: %{target: target}}}) do
+  defp open_row_offer(state, %{approval_offer: 0} = row, %Entry{approval: %PendingApproval{}}),
+    do: select(state, row.id)
+
+  defp open_row_offer(state, %{detail: [request]} = row, %Entry{
+         pid: pid,
+         approval: %PendingApproval{approval: %{target: target}, offer: offer}
+       }) do
     lead = [
       {"This request", "y", "Approve once", "y", "Runs this tool call once", false,
        {:task_approval, :approve}},
@@ -285,8 +376,10 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
        true, {:task_approval, :approve_session}}
     ]
 
-    offer = ActMenu.new(row.title, :minga, nil, {:task, row.id, {pid, target}}, lead, choices)
-    ActMenuWorkflow.replace(state, offer)
+    menu =
+      ActMenu.new(request, :minga, nil, {:task, row.id, {pid, target, offer}}, lead, choices)
+
+    ActMenuWorkflow.replace(state, menu)
   end
 
   defp open_row_offer(state, row, _entry) do
@@ -302,35 +395,27 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   end
 
   @spec dispatch(EditorState.t(), Drawers.t(), command(), String.t() | nil) :: EditorState.t()
-  defp dispatch(state, %Drawers{pending: {:stop, row, target}}, :tasks_approve, _selected),
-    do: state |> confirm_stop(nil) |> stop(row, target)
+  defp dispatch(state, %Drawers{pending: {:stop, _, _, _}}, :tasks_back, _selected),
+    do: confirm_stop(state, nil)
 
-  defp dispatch(state, %Drawers{pending: {:stop, _row, _target}}, command, _selected)
-       when command in [:tasks_deny, :tasks_back],
-       do: confirm_stop(state, nil)
+  defp dispatch(state, %Drawers{pending: {:stop, _, _, _}}, _command, _selected), do: state
 
-  defp dispatch(state, %Drawers{pending: {:stop, _row, _target}}, _command, _selected), do: state
-
-  defp dispatch(state, %Drawers{view: {kind, row}} = drawers, command, _selected)
-       when command in [:tasks_next, :tasks_prev],
+  defp dispatch(state, %Drawers{view: view} = drawers, command, _selected)
+       when view != :list and command in [:tasks_next, :tasks_prev],
        do:
          scroll(
            state,
            drawers,
-           view_lines(state, kind, row),
+           view_lines(state, view),
            if(command == :tasks_next, do: 1, else: -1)
          )
 
-  defp dispatch(state, %Drawers{view: {_kind, _row}}, :tasks_back, _selected),
+  defp dispatch(state, %Drawers{view: view}, :tasks_back, _selected) when view != :list,
     do: show(state, :list)
 
-  defp dispatch(state, %Drawers{view: {:diff, row}} = drawers, command, _selected)
+  defp dispatch(state, %Drawers{view: {:diff, _, _} = view, offset: offset}, command, _selected)
        when command in [:tasks_next_change, :tasks_prev_change],
-       do: jump_change(state, drawers, row, command)
-
-  defp dispatch(state, %Drawers{view: {:diff, row}}, command, _selected)
-       when is_map_key(@decisions, command),
-       do: state |> show(:list) |> answer(row, Map.fetch!(@decisions, command))
+       do: jump_change(state, view_lines(state, view), offset, command)
 
   defp dispatch(state, %Drawers{view: {:output, row}}, :tasks_retry, _selected),
     do: state |> show(:list) |> retry(row)
@@ -338,7 +423,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   defp dispatch(state, %Drawers{view: {:output, row}, offset: offset}, :tasks_open, _selected),
     do: open_reference(state, row, offset)
 
-  defp dispatch(state, %Drawers{view: {_kind, _row}}, _command, _selected), do: state
+  defp dispatch(state, %Drawers{view: view}, _command, _selected) when view != :list, do: state
 
   defp dispatch(state, %Drawers{} = drawers, :tasks_open, nil) do
     if row_ids(state) == [], do: empty_step(state, drawers, :tasks_open), else: state
@@ -355,11 +440,6 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
 
   defp dispatch(state, %Drawers{}, :tasks_back, _selected), do: close(state)
   defp dispatch(state, %Drawers{}, :tasks_new, _selected), do: new_task(state)
-
-  defp dispatch(state, %Drawers{}, command, row) when is_map_key(@decisions, command),
-    do: answer(state, row, Map.fetch!(@decisions, command))
-
-  defp dispatch(state, %Drawers{}, :tasks_show_diff, row), do: show_diff(state, row)
 
   defp dispatch(state, %Drawers{}, :tasks_output, row),
     do: show_if_task(state, row, {:output, row})
@@ -422,36 +502,51 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     end)
   end
 
-  @doc "Answers the approval of the task on row `row_id`. A row that is not asking anything says so."
-  @spec answer(EditorState.t(), String.t() | nil, decision()) :: EditorState.t()
-  def answer(%EditorState{} = state, row_id, decision) do
-    case entry(state, row_id) do
-      %Entry{pid: pid} = entry ->
-        if Entry.state(entry) == :needs_you,
-          do: TaskWorkflow.answer(state, pid, decision),
-          else: NoticeWorkflow.publish(state, "Nothing to answer on this task")
+  @spec act_on_approval(
+          EditorState.t(),
+          String.t() | nil,
+          command(),
+          non_neg_integer(),
+          keyword()
+        ) ::
+          EditorState.t()
+  defp act_on_approval(state, row, command, offer, opts \\ []) do
+    case TasksDrawerBuilder.approval_for(state.agent_connection.tasks, row, offer) do
+      %Entry{} = entry ->
+        state = if opts[:select?], do: state |> leave_other_stop(row) |> select(row), else: state
+        perform_approval_action(state, entry, row, command, offer)
 
       nil ->
         state
     end
   end
 
-  # ── Views ────────────────────────────────────────────────────────────────
+  @spec perform_approval_action(EditorState.t(), Entry.t(), String.t(), command(), pos_integer()) ::
+          EditorState.t()
+  defp perform_approval_action(state, _entry, row, :tasks_show_diff, offer),
+    do: show(state, {:diff, row, offer})
 
-  # A task that waits for you to save a file needs you without asking anything here, so it has no diff.
-  @spec show_diff(EditorState.t(), String.t() | nil) :: EditorState.t()
-  defp show_diff(state, row) do
-    case entry(state, row) do
-      %Entry{approval: nil, question: nil} ->
-        NoticeWorkflow.publish(state, "This task is not asking anything")
+  defp perform_approval_action(
+         state,
+         %Entry{pid: pid, approval: %{approval: %{target: target}}},
+         _,
+         command,
+         _
+       ) do
+    state
+    |> TaskWorkflow.answer_presented(pid, target, Map.fetch!(@decisions, command))
+    |> refresh_view()
+  end
 
-      %Entry{} = entry ->
-        if Entry.state(entry) == :needs_you,
-          do: show(state, {:diff, row}),
-          else: NoticeWorkflow.publish(state, "This task is not asking anything")
+  # Reconcile against what the builder presents, without carrying input
+  # identity over from an invalidated diff.
+  @spec refresh_view(EditorState.t()) :: EditorState.t()
+  defp refresh_view(state) do
+    view = drawers(state).view
 
-      nil ->
-        state
+    case TasksDrawerBuilder.current_view(state.agent_connection.tasks, view) do
+      ^view -> state
+      current -> show(state, current)
     end
   end
 
@@ -473,26 +568,21 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     update(state, &TraditionalState.scroll_drawer(&1, target))
   end
 
-  @spec view_lines(EditorState.t(), :diff | :output, String.t()) :: [String.t()]
-  defp view_lines(state, kind, row) do
-    case entry(state, row) do
-      %Entry{} = entry when kind == :diff -> TasksDrawerBuilder.diff_lines(entry)
-      %Entry{} = entry -> TasksDrawerBuilder.output_lines(entry)
-      nil -> []
-    end
+  @spec view_lines(EditorState.t(), Drawers.view()) :: [String.t()]
+  defp view_lines(state, {:diff, row, offer}) do
+    state.agent_connection.tasks
+    |> TasksDrawerBuilder.approval_for(row, offer)
+    |> TasksDrawerBuilder.diff_lines()
   end
 
-  # ]h and [h step between the request's changes: where a run of added or removed lines begins.
-  @spec jump_change(EditorState.t(), Drawers.t(), String.t(), command()) :: EditorState.t()
-  defp jump_change(state, %Drawers{offset: offset}, row, command) do
-    starts =
-      case entry(state, row) do
-        %Entry{} = entry ->
-          entry |> TasksDrawerBuilder.diff_lines() |> change_starts()
+  defp view_lines(state, {:output, row}),
+    do: state |> entry(row) |> TasksDrawerBuilder.output_lines()
 
-        nil ->
-          []
-      end
+  # ]h and [h step between runs of added or removed lines.
+  @spec jump_change(EditorState.t(), [String.t()], non_neg_integer(), command()) ::
+          EditorState.t()
+  defp jump_change(state, lines, offset, command) do
+    starts = change_starts(lines)
 
     target =
       case command do
@@ -780,8 +870,11 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   @spec forget_vanished_stop(EditorState.t()) :: EditorState.t()
   defp forget_vanished_stop(state) do
     case drawers(state).pending do
-      {:stop, row, _target} -> if row in row_ids(state), do: state, else: confirm_stop(state, nil)
-      nil -> state
+      {:stop, row, _target, _offer} ->
+        if row in row_ids(state), do: state, else: confirm_stop(state, nil)
+
+      nil ->
+        state
     end
   end
 
@@ -789,8 +882,8 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   @spec leave_other_stop(EditorState.t(), String.t()) :: EditorState.t()
   defp leave_other_stop(state, row_id) do
     case drawers(state).pending do
-      {:stop, ^row_id, _target} -> state
-      {:stop, _other, _target} -> confirm_stop(state, nil)
+      {:stop, ^row_id, _target, _offer} -> state
+      {:stop, _other, _target, _offer} -> confirm_stop(state, nil)
       nil -> state
     end
   end
@@ -837,9 +930,10 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
 
   @spec selected(EditorState.t()) :: String.t() | nil
   defp selected(state) do
-    ids = TasksDrawerBuilder.row_ids(state.agent_connection.tasks)
-    remembered = drawers(state).selected
-    if remembered in ids, do: remembered, else: List.first(ids)
+    TasksDrawerBuilder.selected_id(
+      Tasks.tree(state.agent_connection.tasks),
+      drawers(state).selected
+    )
   end
 
   @spec arming?(EditorState.t()) :: boolean()

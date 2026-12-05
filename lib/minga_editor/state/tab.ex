@@ -32,9 +32,6 @@ defmodule MingaEditor.State.Tab do
   @typedoc "Legacy context map accepted at migration boundaries."
   @type legacy_context :: Context.legacy()
 
-  @typedoc "Workspace id. 0 = manual workspace."
-  @type group_id :: non_neg_integer()
-
   @type file :: %__MODULE__{kind: :file, payload: File.t()}
 
   @typedoc "A tab."
@@ -45,7 +42,6 @@ defmodule MingaEditor.State.Tab do
             kind: nil,
             label: "",
             context: Context.empty(),
-            group_id: 0,
             pinned?: false,
             payload: nil
 
@@ -103,12 +99,6 @@ defmodule MingaEditor.State.Tab do
   @spec toggle_pinned(t()) :: t()
   def toggle_pinned(%__MODULE__{} = tab) do
     set_pinned(tab, not tab.pinned?)
-  end
-
-  @doc "Sets the workspace group id."
-  @spec set_group(t(), group_id()) :: t()
-  def set_group(%__MODULE__{} = tab, group_id) when is_integer(group_id) and group_id >= 0 do
-    %{tab | group_id: group_id}
   end
 
   @doc "Sets the logical file identity for a file tab."

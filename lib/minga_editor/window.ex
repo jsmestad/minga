@@ -11,6 +11,7 @@ defmodule MingaEditor.Window do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.{ChangeLog, Cursor, CursorShift}
   alias MingaEditor.FoldMap
   alias Minga.Editing.Fold.Range, as: FoldRange
   alias MingaEditor.Viewport
@@ -28,6 +29,7 @@ defmodule MingaEditor.Window do
           content: Content.t(),
           viewport: Viewport.t(),
           cursor: Buffer.position(),
+          cursor_sequence: ChangeLog.sequence() | nil,
           pinned: boolean(),
           launched_from: id() | nil,
           fold_map: FoldMap.t(),
@@ -50,6 +52,7 @@ defmodule MingaEditor.Window do
     :launched_from,
     accessibility_generation: 0,
     cursor: {0, 0},
+    cursor_sequence: nil,
     pinned: false,
     fold_map: %FoldMap{folds: []},
     extension_fold_ranges: [],
@@ -159,6 +162,7 @@ defmodule MingaEditor.Window do
       window
       | content: Content.buffer(buffer),
         accessibility_generation: new_accessibility_generation(),
+        cursor_sequence: nil,
         fold_map: FoldMap.new(),
         extension_fold_ranges: [],
         suspended_folds: []
@@ -199,11 +203,19 @@ defmodule MingaEditor.Window do
     end
   end
 
-  @doc "Remembers the buffer cursor last observed while this window was active."
-  @spec remember_cursor(t(), Buffer.position()) :: t()
-  def remember_cursor(%__MODULE__{} = window, {line, col} = cursor)
-      when is_integer(line) and line >= 0 and is_integer(col) and col >= 0,
-      do: %{window | cursor: cursor}
+  @doc "Remembers the buffer cursor at the edit sequence observed when the window was active."
+  @spec remember_cursor(t(), Cursor.checkpoint()) :: t()
+  def remember_cursor(%__MODULE__{} = window, {cursor, sequence}),
+    do: %{window | cursor: cursor, cursor_sequence: sequence}
+
+  @doc "Carries an inactive window's saved cursor through an edit it has not yet seen."
+  @spec follow_cursor_edit(t(), CursorShift.t() | nil, ChangeLog.sequence()) :: t()
+  def follow_cursor_edit(%__MODULE__{cursor_sequence: seen} = window, _shift, sequence)
+      when is_integer(seen) and sequence <= seen,
+      do: window
+
+  def follow_cursor_edit(%__MODULE__{} = window, shift, sequence),
+    do: remember_cursor(window, {CursorShift.move(shift, window.cursor), sequence})
 
   @doc """
   Updates the viewport dimensions for this window and keeps its scroll position.
@@ -229,7 +241,7 @@ defmodule MingaEditor.Window do
   @spec set_cursor(t(), Buffer.position()) :: t()
   def set_cursor(%__MODULE__{} = window, {line, col} = cursor)
       when is_integer(line) and line >= 0 and is_integer(col) and col >= 0,
-      do: %{window | cursor: cursor}
+      do: %{window | cursor: cursor, cursor_sequence: nil}
 
   @doc "Stores the computed viewport for this window."
   @spec set_viewport(t(), Viewport.t()) :: t()
@@ -237,7 +249,7 @@ defmodule MingaEditor.Window do
     %{window | viewport: viewport}
   end
 
-  @doc "Commits bounded viewport/cursor input metadata from a synchronous render."
+  @doc "Commits bounded viewport/cursor input metadata from an accepted render."
   @spec observe_render(t(), Viewport.t(), non_neg_integer()) :: t()
   def observe_render(%__MODULE__{} = window, %Viewport{} = viewport, buffer_version) do
     {cursor_line, cursor_col} = window.cursor

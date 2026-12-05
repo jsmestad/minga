@@ -25,7 +25,8 @@ g.put(6,x0,"window and reset time on the error and say it once.",CODE)
 g.segs(8,x0,[("● ",GREEN),("Read ",SUB),("native.ex",SUB,None,"lk"),(" and found where 429s are classified",SUB)])
 g.segs(9,x0,[("● ",GREEN),("Edited ",SUB),("retry.ex",SUB,None,"lk"),(" so a usage limit is not retried  ",SUB),("+12",GREEN),(" −3",RED)])
 g.segs(10,x0,[("◆ ",RED),("Test run failed · ",RED),("retry_test.exs:31",RED,None,"lk"),("   ",RED),("o",TXT,None,"b"),(" output",DIM)])
-g.segs(11,x0,[("◐ ",PURPLED),("Editing ",PURPLE),("chrome_state.ex",PURPLE,None,"lk")])
+g.segs(11,x0,[("○ ",DIM),("File listing stopped. This conversation has no working folder.",SUB)])
+g.segs(12,x0+2,[("New conversation in folder…",BLUE,None,"lk"),("  SPC a S f",DIM)])
 # queue panel
 g.box(13,CX,3,W-CX,BORDER,SURF2,title=[("*minga-queue*",SUB),("  2 queued",DIM)],right=[("dd",TXT),(" remove  ",DIM),("p",TXT),(" paste",DIM)])
 g.put(14,CX+2,"1  Then run the session tests and fix what fails.   2  Update the docs.",SUB)
@@ -33,7 +34,7 @@ g.put(14,CX+2,"1  Then run the session tests and fix what fails.   2  Update the
 g.box(16,CX,4,W-CX,FOCUS,BG,title=[("Composer",TXT,"b")],bottom=[("↩",TXT),(" send  ",DIM),("⌥↩",TXT),(" queue  ",DIM),("SPC a s",TXT),(" stop  ",DIM),("i",TXT),(" insert",DIM)])
 g.put(17,CX+2,"Also show the reset time in the modeline,",TXT); g.put(18,CX+2,"next to the needs-you segment",TXT); g.put(18,CX+2+29," ",BG,BLUE)
 r=20; g.fill(r,0,W,"#25262c")
-g.segs(r,0,[(" NORMAL ","#12304a",BLUE,"b"),(" ",None,"#25262c"),(" ◉ Needs you ",AMBER,"#3a3120","b"),(" ",None,"#25262c"),(" *minga-composer* ",TXT,"#30313a","b"),(" ",None,"#25262c"),(" ◐ ",PURPLED,"#25262c"),("Minga editing chrome_state.ex 2/3",PURPLE,"#25262c")])
+g.segs(r,0,[(" NORMAL ","#12304a",BLUE,"b"),(" ",None,"#25262c"),(" ◉ Needs you ",AMBER,"#3a3120","b"),(" ",None,"#25262c"),(" ◐ ",PURPLED,"#25262c"),("Minga editing chrome_state.ex 2/3",PURPLE,"#25262c")])
 g.segs(r,W-len(" Markdown  2:29 ")-1,[(" Markdown ",SUB,"#25262c"),(" 2:29 ",TXT,"#30313a")])
 ga=g.html()
 # (b) find file, 18 rows

@@ -46,6 +46,18 @@ defmodule MingaEditor.Frontend.GUIAgentChatProtocolTest do
     assert :error == ProtocolGUI.decode_gui_action(0x6A, <<42::32>>)
   end
 
+  test "folder recovery identifies one displayed tool step and rejects invalid echoes" do
+    offer = <<42::128>>
+
+    assert {:ok,
+            {:agent_folder_recovery,
+             %MingaEditor.Agent.FolderRecovery{offer: ^offer, message_id: 5}}} =
+             ProtocolGUI.decode_gui_action(0x7F, <<5::32, offer::binary>>)
+
+    for invalid <- [<<0::32, offer::binary>>, <<5::32, 0::128>>, <<5::32, offer::binary, 0>>],
+        do: assert(:error == ProtocolGUI.decode_gui_action(0x7F, invalid))
+  end
+
   test "Stop and Continue carry distinct intents and both reject invalid turn identities" do
     target = <<1::16, "s", 2::16, "r2">>
 

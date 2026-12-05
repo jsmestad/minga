@@ -53,7 +53,6 @@ defmodule MingaEditor.UI.Picker.ThinkingLevelSourceTest do
       editing: VimState.new(),
       search: %Search{},
       viewport: Viewport.new(80, 24),
-      tab_bar: %{},
       picker_ui: %{context: %{current_level: level}},
       capabilities: %{},
       theme: Theme.get!(:doom_one)

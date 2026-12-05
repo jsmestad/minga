@@ -95,8 +95,12 @@ func (t *residentTranscript) apply(frame protocol.AgentTranscript) transcriptDro
 // reconciling a same-epoch full replacement. It makes occurrence matching
 // linear in the number and encoded size of messages, including ID-zero input.
 func transcriptMessageKey(message protocol.AgentChatMessage) string {
-	key := make([]byte, 0, len(message.Text)+len(message.Result)+len(message.Summary)+
-		len(message.ApprovalTarget.SessionID)+len(message.ApprovalTarget.RequestID)+len(message.ApprovalTarget.ToolCallID)+64)
+	size := len(message.Text) + len(message.Result) + len(message.Summary) +
+		len(message.ApprovalTarget.SessionID) + len(message.ApprovalTarget.RequestID) + len(message.ApprovalTarget.ToolCallID) + 64
+	if recovery := message.FolderRecovery; recovery != nil {
+		size += len(recovery.Offer) + len(recovery.Label) + len(recovery.KeyHint) + len(message.Step) + 25
+	}
+	key := make([]byte, 0, size)
 	key = binary.LittleEndian.AppendUint32(key, message.ID)
 	key = append(key, message.Kind)
 	key = appendTranscriptString(key, message.Text)
@@ -118,6 +122,14 @@ func transcriptMessageKey(message protocol.AgentChatMessage) string {
 	key = binary.LittleEndian.AppendUint32(key, message.Usage.CostMicros)
 	key = append(key, message.PreviewKind)
 	key = appendTranscriptStrings(key, message.PreviewLines)
+	key = append(key, boolByte(message.FolderRecovery != nil))
+	if recovery := message.FolderRecovery; recovery != nil {
+		key = append(key, recovery.Offer[:]...)
+		key = appendTranscriptString(key, recovery.Label)
+		key = appendTranscriptString(key, recovery.KeyHint)
+		key = appendTranscriptString(key, message.Step)
+		key = append(key, message.State)
+	}
 	return string(key)
 }
 

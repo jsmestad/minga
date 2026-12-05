@@ -180,7 +180,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_request: 0x87,
       gui_hover_action: 0x96,
       gui_config_state: 0x97,
-      gui_workspaces: 0x98,
       gui_notifications: 0x99,
       gui_observatory: 0x9A,
       gui_edit_timeline: 0x9B,
@@ -226,9 +225,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       git_unstage_all: 0x1C,
       git_commit: 0x1D,
       git_open_file: 0x1E,
-      workspace_rename: 0x1F,
-      workspace_set_icon: 0x20,
-      workspace_close: 0x21,
       space_leader_chord: 0x22,
       space_leader_retract: 0x23,
       find_pasteboard_search: 0x24,
@@ -298,7 +294,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       diagnostics_drawer_action: 0x7B,
       output_drawer_action: 0x7C,
       quickfix_drawer_action: 0x7D,
-      hover_focus: 0x7E
+      hover_focus: 0x7E,
+      agent_folder_recovery: 0x7F
     )
   end
 

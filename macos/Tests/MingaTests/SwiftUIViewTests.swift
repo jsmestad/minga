@@ -772,85 +772,6 @@ struct StatusBarViewViewTests {
     }
 }
 
-// MARK: - WorkspaceHeaderView
-
-@Suite("WorkspaceHeaderView View Structure")
-struct WorkspaceHeaderViewTests {
-
-    @MainActor private func populatedState() -> WorkspaceState {
-        let state = WorkspaceState()
-        state.install(WorkspacePresentationSnapshot(version: 1, activeWorkspaceId: 2, mode: .agent, flags: [.hasAttention], workspaces: [
-            Wire.WorkspaceEntry(id: 0, kind: 0, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "minga", icon: "folder"),
-            Wire.WorkspaceEntry(id: 1, kind: 1, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Research", icon: "cpu"),
-            Wire.WorkspaceEntry(id: 2, kind: 1, status: 2, flags: 0x0003, colorR: 0x44, colorG: 0x55, colorB: 0x66,
-                                tabCount: 2, draftCount: 1, conflictCount: 1, runningBackgroundCount: 1, label: "Review", icon: "cpu")
-        ], visibleTabs: [
-            Wire.WorkspaceTabEntry(id: 42, workspaceId: 2, kind: 0, flags: 0, pathHash: 0, tintColorRGB: 0, icon: "", label: "active.ex", path: "/tmp/active.ex")
-        ]))
-        return state
-    }
-
-    @Test("Header shows active workspace metadata and badges")
-    @MainActor func showsActiveWorkspaceMetadataAndBadges() throws {
-        let sut = WorkspaceHeaderView(workspaceState: populatedState(), sendAction: nil)
-        let strings = try sut.environment(\.themeColors, ThemeColors()).inspect().findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
-
-        #expect(strings.contains("Review"))
-        #expect(strings.contains(SpineState.working.word))
-        #expect(strings.contains("⚡1"))
-        #expect(strings.contains("✓1"))
-        #expect(strings.contains("⚠︎1"))
-        #expect(strings.contains("!"))
-    }
-
-    @Test("Header exposes background workspace badges without activating them")
-    @MainActor func showsBackgroundWorkspaceBadges() throws {
-        let state = WorkspaceState()
-        state.install(WorkspacePresentationSnapshot(version: 1, activeWorkspaceId: 0, mode: .editor, flags: [], workspaces: [
-            Wire.WorkspaceEntry(id: 0, kind: 0, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "minga", icon: "folder"),
-            Wire.WorkspaceEntry(id: 1, kind: 1, status: 3, flags: 0x0001, colorR: 0x44, colorG: 0x55, colorB: 0x66,
-                                tabCount: 2, draftCount: 1, conflictCount: 1, runningBackgroundCount: 1, label: "Background", icon: "cpu")
-        ], visibleTabs: []))
-
-        let sut = WorkspaceHeaderView(workspaceState: state, sendAction: nil)
-        let strings = try sut.environment(\.themeColors, ThemeColors()).inspect().findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
-
-        #expect(strings.contains("minga"))
-        #expect(strings.contains("bg ⚡1"))
-        #expect(strings.contains("bg ✓1"))
-        #expect(strings.contains("bg ⚠︎1"))
-        #expect(strings.contains("bg !1"))
-        #expect(strings.contains("bg ✕1"))
-    }
-
-    @Test("Switcher uses manual workspace and agent ordinals")
-    @MainActor func switcherUsesManualAndAgentOrdinals() throws {
-        let state = populatedState()
-        let manualWorkspace = try #require(state.workspaces.first { $0.isManual })
-        let reviewWorkspace = try #require(state.workspaces.first { $0.label == "Review" })
-
-        #expect(state.switchCommand(for: manualWorkspace) == "workspace_goto_id:0")
-        #expect(state.switchCommand(for: reviewWorkspace) == "workspace_goto_id:2")
-    }
-
-    @Test("Switcher click advances to the next workspace")
-    @MainActor func switcherClickAdvancesWorkspace() throws {
-        let spy = SpyEncoder()
-        let sut = WorkspaceHeaderView(workspaceState: populatedState(), sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
-        let buttons = try sut.environment(\.themeColors, ThemeColors()).inspect().findAll(ViewType.Button.self)
-        let button = try #require(buttons.first(where: {
-            (try? $0.accessibilityLabel().string()) == "Switch to next workspace"
-        }))
-
-        try button.tap()
-
-        #expect(spy.actions.contains(.executeCommand(name: "workspace_next")))
-    }
-}
-
 // MARK: - AgentChatView
 
 
@@ -884,6 +805,29 @@ struct AgentChatViewTests {
         try history.tap()
         #expect(spy.actions.contains(.executeCommand(name: "agent_retained_history")))
         #expect(strings.contains("Hello"))
+    }
+
+    @Test("A collapsed stopped tool offers to choose a folder for a new conversation")
+    @MainActor func collapsedToolFolderRecovery() throws {
+        let id: UInt32 = 0xA1020304
+        let offer = Wire.FolderRecoveryOffer(high: 27, low: 41, label: "New conversation in folder…", keyHint: "SPC a f")
+        let step = Wire.ToolStep(text: "Stopped: no working folder.", state: 4, folderRecovery: offer)
+        let output = "The shell command did not run."
+        let state = chatState(messages: [.toolCall(id: Int(id), name: "shell", summary: "pwd", status: 4, isError: true, collapsed: true, autoApprovedScope: 0, durationMs: 0, result: output, previewKind: 0, previewLines: [], step: step)])
+        let spy = SpyEncoder()
+        let body = try AgentChatView(state: state, isInsertMode: false, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
+            .environment(\.themeColors, ThemeColors())
+            .inspect()
+        let strings = body.findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
+        #expect(strings.contains(step.text))
+        #expect(strings.contains(offer.keyHint))
+        #expect(!strings.contains(output))
+        let buttons = try body.findAll(ViewType.Button.self)
+        let recovery = try #require(buttons.first {
+            (try? $0.labelView().text().string()) == offer.label
+        })
+        try recovery.tap()
+        #expect(spy.actions == [.agentFolderRecovery(messageID: id, offer: offer)])
     }
 
     @Test("Complete transcript hides the browse earlier messages action")

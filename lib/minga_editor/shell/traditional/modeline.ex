@@ -49,9 +49,6 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
           :buf_index => pos_integer(),
           :buf_count => non_neg_integer(),
           :macro_recording => {true, String.t()} | false,
-          optional(:workspace_label) => String.t(),
-          optional(:workspace_draft_count) => non_neg_integer(),
-          optional(:workspace_conflict_count) => non_neg_integer(),
           optional(:merge_conflict_count) => non_neg_integer(),
           optional(:agent_status) => MingaEditor.State.Agent.status() | :needs_you,
           optional(:active_tool_name) => String.t() | nil,
@@ -401,17 +398,10 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   defp render_segment(:parser, ctx, _table), do: parser_segment(ctx)
   defp render_segment(:filetype, ctx, _table), do: filetype_segment(ctx)
   defp render_segment(:position, ctx, _table), do: position_segment(ctx)
-  defp render_segment(:workspace, ctx, _table), do: workspace_segment(ctx)
   defp render_segment(:background_agent, ctx, _table), do: background_agent_segment(ctx)
   defp render_segment(:plan_limit, ctx, _table), do: plan_limit_segment(ctx)
   defp render_segment(:percent, ctx, _table), do: percent_segment(ctx)
   defp render_segment(:indent, ctx, _table), do: indent_segment(ctx)
-
-  defp render_segment(:draft, ctx, _table),
-    do: count_segment(ctx, :draft, :workspace_draft_count, "D", :workspace_list, "draft")
-
-  defp render_segment(:conflict, ctx, _table),
-    do: count_segment(ctx, :conflict, :workspace_conflict_count, "C", :workspace_list, "conflict")
 
   defp render_segment(:merge_conflict, ctx, _table) do
     count_segment(
@@ -812,12 +802,6 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
 
   # ── Optional built-in segments ─────────────────────────────────────────────
   # Not in the design's order: shown only when configured or when they have something to say, and the first to give way.
-
-  @spec workspace_segment(context()) :: [Segment.t()]
-  defp workspace_segment(ctx) do
-    label = Map.get(ctx.data, :workspace_label, "Files")
-    [optional_segment(ctx, :workspace, "W:#{label}", :workspace_list, "Workspace #{label}")]
-  end
 
   @spec background_agent_segment(context()) :: [Segment.t()]
   defp background_agent_segment(ctx) do

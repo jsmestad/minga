@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -226,6 +227,92 @@ func TestDecodeAgentTranscriptRetainedBodyFields(t *testing.T) {
 	markdownBlock := got.Messages[8].MarkdownBlocks[0]
 	if markdownBlock.Kind != 0x07 || !markdownBlock.Complete() || markdownBlock.Language != "elixir" || markdownBlock.Label != "Demo" || markdownBlock.TargetPath != "lib/demo.ex" || markdownBlock.CapabilityFlags != 0x01 || markdownBlock.Lines[0][0].Text != "IO.inspect(:ok)" || markdownBlock.Lines[0][0].FG != 0x010203 || markdownBlock.Lines[0][0].BG != 0x040506 || !markdownBlock.Lines[0][0].Code() {
 		t.Fatalf("markdown capability fields not retained: %+v", markdownBlock)
+	}
+}
+
+func TestDecodeAgentTranscriptFolderRecovery(t *testing.T) {
+	const (
+		label = "New conversation in folder…"
+		step  = "No working folder is available for this conversation."
+	)
+	offer := [16]byte{0xA9, 0, 0x97, 0x88, 0xF1, 0, 0x11, 0x5C, 0, 8, 0, 2, 0x7F, 0x80, 0, 0xF2}
+	plain := []byte{4, 1, 1, 0, 0, 0, 25}
+	plain = append(plain, string16("read_file")...)
+	plain = append(plain, string16("lib/app.ex")...)
+	plain = append(plain, 4)
+	plain = append(plain, string16(step)...)
+	plain = binary.BigEndian.AppendUint32(plain, uint32(len("details")))
+	plain = append(plain, "details"...)
+	plain = append(plain, 0, 3, 0, 1) // optional approval scope and preview
+	plain = append(plain, string16("lib/app.ex")...)
+
+	makeBody := func(offer [16]byte, label, hint string) []byte {
+		body := append([]byte{0x0D}, offer[:]...)
+		body = append(body, string16(label)...)
+		body = append(body, string16(hint)...)
+		return append(body, plain...)
+	}
+	decode := func(id uint32, body []byte) AgentTranscript {
+		frame := replaceFrameBytes(9, false, []transcriptEntry{
+			{id: 17, body: userBody("read the project")},
+			{id: id, body: body},
+		})
+		got, _, _ := decodeAgentTranscript(frame)
+		return got
+	}
+
+	for _, hint := range []string{"SPC a S f", ""} {
+		got := decode(0xFE100029, makeBody(offer, label, hint))
+		if !got.Present || len(got.Messages) != 2 {
+			t.Fatalf("valid offered tool did not survive framing: %+v", got)
+		}
+		msg := got.Messages[1]
+		want := AgentFolderRecovery{Offer: offer, Label: label, KeyHint: hint}
+		if msg.ID != 0xFE100029 || msg.FolderRecovery == nil || *msg.FolderRecovery != want || msg.RetainedOutputOffer != ([16]byte{}) {
+			t.Fatalf("recovery or retained output identity = %+v, want recovery %+v only", msg, want)
+		}
+		if msg.Kind != 4 || msg.Status != 4 || msg.State != 4 || !msg.Collapsed || !msg.IsError ||
+			msg.DurationMS != 25 || msg.Name != "read_file" || msg.Summary != "lib/app.ex" ||
+			msg.Step != step || msg.Result != "details" || msg.PreviewKind != 3 ||
+			len(msg.PreviewLines) != 1 || msg.PreviewLines[0] != "lib/app.ex" {
+			t.Fatalf("recovery did not retain the ordinary tool payload: %+v", msg)
+		}
+	}
+
+	valid := makeBody(offer, label, "SPC a S f")
+	for _, invalid := range []struct {
+		name string
+		id   uint32
+		body []byte
+	}{
+		{"zero message ID", 0, valid},
+		{"zero offer", 45, makeBody([16]byte{}, label, "")},
+		{"no action label", 45, makeBody(offer, "", "")},
+		{"truncated offer", 45, valid[:16]},
+		{"truncated label", 45, valid[:19+len(label)-1]},
+		{"truncated hint", 45, valid[:len(valid)-len(plain)-1]},
+		{"truncated tool preview", 45, valid[:len(valid)-1]},
+		{"trailing bytes", 45, append(bytes.Clone(valid), 0)},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			if got := decode(invalid.id, invalid.body); got.Present {
+				t.Fatalf("malformed recovery must reject the whole transcript: %+v", got)
+			}
+		})
+	}
+}
+
+func TestEncodeGUIAgentFolderRecovery(t *testing.T) {
+	offer := [16]byte{3, 0, 0x80, 1, 2, 3, 4, 5, 0xFF, 7, 8, 9, 0, 11, 12, 13}
+	want := append([]byte{generated.OPGuiAction, 0x7F, 0xFE, 0x10, 0, 0x29}, offer[:]...)
+	if got := EncodeGUIAgentFolderRecovery(0xFE100029, offer); !bytes.Equal(got, want) {
+		t.Fatalf("folder recovery packet = %x, want %x", got, want)
+	}
+	if got := EncodeGUIAgentFolderRecovery(0, offer); got != nil {
+		t.Fatalf("zero tool message ID produced %x", got)
+	}
+	if got := EncodeGUIAgentFolderRecovery(45, [16]byte{}); got != nil {
+		t.Fatalf("zero recovery offer produced %x", got)
 	}
 }
 

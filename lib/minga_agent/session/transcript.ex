@@ -23,8 +23,8 @@ defmodule MingaAgent.Session.Transcript do
   alias MingaAgent.Session.Transcript.Changes
   alias MingaAgent.Session.Transcript.Cursor
   alias MingaAgent.Session.Transcript.Entry
+  alias MingaAgent.Session.Transcript.Legacy
   alias MingaAgent.Session.Transcript.Snapshot
-  alias MingaAgent.Session.Transcript.Entry
   alias MingaAgent.Tool.Output
   alias MingaAgent.Tool.Output.Reference
 
@@ -103,7 +103,11 @@ defmodule MingaAgent.Session.Transcript do
     }
   end
 
-  @doc "Restores identified snapshots, invalidating all prior cursors on this incarnation."
+  @doc """
+  Restores a snapshot, invalidating all prior cursors on this incarnation.
+
+  Snapshots with no IDs use one-based positions. Valid supplied IDs are kept.
+  """
   @spec restore(
           t(),
           [Message.t()],
@@ -123,11 +127,40 @@ defmodule MingaAgent.Session.Transcript do
         %DateTime{} = changed_at
       )
       when is_list(messages) and is_list(branches) do
-    message_ids = restore_legacy_message_ids(messages, message_ids)
-    branches = restore_legacy_branch_ids(branches)
+    message_ids = snapshot_ids(messages, message_ids)
     first_id = max(transcript.next_id, highest_candidate_id(message_ids, branches) + 1)
     {entries, next_id} = normalize_messages(messages, message_ids, first_id)
     {branches, next_id} = normalize_branches(branches, next_id)
+    install_restored(transcript, entries, next_id, branches, usage, pinned_ids, changed_at)
+  end
+
+  @doc "Restores legacy display snapshots after resolving identities across their branch history."
+  @spec restore_legacy(
+          t(),
+          [Message.t()],
+          term(),
+          [restore_branch()],
+          TurnUsage.t(),
+          MapSet.t(pos_integer()),
+          DateTime.t()
+        ) :: t()
+  def restore_legacy(%__MODULE__{} = transcript, messages, ids, branches, usage, pins, changed_at) do
+    {entries, branches, pins, next_id} =
+      Legacy.identify(messages, ids, branches, pins, transcript.next_id)
+
+    install_restored(transcript, entries, next_id, branches, usage, pins, changed_at)
+  end
+
+  @spec install_restored(
+          t(),
+          [TranscriptEntry.t()],
+          pos_integer(),
+          [Branch.t()],
+          TurnUsage.t(),
+          MapSet.t(pos_integer()),
+          DateTime.t()
+        ) :: t()
+  defp install_restored(transcript, entries, next_id, branches, usage, pinned_ids, changed_at) do
     next = reset_active(transcript, entries)
 
     %{
@@ -633,26 +666,10 @@ defmodule MingaAgent.Session.Transcript do
     end
   end
 
-  @spec restore_legacy_message_ids([Message.t()], term()) :: [term()]
-  defp restore_legacy_message_ids([], _ids), do: []
-  defp restore_legacy_message_ids(_messages, ids) when is_list(ids) and ids != [], do: ids
-
-  defp restore_legacy_message_ids(messages, _ids), do: structural_ids(messages)
-
-  @spec restore_legacy_branch_ids([Branch.t() | restore_branch()]) ::
-          [Branch.t() | restore_branch()]
-  defp restore_legacy_branch_ids(branches) do
-    Enum.map(branches, fn
-      {name, messages, [], created_at} ->
-        {name, messages, structural_ids(messages), created_at}
-
-      branch ->
-        branch
-    end)
-  end
-
-  @spec structural_ids([Message.t()]) :: [pos_integer()]
-  defp structural_ids(messages), do: Enum.with_index(messages, fn _, index -> index + 1 end)
+  @spec snapshot_ids([Message.t()], term()) :: [term()]
+  defp snapshot_ids([], _ids), do: []
+  defp snapshot_ids(_messages, ids) when is_list(ids) and ids != [], do: ids
+  defp snapshot_ids(messages, _ids), do: Enum.with_index(messages, fn _, index -> index + 1 end)
 
   @spec highest_candidate_id([term()], [Branch.t() | restore_branch()]) ::
           non_neg_integer()
@@ -665,6 +682,9 @@ defmodule MingaAgent.Session.Transcript do
   defp highest_branch_id(%Branch{entries: entries}, highest) do
     Enum.reduce(entries, highest, fn entry, highest -> higher_id(entry.id, highest) end)
   end
+
+  defp highest_branch_id({_name, messages, [], _created_at}, highest),
+    do: max(highest, length(messages))
 
   defp highest_branch_id({_name, _messages, ids, _created_at}, highest) do
     Enum.reduce(ids, highest, &higher_id/2)
@@ -728,6 +748,9 @@ defmodule MingaAgent.Session.Transcript do
 
   @spec normalize_branch(String.t(), [Message.t()], [term()], DateTime.t(), pos_integer()) ::
           {Branch.t(), pos_integer()}
+  defp normalize_branch(name, messages, [], created_at, next_id),
+    do: {Branch.new(name, identified(messages), created_at), next_id}
+
   defp normalize_branch(name, messages, ids, created_at, next_id) do
     {entries, next_id} = normalize_messages(messages, ids, next_id)
     {Branch.new(name, entries, created_at), next_id}

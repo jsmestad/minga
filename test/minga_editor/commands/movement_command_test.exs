@@ -119,6 +119,54 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       assert elem(BufferProcess.cursor(buf), 0) == 0
     end
 
+    test "unwrapped j and k preserve the column after a tab across short and wide lines" do
+      buf = start_buffer("\tX\n0123456789\nab\na界z\n\n0123456789")
+      _ = BufferProcess.set_option(buf, :wrap, false)
+      _ = BufferProcess.set_option(buf, :tab_width, 2)
+      :ok = BufferProcess.move_to(buf, {0, 1})
+
+      state = Movement.execute(build_state(buf), :move_down)
+      assert BufferProcess.cursor(buf) == {1, 2}
+
+      state = Movement.execute(state, :move_up)
+      assert BufferProcess.cursor(buf) == {0, 1}
+
+      state = Movement.execute(state, :move_down)
+      state = Movement.execute(state, :move_down)
+      assert BufferProcess.cursor(buf) == {2, 1}
+
+      state = Movement.execute(state, :move_down)
+      assert BufferProcess.cursor(buf) == {3, 1}
+
+      state = Movement.execute(state, :move_down)
+      assert BufferProcess.cursor(buf) == {4, 0}
+
+      state = Movement.execute(state, :move_down)
+      assert BufferProcess.cursor(buf) == {5, 2}
+
+      _ = execute_all(state, List.duplicate(:move_up, 5))
+      assert BufferProcess.cursor(buf) == {0, 1}
+    end
+
+    test "unwrapped j and k honor a non-default tab stop inside a line" do
+      buf = start_buffer("a\tXY\n0123456789\nabcd\tZ")
+      _ = BufferProcess.set_option(buf, :wrap, false)
+      _ = BufferProcess.set_option(buf, :tab_width, 4)
+      :ok = BufferProcess.move_to(buf, {0, 3})
+
+      state = Movement.execute(build_state(buf), :move_down)
+      assert BufferProcess.cursor(buf) == {1, 5}
+
+      state = Movement.execute(state, :move_down)
+      assert BufferProcess.cursor(buf) == {2, 4}
+
+      state = Movement.execute(state, :move_up)
+      assert BufferProcess.cursor(buf) == {1, 5}
+
+      _ = Movement.execute(state, :move_up)
+      assert BufferProcess.cursor(buf) == {0, 3}
+    end
+
     test "line start and line end commands move to expected columns" do
       buf = start_buffer("hello")
       state = build_state(buf)
@@ -171,6 +219,18 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
       execute_all(state, [:move_left])
       assert BufferProcess.cursor(buf) == {0, 2}
+    end
+
+    test "vertical movement can place the insert caret after a short line's text" do
+      buf = start_buffer("\tX\nq")
+      _ = BufferProcess.set_option(buf, :wrap, false)
+      _ = BufferProcess.set_option(buf, :tab_width, 2)
+      :ok = BufferProcess.move_to(buf, {0, 1})
+      editing = VimState.transition(VimState.new(), :insert, nil)
+
+      Movement.execute(build_state(buf, editing: editing), :move_down)
+
+      assert BufferProcess.cursor(buf) == {1, 1}
     end
   end
 
@@ -526,6 +586,31 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       decs
     end
 
+    test "wrapped screen motion skips a below-line decoration row and clamps at eof" do
+      buf =
+        ["ABOVE_A", "BELOW_B", "TAIL_C", "FOUR_D", "FIVE_E", "SIX_F", "SEVEN_G"]
+        |> Enum.join("\n")
+        |> start_buffer()
+        |> decorate(&add_virtual_line(&1, 0, :below))
+
+      BufferProcess.set_option(buf, :wrap, true)
+      BufferProcess.set_option(buf, :line_numbers, :none)
+      BufferProcess.set_option(buf, :scroll_margin, 0)
+      state = build_state(buf, rows: 8, cols: 32)
+      window = SessionState.active_window_struct(state.workspace)
+      viewport = Viewport.put_top_mixed(window.viewport, 0, {:below, 0}, 1)
+      windows = Windows.set_viewport(state.workspace.windows, window.id, viewport)
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+
+      Movement.execute(state, {:move_to_screen, :top})
+      assert BufferProcess.cursor(buf) == {1, 0}
+
+      BufferProcess.replace_content(buf, "ONLY_EOF")
+      BufferProcess.move_to(buf, {0, 0})
+      Movement.execute(state, {:move_to_screen, :top})
+      assert BufferProcess.cursor(buf) == {0, 0}
+    end
+
     test "in a wrapped buffer ⌃d and ⌃u move the view and the cursor there and back" do
       buf = start_buffer(lines(0..99))
       state = buf |> build_state(rows: 10) |> put_top(20)
@@ -602,7 +687,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       buf = start_buffer("banana split")
       state = build_state(buf)
 
-      state = Movement.execute(state, {:find_char, :f, "a"})
+      state = Movement.execute(state, {:find_char, :f, "a", 1})
       assert BufferProcess.cursor(buf) == {0, 1}
 
       state = Movement.execute(state, :repeat_find_char)
@@ -619,13 +704,16 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       buf = start_buffer("x_abc_abc_end")
       state = build_state(buf)
 
-      state = Movement.execute(state, {:find_char, :t, "a"})
+      state = Movement.execute(state, {:find_char, :t, "a", 1})
       assert BufferProcess.cursor(buf) == {0, 1}
 
-      state = Movement.execute(state, {:find_char, :f, "a"})
-      assert BufferProcess.cursor(buf) == {0, 2}
+      state = Movement.execute(state, :repeat_find_char)
+      assert BufferProcess.cursor(buf) == {0, 5}
 
-      Movement.execute(state, {:find_char, :t, "a"})
+      state = Movement.execute(state, :repeat_find_char_reverse)
+      assert BufferProcess.cursor(buf) == {0, 3}
+
+      Movement.execute(state, :repeat_find_char)
       assert BufferProcess.cursor(buf) == {0, 5}
     end
 
@@ -636,7 +724,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       execute_all(state, [:move_to_line_end])
       assert elem(BufferProcess.cursor(buf), 1) > 0
 
-      state = Movement.execute(state, {:find_char, :F, "a"})
+      state = Movement.execute(state, {:find_char, :F, "a", 1})
       assert BufferProcess.cursor(buf) == {0, 5}
 
       Movement.execute(state, :repeat_find_char)

@@ -83,6 +83,10 @@ defmodule MingaEditor.Renderer.WindowCache do
           line_identity: LineIdentity.t() | nil,
           identity_buffer: pid() | nil,
           applied_change_sequence: non_neg_integer(),
+          viewport_revision:
+            {Minga.Buffer.RenderRevision.t(), Minga.Buffer.ChangeLog.sequence(),
+             non_neg_integer()}
+            | nil,
           row_slot_allocator: RowSlotAllocator.t(),
           resident_build: MingaEditor.RenderModel.Window.ResidentBuild.t() | nil,
           resident_semantic_state: MingaEditor.RenderModel.Window.ResidentSemanticState.t() | nil,
@@ -118,6 +122,7 @@ defmodule MingaEditor.Renderer.WindowCache do
             line_identity: nil,
             identity_buffer: nil,
             applied_change_sequence: 0,
+            viewport_revision: nil,
             row_slot_allocator: RowSlotAllocator.new(),
             resident_build: nil,
             resident_semantic_state: nil,
@@ -161,6 +166,7 @@ defmodule MingaEditor.Renderer.WindowCache do
         last_line_count: -1,
         last_cursor_line: -1,
         last_buf_version: -1,
+        viewport_revision: nil,
         last_context_fingerprint: nil,
         reset_pending: true,
         total_visual_rows_cache: nil,
@@ -314,22 +320,32 @@ defmodule MingaEditor.Renderer.WindowCache do
     %{cache | reset_pending: true}
   end
 
-  @doc "Reconciles durable logical-line identity from one atomic buffer snapshot."
+  @doc "Reconciles logical-line identity and records the source revision of the viewport."
   @spec sync_line_identity(t(), pid(), RenderSnapshot.t()) :: t()
-  def sync_line_identity(
-        %__MODULE__{identity_buffer: existing_buffer} = cache,
-        buffer,
-        %RenderSnapshot{} = snapshot
-      )
-      when is_pid(existing_buffer) and existing_buffer != buffer do
+  def sync_line_identity(%__MODULE__{} = cache, buffer, %RenderSnapshot{} = snapshot) do
+    cache = reconcile_line_identity(cache, buffer, snapshot)
+
+    %{
+      cache
+      | viewport_revision: {snapshot.revision_handle, snapshot.change_sequence, snapshot.version}
+    }
+  end
+
+  @spec reconcile_line_identity(t(), pid(), RenderSnapshot.t()) :: t()
+  defp reconcile_line_identity(
+         %__MODULE__{identity_buffer: existing_buffer} = cache,
+         buffer,
+         %RenderSnapshot{} = snapshot
+       )
+       when is_pid(existing_buffer) and existing_buffer != buffer do
     request_line_identity_reset(cache, buffer, snapshot)
   end
 
-  def sync_line_identity(
-        %__MODULE__{line_identity: nil} = cache,
-        buffer,
-        %RenderSnapshot{} = snapshot
-      ) do
+  defp reconcile_line_identity(
+         %__MODULE__{line_identity: nil} = cache,
+         buffer,
+         %RenderSnapshot{} = snapshot
+       ) do
     epoch = max(cache.content_epoch, 1)
 
     %{
@@ -341,17 +357,17 @@ defmodule MingaEditor.Renderer.WindowCache do
     }
   end
 
-  def sync_line_identity(
-        %__MODULE__{applied_change_sequence: sequence} = cache,
-        buffer,
-        %RenderSnapshot{change_sequence: sequence, line_count: line_count} = snapshot
-      ) do
+  defp reconcile_line_identity(
+         %__MODULE__{applied_change_sequence: sequence} = cache,
+         buffer,
+         %RenderSnapshot{change_sequence: sequence, line_count: line_count} = snapshot
+       ) do
     if LineIdentity.line_count(cache.line_identity) == line_count,
       do: cache,
       else: rehydrate_line_identity(cache, buffer, snapshot, :line_count)
   end
 
-  def sync_line_identity(%__MODULE__{} = cache, buffer, %RenderSnapshot{} = snapshot) do
+  defp reconcile_line_identity(%__MODULE__{} = cache, buffer, %RenderSnapshot{} = snapshot) do
     # ChangeLog interpretation is renderer-owned and happens before fetching.
     # A sequence mismatch here means the consumed lineage cannot describe this
     # snapshot; never apply a non-mutating snapshot delta.
@@ -375,7 +391,7 @@ defmodule MingaEditor.Renderer.WindowCache do
 
     cache
     |> mark_identity_reset()
-    |> sync_line_identity(buffer, snapshot)
+    |> reconcile_line_identity(buffer, snapshot)
   end
 
   @doc "Overlays renderer-owned committed lineage onto a stale editor snapshot."
@@ -386,6 +402,7 @@ defmodule MingaEditor.Renderer.WindowCache do
       | line_identity: identity,
         identity_buffer: buffer,
         applied_change_sequence: sequence,
+        viewport_revision: nil,
         content_epoch: LineIdentity.content_epoch(identity)
     }
   end
@@ -463,6 +480,7 @@ defmodule MingaEditor.Renderer.WindowCache do
       | line_identity: nil,
         identity_buffer: nil,
         applied_change_sequence: 0,
+        viewport_revision: nil,
         content_epoch: ContentEpoch.next(),
         row_slot_allocator: RowSlotAllocator.new(),
         resident_build: nil,

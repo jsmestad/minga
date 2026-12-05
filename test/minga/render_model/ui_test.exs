@@ -14,7 +14,6 @@ defmodule Minga.RenderModel.UITest do
       assert ui.git_status == nil
       assert ui.status_bar == nil
       assert ui.observatory == nil
-      assert ui.workspaces == nil
       assert ui.sidebars == nil
       assert ui.file_tree == nil
       assert ui.extension_overlay == nil

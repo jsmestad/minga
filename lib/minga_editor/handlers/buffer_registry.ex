@@ -38,7 +38,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias MingaEditor.State.TabBar
   alias MingaEditor.Window
   alias MingaEditor.WindowFocus
-  alias MingaEditor.WorkspaceWorkflow
   alias Minga.Project.FileTree
 
   @typedoc "Editor state (same as `MingaEditor.state()`)."
@@ -102,8 +101,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       |> EditorState.record_buffer_identity(pid, identity)
 
     next_state =
-      state
-      |> WorkspaceWorkflow.persist_changes(transitioned)
+      transitioned
       |> HighlightSync.ensure_active_buffer_presentation(old_buffer)
       |> record_jump_unless_preview(context, old_buffer)
 
@@ -242,8 +240,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
     # A buffer that crashed with unsaved text announced its swap file.
     # The file is reopened with that text once the dead buffer is gone.
-    state
-    |> WorkspaceWorkflow.persist_changes(transitioned)
+    transitioned
     |> CrashRecovery.schedule(crash, was_active?)
   end
 
@@ -377,7 +374,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
         prepared.workspace.windows
         |> Windows.active_struct()
         |> Window.unfold_containing([line])
-        |> Window.remember_cursor(position)
+        |> Window.set_cursor(position)
 
       workspace = SessionState.replace_window(prepared.workspace, window.id, window)
 

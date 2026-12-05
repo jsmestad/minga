@@ -1,0 +1,18 @@
+# In the macOS agent composer, Escape leaves Insert. The first i re-enters it, and the second i types exactly one character.
+{"action":"launch","files":{"notes.txt":"Agent prompt regression fixture\n"},"open":"notes.txt","agent":[{"done":"Draft received."}],"config":["set :lsp_auto_start, false"],"width":1100,"height":760}
+{"action":"key","keys":"<Space>av"}
+{"action":"waitFrame","quietMs":1000}
+{"action":"key","keys":"<Esc>i"}
+{"action":"text","text":"draft"}
+{"action":"key","keys":"<Esc>"}
+{"action":"waitFrame"}
+{"action":"capture","name":"normal"}
+{"action":"key","keys":"i"}
+{"action":"waitFrame"}
+{"action":"capture","name":"insert"}
+{"action":"key","keys":"i"}
+{"action":"waitFrame"}
+{"action":"capture","name":"typed-i"}
+{"action":"key","keys":"<Esc>ii"}
+{"action":"waitFrame"}
+{"action":"capture","name":"immediate-reentry"}

@@ -109,9 +109,6 @@ enum DriverTargets {
         Rule(prefix: "act-menu-", surface: "actmenu", role: "field", label: .fixed("filter"), contains: "-filter"),
         Rule(prefix: "git-file-", surface: "git", role: "file"),
         Rule(prefix: "git-section-", surface: "git", role: "section"),
-        Rule(prefix: "workspace-switcher", surface: "workspace", role: "switcher", label: .fixed("switcher")),
-        Rule(prefix: "workspace-agent-button", surface: "workspace", role: "button", label: .fixed("agent")),
-        Rule(prefix: "workspace-row-", surface: "workspace", role: "row"),
         Rule(prefix: "resync-retry-button", surface: "resync", role: "button", label: .fixed("retry")),
     ]
 
@@ -119,8 +116,6 @@ enum DriverTargets {
     static let surfaces: [String: String] = [
         "file-tree": "filetree",
         "sidebar": "sidebar",
-        "workspace-header": "workspace",
-        "workspace-tabbar": "tabbar",
         "editor-hover-details": "hover",
         "protocol-error-overlay": "error",
     ]

@@ -48,13 +48,13 @@ public enum ChatMessageEntry: Identifiable {
             try tally.add(summary)
             try tally.add(result)
             try tally.add(previewLines)
-            try tally.add(step.text)
+            try step.measureOwnedPayload(into: &tally)
         case .styledToolCall(_, let name, let summary, _, _, _, _, _, let resultLines, _, let previewLines, _, let step):
             try tally.add(name)
             try tally.add(summary)
             try Wire.StyledTextRun.measureOwnedPayload(lines: resultLines, into: &tally)
             try tally.add(previewLines)
-            try tally.add(step.text)
+            try step.measureOwnedPayload(into: &tally)
         case .approvalToolCall(_, let name, let summary, let toolCallId, let sessionId, let requestId, _, let previewLines):
             try tally.add(name)
             try tally.add(summary)

@@ -11,8 +11,6 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 	chrome := ChromePayload{Opcode: opcode, Name: opcodeName(opcode), Bytes: len(payload)}
 
 	switch opcode {
-	case generated.OPGuiWorkspaces:
-		chrome.Spaces, chrome.Summary, chrome.Bytes = decodeWorkspaces(payload)
 	case generated.OPGuiMinibuffer:
 		chrome.Mini, chrome.Summary, chrome.Bytes = decodeMinibuffer(payload)
 	case generated.OPGuiCompletion:
@@ -34,7 +32,7 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 		if err != nil {
 			return ChromePayload{}, true, fmt.Errorf("malformed gui_act_menu: %w", err)
 		}
-		if end != size || menu.Visible > 1 || menu.Role > 2 || len(menu.Lead) > 2 ||
+		if end != size || menu.Visible > 1 || menu.Role > 2 || menu.BoundKeys > 1 || len(menu.Lead) > 2 ||
 			(menu.Visible == 1 && menu.OfferID == 0) {
 			return ChromePayload{}, true, fmt.Errorf("malformed gui_act_menu: invalid offer, flags, or trailing data")
 		}

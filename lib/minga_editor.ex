@@ -20,6 +20,7 @@ defmodule MingaEditor do
   alias MingaEditor.Agent.SubagentPeekComposer
   alias MingaEditor.Agent.SubagentPeekSession
   alias MingaEditor.Agent.SessionStart
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.Events
   alias MingaEditor.Agent.UIState
   alias Minga.Buffer
@@ -117,6 +118,7 @@ defmodule MingaEditor do
 
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
+  alias MingaEditor.Shell.Traditional.TasksDrawerWorkflow
 
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
 
@@ -462,6 +464,23 @@ defmodule MingaEditor do
 
   @impl true
   @spec handle_call(term(), GenServer.from(), state()) :: {:reply, term(), state()}
+  def handle_call({:task_mcp_submit, launch, goal, submission_id, deadline}, {caller, _}, state)
+      when node(caller) == node() do
+    {reply, next} = TaskWorkflow.submit(state, launch, goal, submission_id, deadline)
+
+    next =
+      if next === state do
+        state
+      else
+        next |> TasksDrawerWorkflow.keep_presented_selection(state) |> schedule_render(16)
+      end
+
+    {:reply, reply, next}
+  end
+
+  def handle_call({:task_mcp_read, handle}, {caller, _}, state) when node(caller) == node(),
+    do: {:reply, TaskWorkflow.read(state, handle), state}
+
   def handle_call(
         {:stage_remote_attachment, request,
          {server, id, session,
@@ -1039,21 +1058,12 @@ defmodule MingaEditor do
   end
 
   # ── File watcher notification ──
-  def handle_info({:file_changed_on_disk, path} = msg, state) do
-    new_state = FileWatcherHelpers.handle_file_change(state, path)
-    expanded = Path.expand(path)
-    source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
+  def handle_info({:file_changed_on_disk, path, :bulk}, state) do
+    handle_file_changed_on_disk(state, path, :bulk)
+  end
 
-    new_state =
-      MessageLog.log_file(
-        new_state,
-        "External change detected",
-        "External change detected: #{path}",
-        source
-      )
-
-    new_state = FileEventHandler.dispatch(new_state, msg)
-    {:noreply, if(source, do: schedule_render(new_state, 16), else: new_state)}
+  def handle_info({:file_changed_on_disk, path}, state) do
+    handle_file_changed_on_disk(state, path, :native)
   end
 
   def handle_info(
@@ -1546,6 +1556,21 @@ defmodule MingaEditor do
     {:noreply, state |> SessionStart.attached(session, token) |> schedule_render(16)}
   end
 
+  def handle_info({:task_turn_accepted, session, handle, request}, state),
+    do: {:noreply, TaskWorkflow.accept_receipt(state, handle, session, request)}
+
+  def handle_info({:task_turn_completed, session, handle, request, result}, state),
+    do: {:noreply, TaskWorkflow.settle_receipt(state, handle, session, request, result)}
+
+  def handle_info({:task_conversation_released, id, token}, state),
+    do: {:noreply, SessionStart.task_view_released(state, id, token)}
+
+  def handle_info({:task_mcp_ready, descriptor}, state) do
+    message = "Task MCP descriptor: #{descriptor}"
+    Log.info_recorded(:agent, message)
+    {:noreply, state |> MessageLog.append_to_store(message, :info) |> schedule_render(16)}
+  end
+
   def handle_info({:agent_session_start_timeout, token}, state) do
     {:noreply, state |> SessionStart.timeout(token) |> schedule_render(16)}
   end
@@ -1792,6 +1817,7 @@ defmodule MingaEditor do
          :unrelated <- TranscriptSync.response(state, message) |> render_handled(),
          :unrelated <- SubagentPeekSession.response(state, message) |> render_handled(),
          :unrelated <- TurnRequest.response(state, message) |> render_handled(),
+         :unrelated <- TaskWorkflow.receipt_down(state, message),
          :unrelated <- SessionStart.response(state, message) |> render_handled() do
       SessionFollowUp.response(state, message) |> render_handled()
     end
@@ -2508,5 +2534,22 @@ defmodule MingaEditor do
     )
 
     state
+  end
+
+  defp handle_file_changed_on_disk(state, path, source) do
+    new_state = FileWatcherHelpers.handle_file_change(state, path, source)
+    expanded = Path.expand(path)
+    buffer_source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
+
+    new_state =
+      MessageLog.log_file(
+        new_state,
+        "External change detected",
+        "External change detected: #{path}",
+        buffer_source
+      )
+
+    new_state = FileEventHandler.dispatch(new_state, {:file_changed_on_disk, path})
+    {:noreply, if(buffer_source, do: schedule_render(new_state, 16), else: new_state)}
   end
 end

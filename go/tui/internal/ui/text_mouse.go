@@ -230,7 +230,7 @@ func composedUTF16OffsetAtCell(text string, scrollLeft, cell int) int {
 	utf16Offset := 0
 	for graphemes := uniseg.NewGraphemes(text); graphemes.Next(); {
 		grapheme := graphemes.Str()
-		displayCol += max(displayWidth(grapheme), 1)
+		displayCol += displayWidth(grapheme)
 		if target < displayCol {
 			return utf16Offset
 		}

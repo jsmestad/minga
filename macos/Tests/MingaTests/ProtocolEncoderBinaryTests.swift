@@ -937,6 +937,32 @@ struct EncoderGUIActionTests {
         #expect(payload == Data(expected))
     }
 
+    @Test("Folder recovery sends only the displayed message ID and opaque offer")
+    func agentFolderRecoveryLayout() {
+        let offer = Wire.FolderRecoveryOffer(
+            high: 0x05060708090A0B0C, low: 0x0D0E0F1011121314,
+            label: "New conversation in folder…", keyHint: "SPC a f"
+        )
+        let payload = captureFrame {
+            #expect($0.send(.agentFolderRecovery(messageID: 0x01020304, offer: offer)).wasAccepted)
+        }
+        let expected: [UInt8] = [OP_GUI_ACTION, 0x7F] + Array(1...20)
+        #expect(payload == Data(expected))
+    }
+
+    @Test("Folder recovery rejects a missing message ID or missing offer")
+    func agentFolderRecoveryRejection() {
+        let zeroOffer = Wire.FolderRecoveryOffer(high: 0, low: 0, label: "New conversation in folder…", keyHint: "")
+        let offer = Wire.FolderRecoveryOffer(high: 0, low: 1, label: zeroOffer.label, keyHint: "")
+        let actions: [OutboundAction] = [.agentFolderRecovery(messageID: 1, offer: zeroOffer), .agentFolderRecovery(messageID: 0, offer: offer)]
+        for action in actions {
+            let wire = captureWire { #expect(!$0.send(action).wasAccepted) }
+            let payloadSize = wire.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            #expect(wire.count == 4 + payloadSize)
+            #expect(wire.dropFirst(4).first == OP_LOG_MESSAGE)
+        }
+    }
+
     @Test("execute_command encodes command name with length prefix")
     func executeCommandLayout() {
         let payload = captureFrame { $0.send(.executeCommand(name: "buffer_prev")) }
@@ -961,42 +987,6 @@ struct EncoderGUIActionTests {
         let payload = captureFrame { $0.send(.whichKeyBack(path: "SPC")) }
 
         #expect(payload == Data([OP_GUI_ACTION, GUI_ACTION_WHICH_KEY_BACK, 0, 3] + Array("SPC".utf8)))
-    }
-
-    @Test("workspace_rename encodes id and name with length prefix")
-    func workspaceRenameLayout() {
-        let payload = captureFrame { $0.send(.workspaceRename(id: 7, name: "Research Bot")) }
-
-        #expect(payload[0] == OP_GUI_ACTION)
-        #expect(payload[1] == GUI_ACTION_WORKSPACE_RENAME)
-        #expect(readU16(payload, 2) == 7)
-        let nameLen = readU16(payload, 4)
-        #expect(payload.count == 6 + Int(nameLen))
-        let (name, end) = readString16(payload, 4)
-        #expect(name == "Research Bot")
-        #expect(end == payload.count)
-    }
-
-    @Test("workspace_set_icon encodes id and icon with compact length prefix")
-    func workspaceSetIconLayout() {
-        let payload = captureFrame { $0.send(.workspaceSetIcon(id: 7, icon: "cpu")) }
-
-        #expect(payload.count == 8)
-        #expect(payload[0] == OP_GUI_ACTION)
-        #expect(payload[1] == GUI_ACTION_WORKSPACE_SET_ICON)
-        #expect(readU16(payload, 2) == 7)
-        #expect(payload[4] == 3)
-        #expect(String(data: payload[5..<8], encoding: .utf8) == "cpu")
-    }
-
-    @Test("workspace_close encodes just action type and workspace id")
-    func workspaceCloseLayout() {
-        let payload = captureFrame { $0.send(.workspaceClose(id: 7)) }
-
-        #expect(payload.count == 4)
-        #expect(payload[0] == OP_GUI_ACTION)
-        #expect(payload[1] == GUI_ACTION_WORKSPACE_CLOSE)
-        #expect(readU16(payload, 2) == 7)
     }
 
     @Test("notification dismiss encodes action type and notification id")

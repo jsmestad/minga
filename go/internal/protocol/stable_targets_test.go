@@ -20,6 +20,7 @@ func TestGUISendersUseOnlyRemainingActions(t *testing.T) {
 		"GUIActionAgentToolToggle":         false,
 		"GUIActionAgentToolApproval":       false,
 		"GUIActionAgentReadRetainedOutput": false,
+		"GUIActionAgentFolderRecovery":     false,
 		"GUIActionAgentComposerSubmit":     false,
 		"GUIActionAgentComposerQueue":      false,
 		"GUIActionAgentOpenQuestion":       false,

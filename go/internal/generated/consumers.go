@@ -34,7 +34,6 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiFileTree:               "gui_file_tree",
 	OPGuiFileTreeSelection:      "gui_file_tree_selection",
 	OPGuiHoverAction:            "gui_hover_action",
-	OPGuiWorkspaces:             "gui_workspaces",
 	OPGuiNotifications:          "gui_notifications",
 	OPGuiObservatory:            "gui_observatory",
 	OPGuiEditTimeline:           "gui_edit_timeline",

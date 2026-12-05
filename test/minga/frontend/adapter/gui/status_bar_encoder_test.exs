@@ -18,13 +18,12 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
   alias Minga.RenderModel.UI.StatusBar.Selection
   alias Minga.RenderModel.UI.StatusBar.Review
   alias Minga.RenderModel.UI.StatusBar.Segment
-  alias Minga.RenderModel.UI.StatusBar.Workspace
 
   @op_gui_status_bar Minga.Protocol.Opcodes.gui_status_bar()
 
   describe "encode/2" do
     test "encodes complete buffer status sections directly from the canonical model" do
-      model = %StatusBar{content_kind: :buffer, data: status_data(), workspace: workspace()}
+      model = %StatusBar{content_kind: :buffer, data: status_data()}
 
       {cmd, _caches} = StatusBarEncoder.encode(model, Caches.new())
       sections = decode_sections(cmd)
@@ -48,11 +47,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
       assert sections[0x0C] == <<1::8, 5::32>>
 
       assert <<0::8, 2::16, 5::16, "tests", 4::8, "grep">> = sections[0x09]
-
-      assert <<0::16, 0::8, 0::8, flags::16, 3::16, 4::16, 5::16, 1::16, 5::8, "Files", 6::8,
-               "folder">> = sections[0x0D]
-
-      assert Bitwise.band(flags, 0x01) == 0x01
     end
 
     test "encodes format 3 modeline segments exactly, with drop rank, state, compact form, key and label" do
@@ -136,7 +130,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
       }
 
       data = %{status_data() | message: "No code actions here", message_actions: [action]}
-      model = %StatusBar{content_kind: :buffer, data: data, workspace: workspace()}
+      model = %StatusBar{content_kind: :buffer, data: data}
 
       {cmd, _caches} = StatusBarEncoder.encode(model, Caches.new())
       sections = decode_sections(cmd)
@@ -153,8 +147,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
     test "encodes the needs-you count (0x14) only while a task needs you" do
       model = %StatusBar{
         content_kind: :buffer,
-        data: %{status_data() | needs_you_count: 2},
-        workspace: workspace()
+        data: %{status_data() | needs_you_count: 2}
       }
 
       {cmd, _caches} = StatusBarEncoder.encode(model, Caches.new())
@@ -165,7 +158,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
     end
 
     test "omits pending_keys section (0x0E) when empty" do
-      model = %StatusBar{content_kind: :buffer, data: status_data(), workspace: workspace()}
+      model = %StatusBar{content_kind: :buffer, data: status_data()}
 
       {cmd, _caches} = StatusBarEncoder.encode(model, Caches.new())
       sections = decode_sections(cmd)
@@ -175,7 +168,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
 
     test "encodes pending_keys section (0x0E) when set" do
       data = %{status_data() | pending_keys: "\"a2d"}
-      model = %StatusBar{content_kind: :buffer, data: data, workspace: workspace()}
+      model = %StatusBar{content_kind: :buffer, data: data}
 
       {cmd, _caches} = StatusBarEncoder.encode(model, Caches.new())
       sections = decode_sections(cmd)
@@ -293,7 +286,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
           }
       }
 
-      model = %StatusBar{content_kind: :agent, data: data, workspace: workspace()}
+      model = %StatusBar{content_kind: :agent, data: data}
 
       {cmd, _caches} = StatusBarEncoder.encode(model, Caches.new())
       sections = decode_sections(cmd)
@@ -553,21 +546,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
         background_label: "tests",
         active_tool_name: "grep"
       }
-    }
-  end
-
-  @spec workspace() :: Workspace.t()
-  defp workspace do
-    %Workspace{
-      id: 0,
-      kind: :manual,
-      label: "Files",
-      icon: "folder",
-      attention_count: 1,
-      draft_count: 3,
-      conflict_count: 4,
-      running_background_count: 5,
-      attention?: true
     }
   end
 

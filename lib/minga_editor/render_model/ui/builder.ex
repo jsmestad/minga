@@ -31,7 +31,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias MingaEditor.RenderModel.UI.SubagentPeekBuilder
   alias MingaEditor.RenderModel.UI.ThemeBuilder
   alias MingaEditor.RenderModel.UI.WhichKeyBuilder
-  alias MingaEditor.RenderModel.UI.WorkspacesBuilder
   alias MingaEditor.StatusBar.Data, as: StatusBarData
   alias MingaEditor.UI.WhichKey.Counts, as: WhichKeyCounts
   alias Minga.RenderModel
@@ -51,7 +50,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
       git_status: build_git_status(ctx),
       status_bar: build_status_bar(sb_data, ctx),
       observatory: ObservatoryBuilder.build(ctx.intent.frame.shell_state),
-      workspaces: WorkspacesBuilder.build(ctx),
       sidebars: SidebarsBuilder.build(ctx),
       file_tree: FileTreeBuilder.build(ctx),
       picker: PickerBuilder.build(ctx),
@@ -134,7 +132,7 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   defp build_status_bar(nil, _ctx), do: nil
 
   defp build_status_bar(status_bar_data, ctx) do
-    StatusBarBuilder.build(status_bar_data, ctx.intent.frame.theme, ctx)
+    StatusBarBuilder.build(status_bar_data, ctx.intent.frame.theme)
   end
 
   defp gui_only(%Context{gui?: true}, value), do: value

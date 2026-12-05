@@ -8,8 +8,20 @@ defmodule MingaEditor.Window.RenderCache do
   `MingaEditor.Renderer.State` and `MingaEditor.Renderer.WindowCache` instead.
   """
 
-  @enforce_keys [:viewport_top, :viewport_left, :cursor_line, :cursor_col, :buffer_version]
-  defstruct [:viewport_top, :viewport_left, :cursor_line, :cursor_col, :buffer_version]
+  @enforce_keys [
+    :viewport_top,
+    :viewport_left,
+    :cursor_line,
+    :cursor_col,
+    :buffer_version
+  ]
+  defstruct [
+    :viewport_top,
+    :viewport_left,
+    :cursor_line,
+    :cursor_col,
+    :buffer_version
+  ]
 
   @type t :: %__MODULE__{
           viewport_top: non_neg_integer(),

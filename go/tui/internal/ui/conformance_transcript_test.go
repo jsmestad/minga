@@ -216,8 +216,8 @@ func TestFocusConformanceCorpusEnumerated(t *testing.T) {
 		}
 		shared++
 	}
-	if shared != 7 || nativeOnly != 10 {
-		t.Fatalf("focus scenarios = %d shared + %d native-only, want 7 + 10; run mix conformance.gen", shared, nativeOnly)
+	if shared != 7 || nativeOnly != 9 {
+		t.Fatalf("focus scenarios = %d shared + %d native-only, want 7 + 9; run mix conformance.gen", shared, nativeOnly)
 	}
 }
 
@@ -722,12 +722,9 @@ func assertConformancePointer(t *testing.T, model *Model, i int, step conformanc
 	window := model.frames.Windows[step.WindowID]
 
 	// Drive the real pointer path: mousePacket -> normalizePresentationMouse.
-	// mousePacket subtracts the header height (input.go), so the encoded row is
-	// body-relative: body row 0 is the window's committed top row.
-	headerHeight := model.layout.header.Height
 	packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{
 		X:      step.PointerCol,
-		Y:      headerHeight + step.PointerRow,
+		Y:      step.PointerRow,
 		Button: tea.MouseLeft,
 	}))
 	if !ok {

@@ -252,8 +252,8 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
   end
 
   @spec run_open_action(EditorState.t(), HoverPopup.open_action()) :: EditorState.t()
-  defp run_open_action(state, {:goto_location, uri, line, col}),
-    do: LspActions.open_location(state, uri, line, col)
+  defp run_open_action(state, {:goto_location, uri, line, col, encoding}),
+    do: LspActions.open_location(state, uri, line, col, encoding)
 
   defp run_open_action(state, {:open_session, session_id, tool_call_id}),
     do: Commands.Agent.open_session(state, session_id, tool_call_id)

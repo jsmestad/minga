@@ -16,7 +16,7 @@ nonisolated public enum ActMenuTarget: Equatable, Sendable {
     case fold(windowID: UInt16, generation: UInt64, sourceLine: UInt32)
     case fileTree(generation: UInt64, itemID: String)
     case approval(sessionID: String, requestID: String, toolCallID: String)
-    case tasksDrawer(rowID: String)
+    case tasksDrawer(rowID: String, offer: UInt64)
 }
 
 nonisolated public enum ReviewRibbonKind: UInt8, Equatable, Sendable {
@@ -100,8 +100,10 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case paste(String)
     case log(level: UInt8, message: String)
     case emptyStateActivate(id: String)
-    /// A click in the tasks drawer: the row's identity and what the click did there.
-    case tasksDrawerAction(rowID: String, action: String)
+    /// A pointer interaction with the committed row and its approval offer, if any.
+    case tasksDrawerAction(rowID: String, action: String, offer: UInt64, targetVisible: Bool = false)
+    /// A raw key in the committed Tasks drawer. The BEAM resolves the binding.
+    case tasksDrawerKey(codepoint: UInt32, modifiers: UInt8, offer: UInt64, targetVisible: Bool = false)
     /// A visit, dismissal or recovery from the exact Diagnostics offer.
     case diagnosticsDrawerAction(offer: UInt64, kind: UInt8, row: UInt64)
     /// A jump to a row of, or the dismissal of, the exact quickfix list on screen. Row is the row id (its index plus one).
@@ -114,7 +116,9 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case hoverFocus(offer: UInt64)
     case pickerQueryChanged(generation: UInt32, editSequence: UInt32, text: String)
     case pickerItemActivate(generation: UInt32, activationID: UInt32)
-    case actMenuAction(offerID: UInt64, actionID: UInt16)
+    case actMenuAction(offerID: UInt64, actionID: UInt16, targetVisible: Bool? = nil)
+    case actMenuKey(offerID: UInt64, codepoint: UInt32, modifiers: UInt8, targetVisible: Bool)
+    case actMenuFilterText(offerID: UInt64, text: String)
     case actMenuTarget(ActMenuTarget)
     case reviewRibbonAct(windowID: UInt16, gutterRevision: UInt64, kind: ReviewRibbonKind, unit: UInt64, sourceLine: UInt32, byteColumn: UInt32, screenRow: UInt16, screenColumn: UInt16)
     /// The result rows the picker list of one picker generation shows. The BEAM pages the picker by `rows`.
@@ -137,6 +141,8 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case agentToolApproval(sessionId: String, requestId: String, toolCallId: String, decision: AgentApprovalDecision)
     case agentToolToggle(messageID: UInt32)
     case agentReadRetainedOutput(messageID: UInt32, offer: Wire.RetainedOutputOffer)
+    /// Opens the folder chooser for the exact recovery offer the user selected.
+    case agentFolderRecovery(messageID: UInt32, offer: Wire.FolderRecoveryOffer)
     case agentComposerSubmit(generation: UInt64, offer: UInt64)
     case agentComposerQueue(generation: UInt64, offer: UInt64, followUp: Bool, target: AgentQueueTarget)
     case agentQueueAction(Wire.AgentQueue.Action, origin: Wire.AgentQueue.Origin, row: Wire.AgentQueue.RowIdentity?, removed: Wire.AgentQueue.RowIdentity?)
@@ -161,9 +167,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case gitFetch(panelID: UInt64)
     case gitCommitAmend(panelID: UInt64, message: String)
     case gitPullAndRetry(toastID: UInt64)
-    case workspaceRename(id: UInt16, name: String)
-    case workspaceSetIcon(id: UInt16, icon: String)
-    case workspaceClose(id: UInt16)
     case spaceLeaderChord(codepoint: UInt32, modifiers: UInt8)
     /// Presses a which-key row's key while the panel on `path` is still open.
     case whichKeyPress(path: String, codepoint: UInt32, modifiers: UInt8)

@@ -112,6 +112,15 @@ defmodule Minga.LSP.Client do
     GenServer.call(server, :encoding)
   end
 
+  @doc "Returns the negotiated position encoding only after initialization completes."
+  @spec ready_encoding(GenServer.server()) ::
+          {:ok, PositionEncoding.encoding()} | {:error, :client_not_ready | :client_unavailable}
+  def ready_encoding(server) do
+    GenServer.call(server, :ready_encoding)
+  catch
+    :exit, {_reason, {GenServer, :call, _args}} -> {:error, :client_unavailable}
+  end
+
   @doc "Returns the project root path."
   @spec root_path(GenServer.server()) :: String.t()
   def root_path(server) do
@@ -575,6 +584,12 @@ defmodule Minga.LSP.Client do
   def handle_call(:encoding, _from, state) do
     {:reply, state.encoding, state}
   end
+
+  def handle_call(:ready_encoding, _from, %{status: :ready, encoding: encoding} = state),
+    do: {:reply, {:ok, encoding}, state}
+
+  def handle_call(:ready_encoding, _from, state),
+    do: {:reply, {:error, :client_not_ready}, state}
 
   def handle_call(:root_path, _from, state) do
     {:reply, state.root_path, state}

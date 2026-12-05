@@ -79,9 +79,23 @@ final class EditorNSView: MTKView {
         let peekComposerToken: String?
         let parentComposerPresentation: UInt64?
         let actMenuOfferID: UInt64?
+        let tasksKeyOrigin: TasksKeyOrigin?
     }
     private var imeCommitTarget: IMECommitTarget?
     private var textInputCallbacksSuppressed = false
+    private enum TasksKeyOrigin: Equatable {
+        case drawer(UInt64, targetVisible: Bool)
+        case menu(UInt64, targetVisible: Bool)
+
+        var withoutAuthority: Self {
+            switch self {
+            case .drawer: .drawer(0, targetVisible: false)
+            case .menu(let offer, _): .menu(offer, targetVisible: false)
+            }
+        }
+    }
+    private var heldTasksKeys: Set<UInt16> = []
+    private var tasksKeyOriginForEvent: TasksKeyOrigin?
 
     var presentedActMenuGeometry: PresentedEditorGeometry? { editorPresentation?.geometry }
 
@@ -1843,6 +1857,16 @@ final class EditorNSView: MTKView {
         endFoldTransition()
         resetCursorBlink()
         let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        let presentedOrigin = tasksPresentationOrigin
+        if event.isARepeat {
+            if heldTasksKeys.contains(event.keyCode), presentedOrigin == nil { return }
+        } else if presentedOrigin != nil {
+            heldTasksKeys.insert(event.keyCode)
+        } else {
+            heldTasksKeys.remove(event.keyCode)
+        }
+        tasksKeyOriginForEvent = event.isARepeat ? presentedOrigin?.withoutAuthority : presentedOrigin
+        defer { tasksKeyOriginForEvent = nil }
 
         if imeComposition.hasMarkedText && !imeCommitTargetIsCurrent {
             cancelIMEComposition()
@@ -1904,6 +1928,17 @@ final class EditorNSView: MTKView {
             return
         }
 
+        if !imeComposition.hasMarkedText, mods == 0, (event.keyCode == 36 || event.keyCode == 76),
+           let generation = dispatcher.guiState.minibufferState.presentedReview {
+            if !event.isARepeat {
+                encoder.send(.semanticItemActivate(
+                    surface: .commandCompletion, intent: 1, generation: generation,
+                    itemID: Data("Confirm".utf8)
+                ))
+            }
+            return
+        }
+
         if !imeComposition.hasMarkedText,
            focusPolicy.focusOwnerState.decodedOwner?.retainsNativeHoverSelection == true,
            dispatcher.guiState.hoverPopupState.scrollFocusedDocument(event, in: window) {
@@ -1916,7 +1951,7 @@ final class EditorNSView: MTKView {
 
         // Special keys outside composition bypass IME.
         if let codepoint = KeyPressIdentity.namedCodepoint(event.keyCode) {
-            if !ownsActMenu, handleSubagentPeekActivation(codepoint: codepoint, modifiers: mods) { return }
+            if tasksKeyOrigin == nil, !ownsActMenu, handleSubagentPeekActivation(codepoint: codepoint, modifiers: mods) { return }
             sendKeyPress(codepoint: codepoint, modifiers: mods)
             return
         }
@@ -1948,6 +1983,7 @@ final class EditorNSView: MTKView {
     }
 
     override func keyUp(with event: NSEvent) {
+        heldTasksKeys.remove(event.keyCode)
         // Space leader key-chord: SPC keyUp clears the chord state.
         if let chars = event.charactersIgnoringModifiers, chars == " " {
             applySpaceLeader(spaceLeader.spaceUp())
@@ -3625,8 +3661,18 @@ final class EditorNSView: MTKView {
         }
     }
 
-    /// A peek commit carries the marked text's original destination through the BEAM focus boundary.
-    private func commitIMEText(_ text: String, target: IMECommitTarget?) {
+    /// Composed text keeps its original destination across the BEAM focus boundary.
+    private func commitIMEText(_ text: String, target: IMECommitTarget?, wasComposing: Bool) {
+        if let origin = target?.tasksKeyOrigin {
+            var scalars = text.unicodeScalars.makeIterator()
+            if !wasComposing, let scalar = scalars.next(), scalars.next() == nil {
+                sendTasksKey(codepoint: scalar.value, modifiers: 0, origin: origin)
+            } else if case .menu(let offer, _) = origin, offer != 0, !text.isEmpty {
+                recoveryManager?.onKeySent()
+                encoder.send(.actMenuFilterText(offerID: offer, text: text))
+            }
+            return
+        }
         if target?.actMenuOfferID != nil {
             for scalar in text.unicodeScalars { sendKeyPress(codepoint: scalar.value, modifiers: 0) }
             return
@@ -3635,7 +3681,8 @@ final class EditorNSView: MTKView {
             encoder.send(.subagentPeek(.insertText, windowID: window, displayed: token, target: text, row: 0, column: 0))
             return
         }
-        if let presentation = target?.parentComposerPresentation {
+        // AppKit also calls insertText for ordinary keys. The BEAM must interpret those in key order, not as edits to the last rendered draft.
+        if wasComposing, let presentation = target?.parentComposerPresentation {
             encoder.send(.subagentPeek(.insertText, windowID: 65_534, displayed: String(presentation), target: text, row: 0, column: 0))
             return
         }
@@ -3660,7 +3707,8 @@ final class EditorNSView: MTKView {
             peekWindowID: peek?.windowID,
             peekComposerToken: peek?.token,
             parentComposerPresentation: parentComposerOwnsText ? chat.promptPresentation : nil,
-            actMenuOfferID: actMenuOfferID
+            actMenuOfferID: actMenuOfferID,
+            tasksKeyOrigin: tasksKeyOrigin
         )
     }
 
@@ -3734,8 +3782,12 @@ final class EditorNSView: MTKView {
     /// dispatcher recorder.
     private func sendKeyPress(codepoint: UInt32, modifiers: UInt8) {
         let focusOwner = focusPolicy.focusOwnerState.decodedOwner
+        if let origin = tasksKeyOrigin {
+            sendTasksKey(codepoint: codepoint, modifiers: modifiers, origin: origin)
+            return
+        }
         let localEditorKeys = focusOwner?.ownsAgentQueue != true && focusOwner?.ownsActMenu != true
-            && focusOwner?.ownsOutputDrawer != true
+            && focusOwner?.ownsOutputDrawer != true && focusOwner?.ownsTasksDrawer != true
         if focusOwner?.ownsPicker == true,
            let preview = dispatcher.guiState.pickerState.previewActivation(codepoint: codepoint, modifiers: modifiers) {
             recoveryManager?.onKeySent()
@@ -3757,6 +3809,44 @@ final class EditorNSView: MTKView {
         let receipt = encoder.send(.keyPress(codepoint: codepoint, modifiers: modifiers, sequence: seq, composerOffer: composerOffer))
         if receipt.wasAccepted, focusOwner?.ownsPicker == true {
             dispatcher.previewPickerNavigation(codepoint: codepoint, modifiers: modifiers, sequence: seq)
+        }
+    }
+
+    private var tasksKeyOrigin: TasksKeyOrigin? { tasksKeyOriginForEvent ?? tasksPresentationOrigin }
+
+    private var tasksPresentationOrigin: TasksKeyOrigin? {
+        let owner = focusPolicy.focusOwnerState.decodedOwner
+        let menu = dispatcher.guiState.actMenuState
+        let committedMenu = owner?.ownsActMenu == true && menu.menu?.boundKeys == true ? menu.menu?.offerID : nil
+        if let offer = matchingOffer(committedMenu, painted: menu.keyboardPresentation.paintedKeyOffer(in: window)) {
+            let visible = offer != 0 && menu.requestPresentation.paintedKeyOffer(in: window) == offer
+            return .menu(offer, targetVisible: visible)
+        }
+        let drawer = dispatcher.guiState.tasksDrawerState
+        let committedDrawer = owner?.ownsTasksDrawer == true ? drawer.drawer.keyOffer : nil
+        guard let offer = matchingOffer(committedDrawer, painted: drawer.keyboardPresentation.paintedKeyOffer(in: window)) else {
+            return nil
+        }
+        let visible = offer != 0 && drawer.requestPresentation.paintedKeyOffer(in: window) == offer
+        return .drawer(offer, targetVisible: visible)
+    }
+
+    private func matchingOffer(_ committed: UInt64?, painted: UInt64?) -> UInt64? {
+        // During either half of a transition, keep the origin but no authority.
+        committed == painted ? painted : 0
+    }
+
+    private func sendTasksKey(codepoint: UInt32, modifiers: UInt8, origin: TasksKeyOrigin) {
+        recoveryManager?.onKeySent()
+        switch origin {
+        case .drawer(let offer, let targetVisible):
+            encoder.send(.tasksDrawerKey(codepoint: codepoint, modifiers: modifiers, offer: offer,
+                                         targetVisible: targetVisible))
+        case .menu(let offer, let targetVisible):
+            if offer != 0 {
+                encoder.send(.actMenuKey(offerID: offer, codepoint: codepoint, modifiers: modifiers,
+                                         targetVisible: targetVisible))
+            }
         }
     }
 
@@ -4389,7 +4479,7 @@ extension EditorNSView: @MainActor NSTextInputClient {
 
         // Send committed text to the BEAM.
         guard !textInputCallbacksSuppressed, targetIsCurrent, !text.isEmpty else { return }
-        commitIMEText(text, target: target)
+        commitIMEText(text, target: target, wasComposing: wasComposing)
         needsDisplay = true
     }
 
@@ -4424,7 +4514,7 @@ extension EditorNSView: @MainActor NSTextInputClient {
         if !textInputCallbacksSuppressed, targetIsCurrent,
            let text = imeComposition.unmark()
         {
-            commitIMEText(text, target: imeCommitTarget)
+            commitIMEText(text, target: imeCommitTarget, wasComposing: true)
         } else {
             imeComposition.clear()
             if !targetIsCurrent { textInputCallbacksSuppressed = true }

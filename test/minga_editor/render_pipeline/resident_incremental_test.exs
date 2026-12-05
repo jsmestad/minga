@@ -15,6 +15,8 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Layout
   alias MingaEditor.Mouse
+  alias MingaEditor.Mouse.HitTest
+  alias MingaEditor.Mouse.Target.Buffer, as: BufferTarget
   alias MingaEditor.Mouse.Target.Text, as: TextTarget
   alias MingaEditor.Mouse.TextEvent
   alias Minga.RenderModel.Window.Row
@@ -152,7 +154,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     {contents, _cursor, output} = Content.build_content(input, scrolls)
     renderer = BufferChanges.commit(renderer, output, intent)
     receipt = RenderReceipt.from_output(output, 0, 0, 0)
-    editor = EditorState.integrate_synchronous_renderer_receipt(editor, receipt)
+
+    editor =
+      EditorState.integrate_synchronous_renderer_receipt(
+        editor,
+        receipt,
+        RenderReceipt.read_buffer_revisions(receipt)
+      )
+
     model = contents |> List.first() |> Map.fetch!(:models) |> List.first()
     {model, %{editor: editor, renderer: renderer, output: output}}
   end
@@ -867,6 +876,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {scrolled, _} = calls.result
       assert scrolled.row_store_mode == :windowed
       assert scrolled.geometry.viewport.top > marked.geometry.viewport.top
+      assert length(scrolled.gutter.entries) == length(scrolled.rows)
+
+      assert Enum.map(scrolled.gutter.entries, & &1.buf_line) ==
+               Enum.map(scrolled.rows, & &1.buf_line)
+
+      assert Enum.all?(scrolled.gutter.entries, &is_atom(&1.sign_type))
       assert Authorship.regions(scrolled.gutter.authorship) == marks
       refute Enum.any?(calls.messages, &match?({:render_review_regions, _, _}, &1))
     end
@@ -2002,7 +2017,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert model.row_delta == nil
     end
 
-    test "virtual lines that take a window past the row limit keep it windowed, and the wheel still moves it" do
+    test "wheel ticks move through virtual rows even past the residence limit" do
       # 65,400 lines are within the line limit; a lens above every tenth of the first 2,000 lines makes 65,600 rows.
       editor = gui_state(content: long_content(65_400), rows: 12, cols: 60, filetype: :text)
       BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
@@ -2011,25 +2026,23 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       {model, state} = build_frame(state)
       assert model.row_store_mode == :windowed
-
-      # A windowed frame lays its rows out from the first row of a line's group and stores its top as that line, so
-      # the wheel moves it by lines. A wheel that moved it by rows would land inside line 0's group, which the frame
-      # stores back as the group's first row, and the top would never move.
+      assert [%{text: "lens 0"}, %{text: "line 1: content here for testing"} | _] = model.rows
       id = state.editor.workspace.windows.active
 
-      tops =
-        Enum.map_reduce(1..3, state, fn _tick, state ->
-          editor = Mouse.handle_scroll_batch(state.editor, id, 1, :down)
-          {_model, state} = build_frame(%{state | editor: editor})
+      Enum.reduce([{0, 1}, {1, 0}, {2, 0}], state, fn {line, offset}, state ->
+        editor = Mouse.handle_scroll_batch(state.editor, id, 1, :down)
+        {model, state} = build_frame(%{state | editor: editor})
+        expected_text = "line #{line + 1}: content here for testing"
+        assert [%{text: ^expected_text} | _] = model.rows
 
-          viewport =
-            MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport
+        viewport = state.editor.workspace.windows.map[id].viewport
+        assert {viewport.top, viewport.visual_row_offset} == {line, offset}
 
-          {{viewport.top, viewport.mixed_row_anchor}, state}
-        end)
-        |> elem(0)
-
-      assert tops == [{1, nil}, {2, nil}, {3, nil}]
+        {row, col, _width, _height} = model.geometry.text_rect
+        assert {:buffer, target} = HitTest.resolve_buffer(state.editor, row, col)
+        assert BufferTarget.position(target) == {line, 0}
+        state
+      end)
     end
 
     test "a top with virtual rows above it stays where it is frame after frame" do

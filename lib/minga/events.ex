@@ -161,15 +161,18 @@ defmodule Minga.Events do
     When `delta` is `nil`, the change was not described (a content replacement, a batch, or an undo or redo too
     large to describe) and subscribers should fall back to full sync. One operation can publish several events,
     one per delta, in sequence order and at the same version.
+
+    `cursor_shift` can still carry a parked cursor through a known line insertion or deletion without a text delta.
     """
 
     @enforce_keys [:buffer, :source, :sequence]
-    defstruct [:buffer, :source, :delta, :version, :sequence]
+    defstruct [:buffer, :source, :delta, :cursor_shift, :version, :sequence]
 
     @type t :: %__MODULE__{
             buffer: pid(),
             source: Minga.Buffer.EditSource.t(),
             delta: Minga.Buffer.EditDelta.t() | nil,
+            cursor_shift: Minga.Buffer.CursorShift.t() | nil,
             version: non_neg_integer() | nil,
             sequence: Minga.Buffer.ChangeLog.sequence()
           }

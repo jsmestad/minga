@@ -197,13 +197,13 @@ func TestTimelineReviewFitsSmallBandsAndOneFile(t *testing.T) {
 					if button != nil {
 						t.Fatal("a band with no file rows must not expose Review targets")
 					}
-					_, handled := model.localMouse(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown, X: 4, Y: 16}))
+					_, handled := model.localMouse(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown, X: 4, Y: 15}))
 					if !handled {
 						t.Fatal("a tiny visible band must contain wheel input without indexing a nonexistent row")
 					}
 					return
 				}
-				if button == nil || button.StartX != 4 || button.EndX != 11 || button.StartY != 18 {
+				if button == nil || button.StartX != 4 || button.EndX != 11 || button.StartY != 17 {
 					t.Fatalf("one-file Review must remain visible in a narrow band, got %+v", button)
 				}
 				timeline, _ := model.editTimeline()
@@ -509,7 +509,7 @@ func TestTimelineChromePadsEmptyAllocationAndRequiresPlacement(t *testing.T) {
 	model := timelineReviewModel(nil)
 	_ = model.View()
 	layer := model.timelineLayer()
-	if layer == nil || layer.GetX() != 4 || layer.GetY() != 16 || layer.Height() != 6 || layer.Width() != 60 {
+	if layer == nil || layer.GetX() != 4 || layer.GetY() != 15 || layer.Height() != 6 || layer.Width() != 60 {
 		t.Fatalf("empty chrome did not occupy its complete authored allocation: %+v", layer)
 	}
 	if _, active := model.overlayWinner(); active {

@@ -55,32 +55,6 @@ public struct StatusBarUpdate: Sendable {
         }
     }
 
-    public struct WorkspaceInfo: Sendable, Equatable {
-        public let id: UInt16
-        public let kind: WorkspaceKind
-        public let status: AgentStatus
-        public let flags: WorkspaceEntryFlags
-        public let draftCount: UInt16
-        public let conflictCount: UInt16
-        public let backgroundCount: UInt16
-        public let attentionCount: UInt16
-        public let label: String
-        public let icon: String
-
-        public init(id: UInt16, kind: UInt8, status: UInt8, flags: UInt16, draftCount: UInt16, conflictCount: UInt16, backgroundCount: UInt16, attentionCount: UInt16, label: String, icon: String) {
-            self.id = id
-            self.kind = WorkspaceKind(rawValue: kind)
-            self.status = AgentStatus(rawValue: status)
-            self.flags = WorkspaceEntryFlags(rawValue: flags)
-            self.draftCount = draftCount
-            self.conflictCount = conflictCount
-            self.backgroundCount = backgroundCount
-            self.attentionCount = attentionCount
-            self.label = label
-            self.icon = icon
-        }
-    }
-
     public let contentKind: EditorContentKind
     public let mode: EditorMode
     public let cursorLine: UInt32
@@ -117,7 +91,6 @@ public struct StatusBarUpdate: Sendable {
     public let modelineLeftSegments: [Wire.StatusBarSegment]
     public let modelineRightSegments: [Wire.StatusBarSegment]
     public let selection: SelectionInfo
-    public let workspace: WorkspaceInfo?
     /// vim showcmd: pending key sequence typed but not yet resolved. Empty when nothing is pending.
     public let pendingKeys: String
     public let review: Review?
@@ -163,7 +136,6 @@ public struct StatusBarUpdate: Sendable {
         modelineLeftSegments: [Wire.StatusBarSegment] = [],
         modelineRightSegments: [Wire.StatusBarSegment] = [],
         selection: SelectionInfo = .init(mode: 0, size: 0),
-        workspace: WorkspaceInfo? = nil,
         pendingKeys: String = "",
         review: Review? = nil,
         messageActions: [Wire.EmptyListAction] = [],
@@ -207,7 +179,6 @@ public struct StatusBarUpdate: Sendable {
         self.modelineLeftSegments = modelineLeftSegments
         self.modelineRightSegments = modelineRightSegments
         self.selection = selection
-        self.workspace = workspace
         self.pendingKeys = pendingKeys
         self.review = review
     }

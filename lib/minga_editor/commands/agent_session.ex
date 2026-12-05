@@ -14,9 +14,11 @@ defmodule MingaEditor.Commands.AgentSession do
   alias Minga.Buffer
   alias MingaEditor.Agent.CatalogStartup
   alias MingaEditor.Agent.ConversationWorkflow
+  alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.SessionStart
   alias MingaEditor.Agent.StartFailure
   alias MingaEditor.Agent.StartRequest
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.HighlightSync
@@ -30,9 +32,33 @@ defmodule MingaEditor.Commands.AgentSession do
 
   # ── Session lifecycle ──────────────────────────────────────────────────────
 
+  @doc "Starts a fresh conversation at the confirmed working folder with an unsent text draft."
+  @spec start_in_folder(state(), WorkingFolder.launch_selection(), String.t()) :: state()
+  def start_in_folder(state, selection, draft),
+    do: start_conversation(state, launch_folder: selection, draft: draft)
+
   @doc "Starts a new named conversation and opens its split unless started in the background."
   @spec start_conversation(state(), keyword()) :: state()
   def start_conversation(state, opts) do
+    {state, id, request} = initialize_conversation(state, opts)
+
+    state =
+      if Keyword.get(opts, :background, false),
+        do: state,
+        else: Conversations.open_in_split(state, id)
+
+    start_pinned_conversation(state, id, request, opts)
+  end
+
+  @doc "Starts a conversation without showing it; returns its ID to the presentation caller."
+  @spec start_background_conversation(state(), keyword()) :: {state(), String.t()}
+  def start_background_conversation(state, opts) do
+    {state, id, request} = initialize_conversation(state, opts)
+    {start_pinned_conversation(state, id, request, opts), id}
+  end
+
+  @spec initialize_conversation(state(), keyword()) :: {state(), String.t(), StartRequest.t()}
+  defp initialize_conversation(state, opts) do
     id = "session-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
 
     request =
@@ -42,24 +68,52 @@ defmodule MingaEditor.Commands.AgentSession do
         Keyword.get(opts, :follow_up)
       )
 
+    explicit_folder = Keyword.get(opts, :launch_folder)
+
     entry =
-      Conversation.new(id, UIState.toggle(UIState.new()), state.workspace.file_tree.project_root)
+      Conversation.new(id, UIState.toggle(UIState.new()), start_root(state, explicit_folder))
 
     state =
       state
       |> Conversations.open(entry)
       |> start_on_model(id, Keyword.get(opts, :model))
 
-    state =
-      if Keyword.get(opts, :background, false),
-        do: state,
-        else: Conversations.open_in_split(state, id)
+    {state, id, request}
+  end
 
-    selection = state |> launch_working_folder() |> WorkingFolder.pin_launch()
+  @spec start_pinned_conversation(state(), String.t(), StartRequest.t(), keyword()) :: state()
+  defp start_pinned_conversation(state, id, request, opts) do
+    selection =
+      case request.follow_up do
+        {:task_prompt, _goal, _id, _handle, launch} ->
+          launch
+
+        _internal ->
+          Keyword.get_lazy(opts, :launch_folder, fn ->
+            WorkingFolder.pin_launch(launch_working_folder(state))
+          end)
+      end
 
     state
     |> Conversations.update(id, &Conversation.pin_launch_folder(&1, selection))
+    |> seed_draft(id, Keyword.get(opts, :draft, ""))
     |> begin_start(id, request)
+  end
+
+  @spec start_root(state(), WorkingFolder.launch_selection() | nil) :: String.t() | nil
+  defp start_root(state, nil), do: state.workspace.file_tree.project_root
+  defp start_root(_state, {folder, _identity}), do: WorkingFolder.root(folder)
+
+  @spec seed_draft(state(), String.t(), String.t()) :: state()
+  defp seed_draft(state, _id, ""), do: state
+
+  defp seed_draft(state, id, text) do
+    update_workspace_ui(state, id, fn ui ->
+      ui
+      |> PromptBuffer.ensure()
+      |> PromptBuffer.set_prompt_text(text)
+      |> UIState.record_prompt_edit()
+    end)
   end
 
   @doc """
@@ -111,14 +165,22 @@ defmodule MingaEditor.Commands.AgentSession do
 
   @spec begin_start(state(), String.t(), StartRequest.t()) :: state()
   defp begin_start(state, workspace_id, %StartRequest{} = request) do
-    if SessionStart.pending?(state, workspace_id) do
-      state
-    else
+    with false <- SessionStart.pending?(state, workspace_id),
+         {:ok, state} <- TaskWorkflow.reserve_live(state, workspace_id, request.follow_up) do
       state
       |> update_workspace_ui(workspace_id, &UIState.transition_chat(&1, :starting))
       |> CatalogStartup.continue(
         {:start, workspace_id, request.hooks?, request.recover?, request.follow_up}
       )
+    else
+      {:error, :live_capacity} ->
+        NoticeWorkflow.publish(
+          state,
+          "Minga is at its limit for externally started conversations."
+        )
+
+      _already_starting ->
+        state
     end
   end
 
@@ -201,6 +263,7 @@ defmodule MingaEditor.Commands.AgentSession do
     state
     |> fail_drawer_task(failure)
     |> update_workspace_ui(id, &UIState.fail_start(&1, failure))
+    |> TaskWorkflow.retire_refused_start(id)
   end
 
   # The panel takes its model from configuration only (#3641). With no
@@ -211,17 +274,7 @@ defmodule MingaEditor.Commands.AgentSession do
     with {:ok, %Conversation{session: nil, remote_session: nil, ui: ui, launch_folder: selection}} <-
            Conversations.fetch(state, id),
          {:ok, folder} <- WorkingFolder.validate_launch(selection) do
-      panel = Panel.ensure_configured_model(ui.panel, state.interaction.options_server)
-      state = update_workspace_ui(state, id, &UIState.replace_panel(&1, panel))
-      {view, _created?} = project = project_view_from_root(WorkingFolder.root(folder))
-
-      opts =
-        state
-        |> session_start_opts(panel, view, folder, request.hooks?, request.recover?)
-        |> Keyword.put(:session_id, id)
-        |> put_conversation_title(request.follow_up)
-
-      SessionStart.request(state, id, opts, project, request)
+      start_in_folder(state, id, ui, folder, selection, request)
     else
       :folder_changed ->
         workspace_start_failed(state, id, StartFailure.launch_folder_changed(request))
@@ -231,8 +284,58 @@ defmodule MingaEditor.Commands.AgentSession do
     end
   end
 
+  @spec start_in_folder(
+          state(),
+          String.t(),
+          UIState.t(),
+          WorkingFolder.t(),
+          WorkingFolder.launch_selection(),
+          StartRequest.t()
+        ) ::
+          state()
+  defp start_in_folder(state, id, ui, folder, selection, request) do
+    {view, _created?} = project = project_view_from_root(WorkingFolder.root(folder), request)
+
+    if task_launch_allowed?(state, id, request.follow_up, view) do
+      panel = Panel.ensure_configured_model(ui.panel, state.interaction.options_server)
+      state = update_workspace_ui(state, id, &UIState.replace_panel(&1, panel))
+
+      opts =
+        state
+        |> session_start_opts(panel, view, folder, request.hooks?, request.recover?)
+        |> Keyword.put(:session_id, id)
+        |> Keyword.put(:launch_folder, selection)
+        |> put_conversation_title(request.follow_up)
+        |> manage_task_view(state, id, view)
+
+      SessionStart.request(state, id, opts, project, request)
+    else
+      if view, do: ProjectView.close(view)
+      workspace_start_failed(state, id, StartFailure.launch_folder_changed(request))
+    end
+  end
+
+  @spec task_launch_allowed?(state(), String.t(), SessionStart.follow_up(), ProjectView.t() | nil) ::
+          boolean()
+  defp task_launch_allowed?(state, id, {:task_prompt, _, _, _, launch}, view) do
+    not is_nil(view) and not is_nil(TaskWorkflow.live_token(state, id)) and
+      TaskWorkflow.in_launch_scope?(state, launch)
+  end
+
+  defp task_launch_allowed?(_state, _id, _ui, _view), do: true
+
+  @spec manage_task_view(keyword(), state(), String.t(), ProjectView.t() | nil) :: keyword()
+  defp manage_task_view(opts, state, id, %ProjectView{launch_folder: {_, _}} = view) do
+    Keyword.put(opts, :managed_task_view, {view, self(), id, TaskWorkflow.live_token(state, id)})
+  end
+
+  defp manage_task_view(opts, _state, _id, _view), do: opts
+
   @spec put_conversation_title(keyword(), SessionStart.follow_up()) :: keyword()
   defp put_conversation_title(opts, {:prompt, goal, _task}),
+    do: Keyword.put(opts, :conversation_title, goal)
+
+  defp put_conversation_title(opts, {:task_prompt, goal, _task, _handle, _launch}),
     do: Keyword.put(opts, :conversation_title, goal)
 
   defp put_conversation_title(opts, _follow_up), do: opts
@@ -679,11 +782,18 @@ defmodule MingaEditor.Commands.AgentSession do
 
   defp maybe_put_provider_module(opts, _provider_module), do: opts
 
-  @spec project_view_from_root(String.t() | nil) :: {ProjectView.t() | nil, boolean()}
-  defp project_view_from_root(nil), do: {nil, false}
+  @spec project_view_from_root(String.t() | nil, StartRequest.t()) ::
+          {ProjectView.t() | nil, boolean()}
+  defp project_view_from_root(nil, _request), do: {nil, false}
 
-  defp project_view_from_root(root) do
-    case ProjectView.direct(root) do
+  defp project_view_from_root(root, request) do
+    opts =
+      case request.follow_up do
+        {:task_prompt, _, _, _, launch} -> [launch_folder: launch]
+        _ordinary -> []
+      end
+
+    case ProjectView.direct(root, opts) do
       {:ok, project_view} -> {project_view, true}
       {:error, _reason} -> {nil, false}
     end

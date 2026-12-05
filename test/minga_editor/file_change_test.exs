@@ -29,6 +29,80 @@ defmodule MingaEditor.FileChangeTest do
     assert notice_message(ctx) =~ "reloaded"
   end
 
+  @tag :tmp_dir
+  test "clean buffer reloads an atomic same-size replacement with unchanged metadata", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "same-metadata.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+
+    atomic_replace(path, "bbbb")
+    File.touch!(path, mtime)
+    assert %{mtime: ^mtime, size: 4} = File.stat!(path, time: :posix)
+    notify_file_changed(ctx, path)
+
+    assert buffer_content(ctx) == "bbbb"
+    assert notice_message(ctx) =~ "reloaded"
+  end
+
+  @tag :tmp_dir
+  test "clean buffer acknowledges metadata-only drift when content is unchanged", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "same-content.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+
+    File.touch!(path, mtime + 1)
+    notify_file_changed(ctx, path)
+
+    assert buffer_content(ctx) == "aaaa"
+    assert notice_message(ctx) == nil
+    assert Minga.Buffer.State.mtime(:sys.get_state(ctx.buffer)) == mtime + 1
+  end
+
+  @tag :tmp_dir
+  test "dirty buffer prompts after a metadata-only event when content later changes", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "dirty-after-metadata.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+
+    File.touch!(path, mtime + 1)
+    notify_file_changed(ctx, path)
+    send_keys_sync(ctx, "ix<Esc>")
+
+    File.write!(path, "bbbb")
+    notify_file_changed(ctx, path)
+
+    assert conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "x")
+  end
+
+  @tag :tmp_dir
+  test "dirty buffer prompts for an atomic same-size replacement with unchanged metadata", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "dirty-same-metadata.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+    send_keys_sync(ctx, "ix<Esc>")
+
+    atomic_replace(path, "bbbb")
+    File.touch!(path, mtime)
+    assert %{mtime: ^mtime, size: 4} = File.stat!(path, time: :posix)
+    notify_file_changed(ctx, path)
+
+    assert conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "x")
+  end
+
   # Regression for #3886: a reload that changed the line count left the
   # renderer without line identity, and every later frame was dropped.
   @tag :tmp_dir
@@ -103,6 +177,92 @@ defmodule MingaEditor.FileChangeTest do
     assert String.contains?(buffer_content(ctx), "local")
     refute conflict_open?(ctx)
     assert BufferProcess.save(ctx.buffer) == {:error, :file_changed}
+  end
+
+  @tag :tmp_dir
+  test "missing baseline ignores external create and keeps ordinary save safe", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "created-later.txt")
+    ctx = start_editor("", file_path: path)
+    send_keys_sync(ctx, "ilocal<Esc>")
+
+    File.write!(path, "external")
+    notify_file_changed(ctx, path)
+
+    refute conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "local")
+    assert BufferProcess.save(ctx.buffer) == {:error, :file_changed}
+    assert File.read!(path) == "external"
+  end
+
+  @tag :tmp_dir
+  test "failed conflict reload keeps prompt active", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "vanished.txt")
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path)
+    send_keys_sync(ctx, "ix<Esc>")
+
+    File.write!(path, "external")
+    notify_file_changed(ctx, path)
+    File.rm!(path)
+    send_key_sync(ctx, ?r)
+
+    assert conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "x")
+    assert notice_message(ctx) =~ "reload failed"
+  end
+
+  @tag :tmp_dir
+  test "bulk metadata drift verifies unchanged bytes for clean and dirty buffers", %{
+    tmp_dir: tmp_dir
+  } do
+    clean_path = Path.join(tmp_dir, "bulk-clean.txt")
+    File.write!(clean_path, "same")
+    %{mtime: clean_mtime} = File.stat!(clean_path, time: :posix)
+    clean = start_editor("same", file_path: clean_path)
+
+    File.touch!(clean_path, clean_mtime + 1)
+    send(clean.editor, {:file_changed_on_disk, Path.expand(clean_path), :bulk})
+    _ = editor_state(clean)
+
+    assert buffer_content(clean) == "same"
+    assert notice_message(clean) == nil
+
+    dirty_path = Path.join(tmp_dir, "bulk-dirty.txt")
+    File.write!(dirty_path, "same")
+    %{mtime: dirty_mtime} = File.stat!(dirty_path, time: :posix)
+    dirty = start_editor("same", file_path: dirty_path)
+    send_keys_sync(dirty, "ix<Esc>")
+
+    File.touch!(dirty_path, dirty_mtime + 1)
+    send(dirty.editor, {:file_changed_on_disk, Path.expand(dirty_path), :bulk})
+    _ = editor_state(dirty)
+
+    refute conflict_open?(dirty)
+    assert String.contains?(buffer_content(dirty), "x")
+  end
+
+  @tag :tmp_dir
+  test "delayed hint after newer reload reconciles current disk state", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "stale-reload.txt")
+    File.write!(path, "original")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("original", file_path: path)
+
+    atomic_replace(path, "external")
+    File.touch!(path, mtime)
+    assert File.read!(path) == "external"
+
+    atomic_replace(path, "original")
+    File.touch!(path, mtime)
+    assert :ok = Minga.Buffer.reload(ctx.buffer)
+
+    send(ctx.editor, {:file_changed_on_disk, Path.expand(path)})
+    _ = editor_state(ctx)
+
+    assert buffer_content(ctx) == "original"
+    assert notice_message(ctx) == nil
   end
 
   @tag :tmp_dir
@@ -186,6 +346,12 @@ defmodule MingaEditor.FileChangeTest do
     send(watcher, {:file_event, nil, {project_file, [:created]}})
     :sys.get_state(watcher)
     assert_receive {:file_changed_on_disk, ^project_file}, 500
+  end
+
+  defp atomic_replace(path, content) do
+    replacement = path <> ".replacement"
+    File.write!(replacement, content)
+    File.rename!(replacement, path)
   end
 
   defp notify_file_changed(ctx, path) do

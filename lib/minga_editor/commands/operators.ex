@@ -29,14 +29,42 @@ defmodule MingaEditor.Commands.Operators do
       else: Helpers.apply_operator_motion(buf, state, motion, :delete)
   end
 
+  def execute(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        {:delete_motion_counted, motion, count}
+      )
+      when is_integer(count) and count >= 2 do
+    if read_only?(buf),
+      do: read_only_msg(state),
+      else: Helpers.apply_operator_motion_counted(buf, state, motion, count, :delete)
+  end
+
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:change_motion, motion}) do
     if read_only?(buf),
       do: read_only_msg(state),
       else: Helpers.apply_operator_motion(buf, state, motion, :delete)
   end
 
+  def execute(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        {:change_motion_counted, motion, count}
+      )
+      when is_integer(count) and count >= 2 do
+    if read_only?(buf),
+      do: read_only_msg(state),
+      else: Helpers.apply_operator_motion_counted(buf, state, motion, count, :change)
+  end
+
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:yank_motion, motion}) do
     Helpers.apply_operator_motion(buf, state, motion, :yank)
+  end
+
+  def execute(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        {:yank_motion_counted, motion, count}
+      )
+      when is_integer(count) and count >= 2 do
+    Helpers.apply_operator_motion_counted(buf, state, motion, count, :yank)
   end
 
   # ── Line-wise operators (dd / yy / cc / S) ────────────────────────────────

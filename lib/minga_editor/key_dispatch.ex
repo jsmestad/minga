@@ -15,6 +15,7 @@ defmodule MingaEditor.KeyDispatch do
   alias Minga.Editing, as: CoreEditing
 
   alias Minga.Editing.Model.Vim, as: VimModel
+  alias MingaEditor.ChangeRecorder
   alias MingaEditor.ChangeTracking
   alias MingaEditor.Commands
   alias MingaEditor.Editing
@@ -46,6 +47,40 @@ defmodule MingaEditor.KeyDispatch do
     end
   end
 
+  @doc "Cancels unfinished Vim input before another surface takes over."
+  @spec cancel_pending(EditorState.t()) :: EditorState.t()
+  def cancel_pending(%EditorState{workspace: %{editing: %{mode: :operator_pending}}} = state) do
+    # Go through the mode so macro recording and dot-repeat see the operator cancel.
+    dispatch_vim_key(state, 27, 0)
+  end
+
+  def cancel_pending(
+        %EditorState{workspace: %{editing: %{mode: :normal, mode_state: mode_state}}} = state
+      ) do
+    state = clear_pending_change_keys(state)
+
+    case Mode.clear_pending(mode_state) do
+      ^mode_state ->
+        state
+
+      next ->
+        state
+        |> Editing.update_mode_state(fn _ -> next end)
+        |> MacroReplay.record_cancellation()
+    end
+  end
+
+  def cancel_pending(%EditorState{} = state),
+    do: Editing.update_mode_state(state, &Mode.clear_pending/1)
+
+  @spec clear_pending_change_keys(EditorState.t()) :: EditorState.t()
+  defp clear_pending_change_keys(state) do
+    case Editing.change_recorder(state) do
+      %ChangeRecorder{pending_keys: []} -> state
+      recorder -> Editing.set_change_recorder(state, ChangeRecorder.clear_pending(recorder))
+    end
+  end
+
   @spec dispatch_vim_key(EditorState.t(), non_neg_integer(), non_neg_integer()) :: EditorState.t()
   defp dispatch_vim_key(state, codepoint, modifiers) do
     key = {codepoint, modifiers}
@@ -59,6 +94,9 @@ defmodule MingaEditor.KeyDispatch do
     vim_state = VimModel.from_editor(old_mode, mode_state)
     {new_mode, commands, new_vim_state} = VimModel.process_key(vim_state, key)
     {_, new_mode_state} = VimModel.to_editor(new_vim_state)
+
+    {new_mode, commands, new_mode_state, state} =
+      cancel_invalid_counted_line_end(new_mode, commands, new_mode_state, state)
 
     # Record keys for dot repeat, unless we're currently replaying.
     state = ChangeTracking.maybe_record_change(state, old_mode, new_mode, commands, key)
@@ -158,6 +196,41 @@ defmodule MingaEditor.KeyDispatch do
       {next, {:replay_macro, register}} -> MacroReplay.replay(next, register)
       next -> next
     end
+  end
+
+  @spec cancel_invalid_counted_line_end(
+          Mode.mode(),
+          [Mode.command()],
+          Mode.state(),
+          EditorState.t()
+        ) :: {Mode.mode(), [Mode.command()], Mode.state(), EditorState.t()}
+  defp cancel_invalid_counted_line_end(new_mode, commands, mode_state, state) do
+    if counted_line_end_command?(commands) and counted_line_end_on_last_line?(state) do
+      {:normal, [], Mode.initial_state(), Editing.reset_active_register(state)}
+    else
+      {new_mode, commands, mode_state, state}
+    end
+  end
+
+  @spec counted_line_end_command?([Mode.command()]) :: boolean()
+  defp counted_line_end_command?([
+         {operator, :line_end, _count}
+       ])
+       when operator in [
+              :change_motion_counted,
+              :delete_motion_counted,
+              :yank_motion_counted
+            ],
+       do: true
+
+  defp counted_line_end_command?(_commands), do: false
+
+  @spec counted_line_end_on_last_line?(EditorState.t()) :: boolean()
+  defp counted_line_end_on_last_line?(%{workspace: %{buffers: %{active: nil}}}), do: false
+
+  defp counted_line_end_on_last_line?(%{workspace: %{buffers: %{active: buf}}}) do
+    {line, _col} = Buffer.cursor(buf)
+    line == Buffer.line_count(buf) - 1
   end
 
   @spec command_name(Mode.command()) :: atom()

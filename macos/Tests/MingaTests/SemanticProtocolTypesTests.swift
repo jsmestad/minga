@@ -158,29 +158,6 @@ struct SemanticProtocolTypesTests {
         #expect(MessageSubsystem(rawValue: 8) == .unknown(rawValue: 8))
     }
 
-    @Test("Workspace enums preserve known and future values")
-    func workspaceEnums() {
-        #expect(WorkspaceKind(rawValue: 0) == .manual)
-        #expect(WorkspaceKind(rawValue: 1) == .agent)
-        #expect(WorkspaceKind(rawValue: 2) == .unknown(rawValue: 2))
-
-        let modes: [(UInt8, WorkspaceViewMode)] = [
-            (0, .editor),
-            (1, .agent),
-            (2, .fileTree),
-            (3, .other)
-        ]
-        for (rawValue, expected) in modes {
-            #expect(WorkspaceViewMode(rawValue: rawValue) == expected)
-            #expect(expected.rawValue == rawValue)
-        }
-        #expect(WorkspaceViewMode(rawValue: 4) == .unknown(rawValue: 4))
-
-        #expect(WorkspaceTabKind(rawValue: 0) == .file)
-        #expect(WorkspaceTabKind(rawValue: 1) == .agent)
-        #expect(WorkspaceTabKind(rawValue: 2) == .unknown(rawValue: 2))
-    }
-
     @Test("Option sets expose known options while retaining unknown bits")
     func optionSets() {
         let status = StatusBarFlags(rawValue: 0x8D)
@@ -189,45 +166,11 @@ struct SemanticProtocolTypesTests {
         #expect(status.contains(.safeMode))
         #expect(status.unknownBits == 0x80)
         #expect(status.rawValue == 0x8D)
-
-        let workspace = WorkspaceFlags(rawValue: 0x81)
-        #expect(workspace.contains(.hasAttention))
-        #expect(workspace.unknownBits == 0x80)
-
-        let entry = WorkspaceEntryFlags(rawValue: 0x8003)
-        #expect(entry.contains(.attention))
-        #expect(entry.contains(.closeable))
-        #expect(entry.unknownBits == 0x8000)
-
-        let tab = WorkspaceTabFlags(rawValue: 0x8045)
-        #expect(tab.contains(.dirty))
-        #expect(tab.contains(.draft))
-        #expect(tab.contains(.ephemeral))
-        #expect(tab.unknownBits == 0x8000)
     }
 
     @Test("Wire view models decode semantic fields at construction")
     func wireViewModels() {
         let completion = Wire.CompletionItem(kind: 7, label: "when", detail: "keyword")
         #expect(completion.kind == .keyword)
-
-        let workspace = Wire.WorkspaceEntry(
-            id: 1,
-            kind: 9,
-            status: 8,
-            flags: 0x8003,
-            colorR: 0,
-            colorG: 0,
-            colorB: 0,
-            tabCount: 0,
-            draftCount: 0,
-            conflictCount: 0,
-            runningBackgroundCount: 0,
-            label: "Future",
-            icon: ""
-        )
-        #expect(workspace.kind == .unknown(rawValue: 9))
-        #expect(workspace.status == .unknown(rawValue: 8))
-        #expect(workspace.flags.rawValue == 0x8003)
     }
 }

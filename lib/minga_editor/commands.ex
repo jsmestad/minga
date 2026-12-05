@@ -49,7 +49,6 @@ defmodule MingaEditor.Commands do
   alias MingaEditor.Commands.Operators
   alias MingaEditor.Commands.Tool
   alias MingaEditor.Commands.Visual
-  alias MingaEditor.Commands.Workspace, as: WorkspaceCommands
   alias MingaEditor.FileTree.Delete, as: FileTreeDelete
   alias MingaEditor.Editing
   alias MingaEditor.LspActions
@@ -340,7 +339,12 @@ defmodule MingaEditor.Commands do
     end)
   end
 
-  def execute(state, {:find_char, _, _} = cmd) do
+  def execute(state, {:find_char, _, _, _} = cmd) do
+    guard_buffer(state, fn -> Movement.execute(state, cmd) end)
+  end
+
+  def execute(state, {command, _count} = cmd)
+      when command in [:repeat_find_char, :repeat_find_char_reverse] do
     guard_buffer(state, fn -> Movement.execute(state, cmd) end)
   end
 
@@ -348,12 +352,14 @@ defmodule MingaEditor.Commands do
     guard_buffer(state, fn -> Movement.execute(state, cmd) end)
   end
 
-  def execute(state, {:workspace_goto, workspace_id})
-      when is_integer(workspace_id) and workspace_id >= 0 do
-    WorkspaceCommands.workspace_goto_by_id(state, workspace_id)
+  # ── Parameterized editing ─────────────────────────────────────────────────
+  def execute(state, {:paste_before, count} = cmd) when is_integer(count) and count > 0 do
+    guard_buffer(state, fn -> EditingCommands.execute(state, cmd) end)
   end
 
-  # ── Parameterized editing ─────────────────────────────────────────────────
+  def execute(state, {:paste_after, count} = cmd) when is_integer(count) and count > 0 do
+    guard_buffer(state, fn -> EditingCommands.execute(state, cmd) end)
+  end
 
   def execute(state, {:delete_chars_at, _} = cmd) do
     guard_buffer(state, fn -> EditingCommands.execute(state, cmd) end)
@@ -413,11 +419,23 @@ defmodule MingaEditor.Commands do
     guard_buffer(state, fn -> Operators.execute(state, cmd) end)
   end
 
+  def execute(state, {:delete_motion_counted, _, _} = cmd) do
+    guard_buffer(state, fn -> Operators.execute(state, cmd) end)
+  end
+
   def execute(state, {:change_motion, _} = cmd) do
     guard_buffer(state, fn -> Operators.execute(state, cmd) end)
   end
 
+  def execute(state, {:change_motion_counted, _, _} = cmd) do
+    guard_buffer(state, fn -> Operators.execute(state, cmd) end)
+  end
+
   def execute(state, {:yank_motion, _} = cmd) do
+    guard_buffer(state, fn -> Operators.execute(state, cmd) end)
+  end
+
+  def execute(state, {:yank_motion_counted, _, _} = cmd) do
     guard_buffer(state, fn -> Operators.execute(state, cmd) end)
   end
 

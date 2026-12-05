@@ -192,8 +192,7 @@ defmodule MingaEditor.Agent.SessionStartTest do
   defp state(manager) do
     state = TestHelpers.base_state(rendering: :disabled)
 
-    state =
-      MingaEditor.WorkspaceWorkflow.install_tab_bar(state, TabBar.new(Tab.new_file(1, "f.ex")))
+    state = put_in(state.shell_runtime.state.tab_bar, TabBar.new(Tab.new_file(1, "f.ex")))
 
     connection = AgentConnection.new(Minga.Test.StubProvider)
     %{state | agent_connection: %{connection | session_manager: manager}}

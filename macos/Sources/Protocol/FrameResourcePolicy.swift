@@ -291,6 +291,17 @@ extension Wire.AgentMarkdownBlock {
     }
 }
 
+extension Wire.ToolStep {
+    /// Adds the sentence and any recovery label and hint to `tally`.
+    public func measureOwnedPayload(into tally: inout FrameOwnedPayloadTally) throws {
+        try tally.add(text)
+        if let folderRecovery {
+            try tally.add(folderRecovery.label)
+            try tally.add(folderRecovery.keyHint)
+        }
+    }
+}
+
 /// Independently bounded payload-amplification axes.
 public enum FrameResourceDimension: String, Sendable, CaseIterable {
     case commands, ownedUTF8Bytes, arrayEntries, rows, spans, overlays, spliceEntries, locatorEntries

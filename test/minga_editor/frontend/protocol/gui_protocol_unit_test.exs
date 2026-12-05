@@ -21,6 +21,37 @@ defmodule MingaEditor.Frontend.Protocol.GUIProtocolUnitTest do
     end
   end
 
+  test "Tasks click, key and contextual menu carry the issued offer without changing row identity" do
+    drawer = Opcodes.gui_action_tasks_drawer_action()
+    menu = Opcodes.gui_action_act_menu_target()
+    offer = 0x1020_3040_5060_7080
+
+    assert {:ok, {:tasks_drawer_action, {:click, "t3", "y"}, {^offer, true}}} =
+             ProtocolGUI.decode_gui_action(drawer, <<2, offer::64, 2, "t3", 1, "y">>)
+
+    assert {:ok, {:tasks_drawer_action, {:key, ?a, 4}, {^offer, true}}} =
+             ProtocolGUI.decode_gui_action(drawer, <<3, offer::64, ?a::32, 4>>)
+
+    assert {:ok, {:tasks_drawer_action, {:key, ?=, 0}, {^offer, false}}} =
+             ProtocolGUI.decode_gui_action(drawer, <<1, offer::64, ?=::32, 0>>)
+
+    assert {:ok, {:act_menu_target, {:task, "t3", ^offer}}} =
+             ProtocolGUI.decode_gui_action(menu, <<4, 2::16, "t3", offer::64>>)
+
+    assert :error == ProtocolGUI.decode_gui_action(drawer, <<2, "t3", 1, "y">>)
+    assert :error == ProtocolGUI.decode_gui_action(menu, <<4, 2::16, "t3">>)
+  end
+
+  test "Tasks menu filter text has its own exact offer and preserves combining characters" do
+    action = Opcodes.gui_action_act_menu_action()
+
+    assert {:ok, {:act_menu_filter_text, 42, "y\u0301"}} =
+             ProtocolGUI.decode_gui_action(action, <<42::64, 0xFF, 3::32, "y\u0301">>)
+
+    assert :error == ProtocolGUI.decode_gui_action(action, <<42::64, 0xFF, 3::32, "y">>)
+    assert :error == ProtocolGUI.decode_gui_action(action, <<42::64, 0xFF, 1::32, 0xFF>>)
+  end
+
   describe "decode_gui_action for which-key clicks" do
     test "decodes a row press with the panel path and the raw key, and a breadcrumb back" do
       press = Opcodes.gui_action_which_key_press()
@@ -126,6 +157,17 @@ defmodule MingaEditor.Frontend.Protocol.GUIProtocolUnitTest do
 
     assert {:ok, {:act_menu_action, 0x100000008, 42}} ==
              ProtocolGUI.decode_gui_action(action, <<0x100000008::64, 42::16>>)
+
+    assert {:ok, {:act_menu_action, 0x100000008, 42, false}} ==
+             ProtocolGUI.decode_gui_action(action, <<0x100000008::64, 42::16, 0>>)
+
+    assert {:ok, {:act_menu_key, 0x100000008, ?y, 0, true}} ==
+             ProtocolGUI.decode_gui_action(action, <<0x100000008::64, ?y::32, 0, 1>>)
+
+    assert :error == ProtocolGUI.decode_gui_action(action, <<0x100000008::64, ?y::32, 0, 2>>)
+
+    assert {:ok, {:act_menu_filter_text, 0x100000008, "y"}} ==
+             ProtocolGUI.decode_gui_action(action, <<0x100000008::64, 0xFF, 1::32, "y">>)
   end
 
   test "retired index-targeted and unused actions reject their former payloads" do
@@ -274,29 +316,6 @@ defmodule MingaEditor.Frontend.Protocol.GUIProtocolUnitTest do
       assert :error == ProtocolGUI.decode_gui_action(0x7E, <<offer::binary, 0::16>>)
       assert :error == ProtocolGUI.decode_gui_action(0x3F, offer)
       assert :error == ProtocolGUI.decode_gui_action(0x3F, <<offer::binary, 0>>)
-    end
-  end
-
-  describe "decode_gui_action for workspace actions" do
-    test "decodes workspace rename" do
-      name = "My Research"
-      payload = <<42::16, byte_size(name)::16, name::binary>>
-
-      assert {:ok, {:workspace_rename, 42, "My Research"}} ==
-               ProtocolGUI.decode_gui_action(0x1F, payload)
-    end
-
-    test "decodes workspace set icon" do
-      icon = "brain"
-      payload = <<7::16, byte_size(icon)::8, icon::binary>>
-
-      assert {:ok, {:workspace_set_icon, 7, "brain"}} ==
-               ProtocolGUI.decode_gui_action(0x20, payload)
-    end
-
-    test "decodes workspace close" do
-      payload = <<3::16>>
-      assert {:ok, {:workspace_close, 3}} == ProtocolGUI.decode_gui_action(0x21, payload)
     end
   end
 

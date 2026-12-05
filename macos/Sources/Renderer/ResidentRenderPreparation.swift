@@ -114,27 +114,24 @@ public enum ResidentRenderPreparation {
         var start = text.endIndex
         var firstGlyphColumn = clipStart
         var end = text.endIndex
-        // Walk only as far as the viewport edge; retain the existing wide-character clipping semantics.
-        while index < text.endIndex {
-            if column >= clipLimit {
+        // Stop at the right edge, keeping zero-width graphemes at either slice boundary.
+        while clipWidth > 0, index < text.endIndex {
+            let nextColumn = column + GUIDisplayColumnMap.width(of: text[index])
+            // Drop a glyph that crosses the right edge. Its columns cannot carry spans in the slice.
+            if nextColumn > clipLimit {
                 end = index
                 break
             }
-            let nextColumn = column + displayColumnWidth(text[index])
-            if column <= clipStart && clipStart < nextColumn {
+            if start == text.endIndex, column <= clipStart,
+               clipStart < nextColumn || clipStart == column {
                 start = index
                 firstGlyphColumn = column
-            }
-            if clipLimit < nextColumn {
-                end = index
-                column = clipLimit
-                break
             }
             column = nextColumn
             index = text.index(after: index)
         }
-        let clipEnd = min(clipLimit, column)
-        guard clipStart < clipEnd else {
+        let clipEnd = column
+        guard start < end else {
             return (rebuilt(row, text: "", spans: [], startColumn: clipStart, endColumn: clipStart,
                             startUTF16: text.utf16.count), text.utf16.count, clipStart)
         }
@@ -175,17 +172,5 @@ public enum ResidentRenderPreparation {
         hasher.combine(text.utf16.count)
         return GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine,
                             contentHash: UInt32(truncatingIfNeeded: hasher.finalize()), text: text, spans: spans)
-    }
-
-    private static func displayColumnWidth(_ character: Character) -> Int {
-        guard let scalar = character.unicodeScalars.first else { return 1 }
-        let value = scalar.value
-        if (value >= 0x1100 && value <= 0x115F) || (value >= 0x2E80 && value <= 0x303E)
-            || (value >= 0x3040 && value <= 0x33BF) || (value >= 0x3400 && value <= 0x4DBF)
-            || (value >= 0x4E00 && value <= 0xA4CF) || (value >= 0xAC00 && value <= 0xD7AF)
-            || (value >= 0xF900 && value <= 0xFAFF) || (value >= 0xFE30 && value <= 0xFE6F)
-            || (value >= 0xFF01 && value <= 0xFF60) || (value >= 0xFFE0 && value <= 0xFFE6)
-            || (value >= 0x20000 && value <= 0x2FA1F) { return 2 }
-        return 1
     }
 }
