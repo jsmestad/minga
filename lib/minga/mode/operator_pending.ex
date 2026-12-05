@@ -339,6 +339,12 @@ defmodule Minga.Mode.OperatorPending do
     execute_single_motion(state, target)
   end
 
+  # The absolute line-origin motions ignore counts.
+  defp execute_with_motion(%OPState{operator: operator} = state, motion)
+       when operator in [:delete, :change, :yank] and
+              motion in [:line_start, :first_non_blank],
+       do: execute_single_motion(state, motion)
+
   defp execute_with_motion(%OPState{operator: operator} = state, motion) do
     count = OPState.total_count(state)
 

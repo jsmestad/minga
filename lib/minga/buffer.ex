@@ -695,6 +695,15 @@ defmodule Minga.Buffer do
         ) :: BufferProcess.char_operator_result()
   defdelegate apply_char_operator(server, direction, char, count, kind, action), to: BufferProcess
 
+  @doc "Resolves and applies an exclusive line-origin operator atomically."
+  @spec apply_line_origin_operator(
+          t(),
+          Minga.Editing.Motion.Line.origin_motion(),
+          :delete | :change | :yank
+        ) ::
+          BufferProcess.char_operator_result()
+  defdelegate apply_line_origin_operator(server, motion, action), to: BufferProcess
+
   @doc "Resolves and applies a linewise file-jump operator atomically."
   @spec apply_file_jump_operator(
           t(),
