@@ -117,12 +117,13 @@ defmodule MingaEditor.Commands.Editing do
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :insert_newline) do
     {line, col} = Buffer.cursor(buf)
     block_closing = block_closing_for_enter(state, buf, line, col)
-    Buffer.insert_char(buf, "\n")
+    separator = Buffer.line_separator_for_insert(buf, line)
+    Buffer.insert_text(buf, separator)
 
     indent = Indent.compute_for_line(buf, line + 1, indent_opts(state, buf))
     indent = block_inner_indent(buf, indent, block_closing)
     insert_indent(buf, indent)
-    insert_block_closing(buf, indent, block_closing)
+    insert_block_closing(buf, indent, block_closing, separator)
 
     state
   end
@@ -148,7 +149,7 @@ defmodule MingaEditor.Commands.Editing do
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :insert_line_below) do
     {line, _col} = Buffer.cursor(buf)
 
-    Buffer.insert_lines_below(buf, "\n")
+    Buffer.insert_lines_below(buf, Buffer.line_separator_for_insert(buf, line))
 
     indent = Indent.compute_for_line(buf, line + 1, indent_opts(state, buf))
     insert_indent(buf, indent)
@@ -160,7 +161,7 @@ defmodule MingaEditor.Commands.Editing do
     {line, _col} = Buffer.cursor(buf)
     fallback_indent = copy_indent_for_line_above(buf, line)
 
-    Buffer.insert_lines_above(buf, "\n")
+    Buffer.insert_lines_above(buf, Buffer.line_separator_for_insert(buf, line))
 
     opts = Keyword.put(indent_opts(state, buf), :fallback, fallback_indent)
     indent = Indent.compute_for_line(buf, line, opts)
@@ -699,11 +700,11 @@ defmodule MingaEditor.Commands.Editing do
     unit
   end
 
-  @spec insert_block_closing(pid(), String.t(), block_closing() | nil) :: :ok
-  defp insert_block_closing(_buf, _inner_indent, nil), do: :ok
+  @spec insert_block_closing(pid(), String.t(), block_closing() | nil, String.t()) :: :ok
+  defp insert_block_closing(_buf, _inner_indent, nil, _separator), do: :ok
 
-  defp insert_block_closing(buf, inner_indent, {closing_indent, closing}) do
-    Buffer.insert_text(buf, "\n" <> closing_indent <> closing)
+  defp insert_block_closing(buf, inner_indent, {closing_indent, closing}, separator) do
+    Buffer.insert_text(buf, separator <> closing_indent <> closing)
     {cursor_line, _cursor_col} = Buffer.cursor(buf)
     Buffer.move_to(buf, {cursor_line - 1, byte_size(inner_indent)})
     :ok

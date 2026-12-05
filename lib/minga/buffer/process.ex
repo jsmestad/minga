@@ -987,6 +987,11 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:lines, start, count})
   end
 
+  @doc "Returns the separator to use when inserting a line at the given line."
+  @spec line_separator_for_insert(GenServer.server(), non_neg_integer()) :: String.t()
+  def line_separator_for_insert(server, line),
+    do: GenServer.call(server, {:line_separator_for_insert, line})
+
   @doc "Fetches a sparse set of lines from one document state. Invalid indices raise in the caller."
   @spec lines_at(GenServer.server(), [non_neg_integer()]) :: %{non_neg_integer() => String.t()}
   def lines_at(server, line_numbers) when is_list(line_numbers) do
@@ -3044,6 +3049,10 @@ defmodule Minga.Buffer.Process do
 
   def handle_call({:lines, start, count}, _from, state) do
     {:reply, Lines.slice(state.document, start, count), state}
+  end
+
+  def handle_call({:line_separator_for_insert, line}, _from, state) do
+    {:reply, Lines.separator_for_insert(state.document, line), state}
   end
 
   def handle_call({:lines_at, line_numbers}, _from, state) do
