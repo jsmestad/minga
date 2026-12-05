@@ -121,11 +121,10 @@ defmodule MingaEditor.WindowTreeTest do
       assert :error = WindowTree.focus_neighbor(WindowTree.new(1), 1, :right, @screen)
     end
 
-    test "navigates nested layouts by nearest visible neighbor" do
+    test "navigates nested layouts by shared edge and geometric midpoint" do
       tree = nested_tree()
 
-      assert {:ok, right_neighbor} = WindowTree.focus_neighbor(tree, 1, :right, @screen)
-      assert right_neighbor in [2, 3]
+      assert {:ok, 3} = WindowTree.focus_neighbor(tree, 1, :right, @screen)
       assert {:ok, 3} = WindowTree.focus_neighbor(tree, 2, :down, @screen)
       assert {:ok, 1} = WindowTree.focus_neighbor(tree, 3, :left, @screen)
     end
