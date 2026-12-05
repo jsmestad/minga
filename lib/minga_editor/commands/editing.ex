@@ -1137,12 +1137,11 @@ defmodule MingaEditor.Commands.Editing do
       {newline, _length} ->
         {line, col} = Buffer.cursor(buf)
 
-        if Buffer.insert_text(buf, text) == :ok do
-          # A leading newline leaves no inserted character on this line.
-          # Moving to the preceding byte resolves to its last grapheme.
-          column = if newline == 0, do: max(col - 1, 0), else: col
-          Buffer.move_to(buf, {line, column})
-        end
+        # A leading newline leaves no inserted character on this line.
+        # Moving to the preceding byte resolves to its last grapheme.
+        column = if newline == 0, do: max(col - 1, 0), else: col
+
+        if Buffer.insert_text(buf, text) == :ok, do: Buffer.move_to(buf, {line, column})
     end
 
     :ok
